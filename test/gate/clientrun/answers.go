@@ -163,7 +163,8 @@ type pending struct {
 // click and the identity of its prompt until a read shows that the prompt went: id
 // (promptID) and win (promptWindow). wantGone is the time of that click: a read of the
 // same prompt within goneWait takes no click. It is zero after a click again that
-// failed, so the next read clicks.
+// failed, so the next read clicks. readAt is the time of the read on which that click
+// was made (newCall).
 type showing struct {
 	visible  bool
 	seen     time.Time
@@ -172,6 +173,7 @@ type showing struct {
 	id       string
 	win      string
 	wantGone time.Time
+	readAt   time.Time
 }
 
 // watcher reads the window of the scratch Chrome while the clients of a run live, and
@@ -296,10 +298,12 @@ func (w *watcher) writeHeaders(rows []axtree.Row) []string {
 
 // poll reads the window once, writes the headers, and answers the prompts that show.
 // A prompt that still shows goneWait after a click with exit 0, with the same identity,
-// did not take that click: it gets the same answer again, with no new use of times
-// (again). settling (after end) gives no new answer. It returns false when the watcher
-// must stop: an answer failed two times.
+// gets the same answer again, with no new use of times (again); that click counts as
+// one that did not take, unless a call again after a give-up met it (notTaken).
+// settling (after end) gives no new answer. It returns false when the watcher must
+// stop: an answer failed two times.
 func (w *watcher) poll(settling bool) bool {
+	readAt := time.Now()
 	rows, _, ok := w.s.readWindow()
 	if !ok {
 		w.dark++
@@ -329,7 +333,7 @@ func (w *watcher) poll(settling bool) bool {
 			case w.newWindow(st, rows):
 				*st = showing{} // The same texts in a new prompt window: a new prompt.
 			default:
-				if !w.again(kind, st, rows) {
+				if !w.again(kind, st, rows, readAt) {
 					return false
 				}
 				continue
@@ -360,7 +364,7 @@ func (w *watcher) poll(settling bool) bool {
 			st.visible = false // The control went away between the read and the click: a new read decides.
 		case code == 0:
 			e.left--
-			st.owed, st.id, st.win, st.wantGone = e, promptID(rows, st.scope, e.a.Click), win, time.Now()
+			st.owed, st.id, st.win, st.wantGone, st.readAt = e, promptID(rows, st.scope, e.a.Click), win, time.Now(), readAt
 		default:
 			st.visible = false // A new read decides, with its own wait.
 			if !w.miss(e, fmt.Sprintf("uidrive click-on %q in %s exited with %d", e.a.Click, st.scope, code)) {
@@ -396,13 +400,14 @@ func (w *watcher) miss(e *pending, why string) bool {
 }
 
 // again clicks the answer of st.owed one more time on its prompt, which still shows
-// (#437): goneWait after a click with exit 0, which did not take it, or at the next
-// read after a click again that failed. The answer uses no new times. Each click that
-// did not take and each failed click counts in fails, and clickFails of them make the
-// run void. It returns false when the watcher must stop.
-func (w *watcher) again(kind string, st *showing, rows []axtree.Row) bool {
+// (#437): goneWait after a click with exit 0, or at the next read after a click again
+// that failed. The answer uses no new times. Each click with exit 0 that did not take
+// (notTaken) and each failed click counts in fails, and clickFails of them make the run
+// void. readAt is the time of the read of rows. It returns false when the watcher must
+// stop.
+func (w *watcher) again(kind string, st *showing, rows []axtree.Row, readAt time.Time) bool {
 	e := st.owed
-	if !st.wantGone.IsZero() && !w.miss(e, fmt.Sprintf("the %s prompt still showed %s after a click on %q in %s", kind, goneWait, e.a.Click, st.scope)) {
+	if !st.wantGone.IsZero() && !w.notTaken(kind, st, time.Now()) {
 		return false
 	}
 	st.wantGone = time.Time{}
@@ -410,11 +415,65 @@ func (w *watcher) again(kind string, st *showing, rows []axtree.Row) bool {
 	switch {
 	case gone: // The control went away between the read and the click: a new read decides.
 	case code == 0:
-		st.wantGone = time.Now()
+		st.wantGone, st.readAt = time.Now(), readAt
 	default:
 		return w.miss(e, fmt.Sprintf("uidrive click-on %q in %s exited with %d", e.a.Click, st.scope, code))
 	}
 	return true
+}
+
+// notTaken counts the click with exit 0 of st.owed, whose prompt still shows at now with
+// the same identity, as a click that did not take, unless a call again after a give-up
+// met that click (newCall, #453). It returns false when the watcher must stop.
+func (w *watcher) notTaken(kind string, st *showing, now time.Time) bool {
+	e := st.owed
+	if s := w.newCall(st, now); s != nil {
+		w.s.logf("answer: the click on %q in %s met the call again %s (audit start at %.3f): no miss", e.a.Click, st.scope, s.ID, s.TS)
+		return true
+	}
+	return w.miss(e, fmt.Sprintf("the %s prompt still showed %s after a click on %q in %s", kind, goneWait, e.a.Click, st.scope))
+}
+
+// newCall returns the start line of the live audit file (auditFile) of a call again
+// after a give-up (retryStart) from pressSettle before the read of the click of st to
+// now, or nil with none or with no audit file that reads. Such a call joins the open
+// prompt of its key as a new waiter, and the block then takes no press for 500 ms
+// again (delayKey and PRESS_DELAY_MS of extension/src/prompt_view.ts), or, when the
+// click took the prompt first, it opens a new prompt with the same texts, also in the
+// same window. The window cannot tell these apart; the start line can.
+func (w *watcher) newCall(st *showing, now time.Time) *auditRec {
+	file, err := auditFile(w.s.root)
+	if err != nil {
+		return nil
+	}
+	lines, why := readAuditRecs(file)
+	if why != "" {
+		return nil
+	}
+	return retryStart(lines, epoch(st.readAt.Add(-pressSettle)), epoch(now))
+}
+
+// retryStart returns the first start line with a ts from from to to of a call that sends
+// a call again after a give-up: an earlier start line has its target (sameTarget), and
+// the end line of that call is the give-up form (gaveUp) and comes before it. It is nil
+// with none.
+func retryStart(lines []auditRec, from, to float64) *auditRec {
+	for k := range lines {
+		s := &lines[k]
+		if s.Event != audit.EventStart || s.TS < from || s.TS > to {
+			continue
+		}
+		for j := range lines[:k] {
+			e := &lines[j]
+			if e.Event != audit.EventEnd || !gaveUp(e) || e.TS > s.TS {
+				continue
+			}
+			if first := lineOf(lines, audit.EventStart, e.ID); first != nil && sameTarget(first, s) {
+				return s
+			}
+		}
+	}
+	return nil
 }
 
 // newWindow reports whether a prompt with the texts of the answered one shows in

@@ -625,15 +625,7 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	if last == nil {
 		return "audit.jsonl has no start line of act before the answer"
 	}
-	lineOf := func(event, id string) *auditRec {
-		for k := range lines {
-			if l := &lines[k]; l.Event == event && l.ID == id {
-				return l
-			}
-		}
-		return nil
-	}
-	endOf := func(id string) *auditRec { return lineOf(audit.EventEnd, id) }
+	endOf := func(id string) *auditRec { return lineOf(lines, audit.EventEnd, id) }
 	first := last
 	for k := range lines {
 		l := &lines[k]
@@ -652,7 +644,7 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		if by.ID == first.ID {
 			return true
 		}
-		s := lineOf(audit.EventStart, by.ID)
+		s := lineOf(lines, audit.EventStart, by.ID)
 		return by.Joined && s != nil && sameJSON(s.Args, first.Args)
 	}
 	answerTS := answers[i].TS
@@ -730,6 +722,16 @@ func answeredBy(lines []auditRec, clicks []answerLine) *auditRec {
 	}
 	for k := range lines {
 		if l := &lines[k]; l.Event == audit.EventEnd && l.Answer != "" && l.Answer != "kept" && l.TS > low && l.TS < high {
+			return l
+		}
+	}
+	return nil
+}
+
+// lineOf returns the line of an event of the call id, or nil with none.
+func lineOf(lines []auditRec, event, id string) *auditRec {
+	for k := range lines {
+		if l := &lines[k]; l.Event == event && l.ID == id {
 			return l
 		}
 	}
