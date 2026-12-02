@@ -88,7 +88,9 @@ type sessionFile struct {
 // session is the session of one call: one run, or all runs of a grid.
 type session struct {
 	r      *runner
-	chrome bool
+	chrome bool // A scratch Chrome.
+	real   bool // The real profile (#368): no scratch Chrome, no test root.
+	guard  *realGuard
 	vars   []string // LBA_TEST_CHROME_HOME, LBA_TEST_ROOT, and LBA_GATE_OUT, as NAME=value.
 	home   string   // "" with no Chrome.
 	root   string
@@ -166,8 +168,12 @@ func (s *session) scratchRun(args ...string) (string, error) {
 // (test/README.md); with no Chrome it takes LBA_TEST_ROOT and LBA_GATE_OUT of the
 // environment and starts only the test server.
 func (r *runner) openSession(chrome bool) (*session, error) {
-	s := &session{r: r, chrome: chrome}
-	if chrome {
+	s := &session{r: r, chrome: chrome && !r.o.real, real: r.o.real}
+	if s.real {
+		// No scratch prepare and no test root (rule 2 of #368): only the output folder.
+		s.out = outFolder(r.o)
+		s.vars = []string{scratch.EnvOut + "=" + s.out}
+	} else if chrome {
 		args := []string{"prepare"}
 		if r.o.out != "" {
 			args = append(args, "--out", r.o.out)
@@ -203,9 +209,12 @@ func (r *runner) openSession(chrome bool) (*session, error) {
 	}
 	s.log = log
 	s.logf("== session of clientrun %s, pid %d", r.o.verb, os.Getpid())
-	if chrome {
+	switch {
+	case s.real:
+		r.printf("SESSION real profile: LBA_GATE_OUT=%s lba=%s %s", s.out, r.lba, buildLine(r.lba))
+	case s.chrome:
 		r.printf("SESSION scratch prepare: LBA_GATE_OUT=%s", s.out)
-	} else {
+	default:
 		r.printf("SESSION no Chrome: LBA_GATE_OUT=%s LBA_TEST_ROOT=%s", s.out, s.root)
 	}
 	s.state = sessionFile{Out: s.out, Started: stamp(time.Now()), Clients: []clientRef{}}
@@ -253,6 +262,9 @@ func parseExports(out string) (map[string]string, error) {
 
 // setup is the rest of the session after prepare.
 func (s *session) setup() error {
+	if s.real {
+		return s.realSetup()
+	}
 	if !s.chrome {
 		return s.startServer()
 	}
@@ -307,14 +319,20 @@ func (s *session) setup() error {
 var listening = regexp.MustCompile(`(?m)^listening on http://127\.0\.0\.1:([0-9]+)$`)
 
 // startServer starts the test server on a free port, with its log in the m3 folder.
+// The real profile has the fixed address realAddr: the site answer of the person is
+// for one host and port (#368).
 func (s *session) startServer() error {
+	addr := "127.0.0.1:0"
+	if s.real {
+		addr = realAddr
+	}
 	errFile := filepath.Join(s.m3, "server.err")
 	stderr, err := os.OpenFile(errFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer stderr.Close()
-	cmd := exec.Command(filepath.Join(s.r.bin, "server"), "--addr", "127.0.0.1:0",
+	cmd := exec.Command(filepath.Join(s.r.bin, "server"), "--addr", addr,
 		"--pages", filepath.Join(s.r.repo, "test", "pages"), "--log", s.serverLog())
 	cmd.Stderr = stderr
 	cmd.Env = s.env()
@@ -688,14 +706,20 @@ func moveAudit(root, dest string) error {
 // empty, keeps the daemons whose command has --client-name <only>: in a pair run two
 // clients share the root (#360).
 func liveDaemons(root, lba, only string) []int {
-	entries, err := os.ReadDir(filepath.Join(root, "state", "sock"))
+	return liveDaemonsIn(filepath.Join(root, "state", "sock"), lba, only, nil)
+}
+
+// liveDaemonsIn is liveDaemons on one socket folder, with no socket whose name is in
+// skip.
+func liveDaemonsIn(dir, lba, only string, skip map[string]bool) []int {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	var pids []int
 	for _, e := range entries {
 		pid, ok := paths.SocketPID(e.Name())
-		if !ok {
+		if !ok || skip[e.Name()] {
 			continue
 		}
 		if _, alive := (scratch.RealProcs{}).Info(pid); !alive {
@@ -770,7 +794,7 @@ func (s *session) dropClient(pid int) {
 // whether the end passed.
 func (s *session) end() bool {
 	s.stopServer()
-	ok := true
+	ok := !s.real || s.realAfter()
 	if s.chrome {
 		if _, err := s.scratchRun("stop", "--pass"); err != nil {
 			ok = false
@@ -876,6 +900,9 @@ func (s *session) stopAll() {
 	s.stopServer()
 	if s.chrome {
 		_, _ = s.scratchRun("stop")
+	}
+	if s.real {
+		s.realAfter()
 	}
 	s.mu.Lock()
 	s.state.Ended, s.state.ChromePid = true, 0

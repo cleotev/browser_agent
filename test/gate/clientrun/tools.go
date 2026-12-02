@@ -174,6 +174,6 @@ func (r *runner) planTools(plan []*planned) (toolSet, error) {
 	if !hasNeeds(plan) {
 		return toolSet{}, nil
 	}
-	_, ts, err := listTools(r.lba, filepath.Join(r.bin, "probe"), "", func(string, ...any) {})
+	_, ts, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), "", func(string, ...any) {})
 	return ts, err
 }

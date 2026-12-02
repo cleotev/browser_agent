@@ -32,6 +32,9 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		r.printf("FAIL tools: %v", err)
 		return exitFail
 	}
+	if r.o.real {
+		r.printf("REAL lba=%s %s tools/list from %s in a temporary root", r.lba, buildLine(r.lba), r.toolsLba)
+	}
 	m3 := filepath.Join(outFolder(r.o), "m3")
 	now := time.Now()
 	var tasks []*Task
@@ -41,7 +44,10 @@ func (r *runner) printDry(plan []*planned, skips []string) int {
 		}
 		r.printf("RUN %s %s %s r%d", p.cell.ID, p.task.ID, p.mode, p.n)
 		vals := values{run: filepath.Join(m3, runID(now, p)), lba: r.lba, bin: r.bin,
-			pages: filepath.Join(r.repo, "test", "pages")}
+			pages: filepath.Join(r.repo, "test", "pages"), real: r.o.real}
+		if r.o.real {
+			vals.port = realPort // The fixed address of the real profile, so $base shows it.
+		}
 		l, err := r.t.buildLaunch(p, vals, true)
 		if err != nil {
 			r.printf("FAIL table: %v", err)
