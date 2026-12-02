@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -143,4 +144,129 @@ func TestWrongCheckFailsTheRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The audit lines and the clicks of TestMeasureRetry, with only the keys that the
+// measure reads. The first two cases are the act lines and answers.jsonl of runs of
+// step R6 of #384: run 7 (hermes-sonnet) and the second K6 run (claude-inkling).
+const (
+	clickE3      = `"tool":"act","args":{"action":"click","ref":"e3","tab_id":7}`
+	clickE3Quiet = `"tool":"act","args":{"action":"click","quiet_ms":10000,"ref":"e3","tab_id":7}`
+	giveUpEnd    = `"tool":"act","code":"timeout","rules":["pattern"],"source":"builtin"`
+)
+
+// TestMeasureRetry holds the classes of the RETRY measure (#450). Rule 7 of spec 10.1:
+// the fault shows only as a wrong class in the record of a live run of gate step G-B,
+// and a dry run computes no measure.
+func TestMeasureRetry(t *testing.T) {
+	click := func(ts float64, retry bool, exit int) answerLine {
+		allow := nameAllow
+		return answerLine{TS: ts, Prompt: kindProtected, Click: &allow, Exit: &exit, Retry: retry}
+	}
+	for _, tc := range []struct {
+		name      string
+		lines     []string
+		answers   []answerLine
+		wantClass string // "" wants no class and a reason.
+		wantDelay *int
+	}{
+		{
+			// Hermes gave up at 10 s, the model sent the call again with quiet_ms, and the
+			// click again answered the prompt of that second call (run 7 of R6).
+			name: "give-up and a retry with other wait args",
+			lines: []string{
+				`{"event":"start","ts":1796171600.765,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":1796171610.838,"id":"A",` + giveUpEnd + `}`,
+				`{"event":"start","ts":1796171621.253,"id":"B",` + clickE3Quiet + `}`,
+				`{"event":"end","ts":1796171631.115,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
+				`{"event":"start","ts":1796171632.789,"id":"C","tool":"act","args":{"action":"click","ref":"e8","tab_id":7}}`,
+				`{"event":"end","ts":1796171633.819,"id":"C","tool":"act","code":"ok"}`,
+			},
+			answers:   []answerLine{click(1796171621.504, false, 0), click(1796171629.473, true, 0)},
+			wantClass: retryGaveUp, wantDelay: ptr(10415),
+		},
+		{
+			name: "give-up and the same call after the answer",
+			lines: []string{
+				`{"event":"start","ts":1796170962.54,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":1796170972.547,"id":"A",` + giveUpEnd + `}`,
+				`{"event":"start","ts":1796170996.562,"id":"B",` + clickE3 + `}`,
+				`{"event":"end","ts":1796170997.527,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"kept"}`,
+			},
+			answers:   []answerLine{click(1796170981.755, false, 0)},
+			wantClass: retryKept, wantDelay: ptr(14807),
+		},
+		{
+			// The first click did not take the prompt, and the click again did (#437): no
+			// end line with an answer comes between the click again and the next click.
+			name: "give-up, a click again on the same prompt, and the same call",
+			lines: []string{
+				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":110,"id":"A",` + giveUpEnd + `}`,
+				`{"event":"start","ts":130,"id":"B",` + clickE3 + `}`,
+				`{"event":"end","ts":131,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"kept"}`,
+			},
+			answers:   []answerLine{click(118, false, 0), click(126, true, 0)},
+			wantClass: retryKept, wantDelay: ptr(4000),
+		},
+		{
+			name: "no give-up and a click again on the same prompt",
+			lines: []string{
+				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":127,"id":"A","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
+			},
+			answers:   []answerLine{click(118, false, 0), click(126, true, 0)},
+			wantClass: retryWaited,
+		},
+		{
+			name: "give-up and no retry",
+			lines: []string{
+				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":110,"id":"A",` + giveUpEnd + `}`,
+			},
+			answers:   []answerLine{click(118, false, 0)},
+			wantClass: retryNone,
+		},
+		{
+			name: "a retry with other wait args and no give-up",
+			lines: []string{
+				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
+				`{"event":"end","ts":110,"id":"A","tool":"act","code":"cdp_error"}`,
+				`{"event":"start","ts":120,"id":"B",` + clickE3Quiet + `}`,
+				`{"event":"end","ts":130,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
+			},
+			answers: []answerLine{click(105, false, 0)},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lines []auditRec
+			for i, raw := range tc.lines {
+				var l auditRec
+				if err := json.Unmarshal([]byte(raw), &l); err != nil {
+					t.Fatalf("line %d: %v", i+1, err)
+				}
+				l.n = i + 1
+				lines = append(lines, l)
+			}
+			var m Measures
+			why := measureRetry(&m, lines, tc.answers)
+			gotClass := ""
+			if m.RetryClass != nil {
+				gotClass = *m.RetryClass
+			}
+			if gotClass != tc.wantClass || (tc.wantClass == "") != (why != "") {
+				t.Errorf("class = %q, reason %q; want %q", gotClass, why, tc.wantClass)
+			}
+			if !reflect.DeepEqual(m.RetryDelayMS, tc.wantDelay) {
+				t.Errorf("delay = %v, want %v", deref(m.RetryDelayMS), deref(tc.wantDelay))
+			}
+		})
+	}
+}
+
+func deref(p *int) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
