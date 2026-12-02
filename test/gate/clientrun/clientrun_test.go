@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
@@ -270,6 +271,109 @@ func TestMeasureRetry(t *testing.T) {
 			}
 			if deref(m.RetryDelayMS) != deref(tc.wantDelay) {
 				t.Errorf("delay = %v, want %v", deref(m.RetryDelayMS), deref(tc.wantDelay))
+			}
+		})
+	}
+}
+
+// TestAnswerMiss holds the miss rule of the answer watcher (#437, #453): a click with
+// exit 0 whose prompt still shows goneWait later with the same identity counts as one
+// that did not take, unless a call again after a give-up started from pressSettle
+// before the read of the click to the check. Rule 7 of spec 10.1: the fault shows only
+// in a live run, when a call again starts within about a second of a click, which a
+// scripted run cannot place on demand.
+func TestAnswerMiss(t *testing.T) {
+	const (
+		startA  = `{"event":"start","ts":600.765,"id":"A",` + clickE3 + `}`
+		giveUpA = `{"event":"end","ts":610.838,"id":"A",` + giveUpEnd + `}`
+		startB  = `{"event":"start","ts":621.253,"id":"B",` + clickE3Quiet + `}`
+		giveUpB = `{"event":"end","ts":631.3,"id":"B",` + giveUpEnd + `}`
+		startC  = `{"event":"start","ts":641.6,"id":"C","tool":"act","args":{"action":"click","timeout_ms":20000,"ref":"e3","tab_id":7}}`
+	)
+	type check struct{ readAt, now float64 } // The read of the click, and the check goneWait later.
+	for _, tc := range []struct {
+		name      string
+		lines     []string // nil: no audit file.
+		checks    []check
+		wantFails int
+		wantVoid  bool
+	}{
+		{
+			// Run 7 of R6 with a second give-up retry: each click met a call again.
+			name:   "two give-up retries in one run",
+			lines:  []string{startA, giveUpA, startB, giveUpB, startC},
+			checks: []check{{620.5, 627.0}, {640.9, 647.0}},
+		},
+		{
+			name:   "a call again that starts after the click",
+			lines:  []string{startA, giveUpA, startB},
+			checks: []check{{619.0, 625.5}},
+		},
+		{
+			name:      "two clicks that did not take, with no call again",
+			lines:     []string{startA, giveUpA, startB, giveUpB, startC},
+			checks:    []check{{612.0, 618.0}, {650.0, 656.0}},
+			wantFails: 2, wantVoid: true,
+		},
+		{
+			name:      "a call again that started before the read",
+			lines:     []string{startA, giveUpA, startB},
+			checks:    []check{{622.0, 628.0}},
+			wantFails: 1,
+		},
+		{
+			name:      "a start of another target",
+			lines:     []string{startA, giveUpA, `{"event":"start","ts":621.253,"id":"B","tool":"act","args":{"action":"click","ref":"e8","tab_id":7}}`},
+			checks:    []check{{620.5, 627.0}},
+			wantFails: 1,
+		},
+		{
+			name:      "a call again with no give-up before it",
+			lines:     []string{startA, startB},
+			checks:    []check{{620.5, 627.0}},
+			wantFails: 1,
+		},
+		{
+			name:      "a call again after a give-up of a prompt of another kind",
+			lines:     []string{startA, `{"event":"end","ts":610.838,"id":"A","tool":"act","code":"timeout","rules":["site"],"source":"builtin"}`, startB},
+			checks:    []check{{620.5, 627.0}},
+			wantFails: 1,
+		},
+		{
+			name:      "no audit file",
+			checks:    []check{{620.5, 627.0}},
+			wantFails: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.lines != nil {
+				file, err := auditFile(root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := (&session{root: root}).newWatcher(t.TempDir(), []Answer{{Prompt: kindProtected, Click: nameAllow}}, false)
+			at := func(ts float64) time.Time { return time.UnixMilli(msOf(ts)) }
+			st := &showing{scope: "window", owed: w.entries[0]}
+			for i, c := range tc.checks {
+				st.readAt = at(c.readAt)
+				want := !(tc.wantVoid && i == len(tc.checks)-1) // Only the miss that voids the run stops the watcher.
+				if got := w.notTaken(kindProtected, st, at(c.now)); got != want {
+					t.Errorf("check %d: notTaken = %v, want %v", i+1, got, want)
+				}
+			}
+			if got := w.entries[0].fails; got != tc.wantFails {
+				t.Errorf("fails = %d, want %d", got, tc.wantFails)
+			}
+			if void := w.failText != ""; void != tc.wantVoid {
+				t.Errorf("void = %v (%q), want %v", void, w.failText, tc.wantVoid)
 			}
 		})
 	}
