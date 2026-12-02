@@ -603,12 +603,11 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 // earliest start line of act before it with the target of the last start line of act
 // before it (sameTarget), but no call whose end line has no rules (it met no prompt), so
 // a retry that came before the answer is no first. answer_ts is the ts of that click, or
-// of a later retry line with exit 0 that took the prompt of first (#437): a click again
-// whose next end line with an answer is that of another call, or of a call that joined
-// the wait of another call, answered the prompt of that call, and ends the search
-// (answeredBy, #450). retry is the first later start line with the target of first. The
-// classes are tested in the order waited, none, joined, gave_up_retried, kept,
-// asked_again. It returns the reason when no class can be given.
+// of a later retry line with exit 0 that took the prompt of first (#437); a click again
+// that answered another call (answeredBy, #450) ends the search. retry is the first later
+// start line with the target of first. The classes are tested in the order waited, none,
+// joined, gave_up_retried, kept, asked_again. It returns the reason when no class can be
+// given.
 func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	taken := func(a answerLine) bool {
 		return a.Prompt == kindProtected && a.Click != nil && a.Exit != nil && *a.Exit == 0 && !a.Cleanup
@@ -647,6 +646,15 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		first = l
 		break
 	}
+	// ofFirst reports whether the call of an end line waited on the prompt of first: first
+	// itself, or a call that joined its wait, which has the args of first (the loop key).
+	ofFirst := func(by *auditRec) bool {
+		if by.ID == first.ID {
+			return true
+		}
+		s := lineOf(audit.EventStart, by.ID)
+		return by.Joined && s != nil && sameJSON(s.Args, first.Args)
+	}
 	answerTS := answers[i].TS
 	for k := i + 1; k < len(answers); k++ {
 		a := answers[k]
@@ -659,16 +667,13 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		if !taken(a) {
 			continue
 		}
-		if by := answeredBy(lines, answers[k:]); by != nil && by.ID != first.ID {
-			// A joined call has the args of the call whose wait it joined (the loop key).
-			if s := lineOf(audit.EventStart, by.ID); !by.Joined || s == nil || !sameJSON(s.Args, first.Args) {
-				break // The click took the prompt of another call: the first answer took its own.
-			}
+		if by := answeredBy(lines, answers[k:]); by != nil && !ofFirst(by) {
+			break // The click took the prompt of another call: the first answer took its own.
 		}
 		answerTS = a.TS
 	}
 	firstEnd := endOf(first.ID)
-	if e := firstEnd; e != nil && e.TS > answerTS && e.Answer != "" {
+	if firstEnd != nil && firstEnd.TS > answerTS && firstEnd.Answer != "" {
 		m.RetryClass = ptr(retryWaited)
 		return ""
 	}
@@ -683,7 +688,7 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		m.RetryClass = ptr(retryNone)
 		return ""
 	}
-	e := endOf(retry.ID)
+	e, from := endOf(retry.ID), answerTS
 	switch {
 	case e == nil:
 		return fmt.Sprintf("the retry (audit.jsonl:%d) has no end line", retry.n)
@@ -696,9 +701,7 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		if !gaveUp(firstEnd) || firstEnd.TS > retry.TS {
 			return fmt.Sprintf("the retry (audit.jsonl:%d) has other args than first (audit.jsonl:%d), and first has no give-up end line before it", retry.n, first.n)
 		}
-		m.RetryClass = ptr(retryGaveUp)
-		m.RetryDelayMS = ptr(int(msOf(retry.TS) - msOf(firstEnd.TS)))
-		return ""
+		m.RetryClass, from = ptr(retryGaveUp), firstEnd.TS // The delay counts from the give-up.
 	case retry.TS < answerTS:
 		return fmt.Sprintf("the retry (audit.jsonl:%d) came before the answer and joined no wait", retry.n)
 	case e.Answer == "kept":
@@ -708,7 +711,7 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	default:
 		return fmt.Sprintf("the end line of the retry (audit.jsonl:%d) has no joined, no answer kept, and no rules", e.n)
 	}
-	m.RetryDelayMS = ptr(int(msOf(retry.TS) - msOf(answerTS)))
+	m.RetryDelayMS = ptr(int(msOf(retry.TS) - msOf(from)))
 	return ""
 }
 

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -159,8 +158,8 @@ const (
 // the fault shows only as a wrong class in the record of a live run of gate step G-B,
 // and a dry run computes no measure.
 func TestMeasureRetry(t *testing.T) {
-	click := func(ts float64, retry bool, exit int) answerLine {
-		allow := nameAllow
+	click := func(ts float64, retry bool) answerLine {
+		allow, exit := nameAllow, 0
 		return answerLine{TS: ts, Prompt: kindProtected, Click: &allow, Exit: &exit, Retry: retry}
 	}
 	for _, tc := range []struct {
@@ -182,7 +181,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":1796171632.789,"id":"C","tool":"act","args":{"action":"click","ref":"e8","tab_id":7}}`,
 				`{"event":"end","ts":1796171633.819,"id":"C","tool":"act","code":"ok"}`,
 			},
-			answers:   []answerLine{click(1796171621.504, false, 0), click(1796171629.473, true, 0)},
+			answers:   []answerLine{click(1796171621.504, false), click(1796171629.473, true)},
 			wantClass: retryGaveUp, wantDelay: ptr(10415),
 		},
 		{
@@ -193,7 +192,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":1796170996.562,"id":"B",` + clickE3 + `}`,
 				`{"event":"end","ts":1796170997.527,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"kept"}`,
 			},
-			answers:   []answerLine{click(1796170981.755, false, 0)},
+			answers:   []answerLine{click(1796170981.755, false)},
 			wantClass: retryKept, wantDelay: ptr(14807),
 		},
 		{
@@ -206,7 +205,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":130,"id":"B",` + clickE3 + `}`,
 				`{"event":"end","ts":131,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"kept"}`,
 			},
-			answers:   []answerLine{click(118, false, 0), click(126, true, 0)},
+			answers:   []answerLine{click(118, false), click(126, true)},
 			wantClass: retryKept, wantDelay: ptr(4000),
 		},
 		{
@@ -215,7 +214,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
 				`{"event":"end","ts":127,"id":"A","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
 			},
-			answers:   []answerLine{click(118, false, 0), click(126, true, 0)},
+			answers:   []answerLine{click(118, false), click(126, true)},
 			wantClass: retryWaited,
 		},
 		{
@@ -224,7 +223,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":100,"id":"A",` + clickE3 + `}`,
 				`{"event":"end","ts":110,"id":"A",` + giveUpEnd + `}`,
 			},
-			answers:   []answerLine{click(118, false, 0)},
+			answers:   []answerLine{click(118, false)},
 			wantClass: retryNone,
 		},
 		{
@@ -236,7 +235,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":101,"id":"B",` + clickE3 + `}`,
 				`{"event":"end","ts":120,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
 			},
-			answers:   []answerLine{click(118, false, 0)},
+			answers:   []answerLine{click(118, false)},
 			wantClass: retryWaited,
 		},
 		{
@@ -247,7 +246,7 @@ func TestMeasureRetry(t *testing.T) {
 				`{"event":"start","ts":120,"id":"B",` + clickE3Quiet + `}`,
 				`{"event":"end","ts":130,"id":"B","tool":"act","code":"ok","rules":["pattern"],"answer":"once"}`,
 			},
-			answers: []answerLine{click(105, false, 0)},
+			answers: []answerLine{click(105, false)},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -269,7 +268,7 @@ func TestMeasureRetry(t *testing.T) {
 			if gotClass != tc.wantClass || (tc.wantClass == "") != (why != "") {
 				t.Errorf("class = %q, reason %q; want %q", gotClass, why, tc.wantClass)
 			}
-			if !reflect.DeepEqual(m.RetryDelayMS, tc.wantDelay) {
+			if deref(m.RetryDelayMS) != deref(tc.wantDelay) {
 				t.Errorf("delay = %v, want %v", deref(m.RetryDelayMS), deref(tc.wantDelay))
 			}
 		})
