@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 )
 
@@ -427,7 +428,7 @@ func (w *watcher) again(kind string, st *showing, rows []axtree.Row, readAt time
 // met that click (newCall, #453). It returns false when the watcher must stop.
 func (w *watcher) notTaken(kind string, st *showing, now time.Time) bool {
 	e := st.owed
-	if s := w.newCall(st, now); s != nil {
+	if s := w.newCall(kind, st, now); s != nil {
 		w.s.logf("answer: the click on %q in %s met the call again %s (audit start at %.3f): no miss", e.a.Click, st.scope, s.ID, s.TS)
 		return true
 	}
@@ -435,13 +436,13 @@ func (w *watcher) notTaken(kind string, st *showing, now time.Time) bool {
 }
 
 // newCall returns the start line of the live audit file (auditFile) of a call again
-// after a give-up (retryStart) from pressSettle before the read of the click of st to
-// now, or nil with none or with no audit file that reads. Such a call joins the open
-// prompt of its key as a new waiter, and the block then takes no press for 500 ms
-// again (delayKey and PRESS_DELAY_MS of extension/src/prompt_view.ts), or, when the
-// click took the prompt first, it opens a new prompt with the same texts, also in the
-// same window. The window cannot tell these apart; the start line can.
-func (w *watcher) newCall(st *showing, now time.Time) *auditRec {
+// after a give-up of a prompt of kind (retryStart) from pressSettle before the read of
+// the click of st to now, or nil with none or with no audit file that reads. Such a
+// call joins the open prompt of its key as a new waiter, and the block then takes no
+// press for 500 ms again (delayKey and PRESS_DELAY_MS of extension/src/prompt_view.ts),
+// or, when the click took the prompt first, it opens a new prompt with the same texts,
+// also in the same window. The window cannot tell these apart; the start line can.
+func (w *watcher) newCall(kind string, st *showing, now time.Time) *auditRec {
 	file, err := auditFile(w.s.root)
 	if err != nil {
 		return nil
@@ -450,14 +451,14 @@ func (w *watcher) newCall(st *showing, now time.Time) *auditRec {
 	if why != "" {
 		return nil
 	}
-	return retryStart(lines, epoch(st.readAt.Add(-pressSettle)), epoch(now))
+	return retryStart(lines, kind, epoch(st.readAt.Add(-pressSettle)), epoch(now))
 }
 
 // retryStart returns the first start line with a ts from from to to of a call that sends
 // a call again after a give-up: an earlier start line has its target (sameTarget), and
-// the end line of that call is the give-up form (gaveUp) and comes before it. It is nil
-// with none.
-func retryStart(lines []auditRec, from, to float64) *auditRec {
+// the end line of that call is the give-up form (gaveUp) of a prompt of kind (ruleKind)
+// and comes before it. It is nil with none.
+func retryStart(lines []auditRec, kind string, from, to float64) *auditRec {
 	for k := range lines {
 		s := &lines[k]
 		if s.Event != audit.EventStart || s.TS < from || s.TS > to {
@@ -465,7 +466,7 @@ func retryStart(lines []auditRec, from, to float64) *auditRec {
 		}
 		for j := range lines[:k] {
 			e := &lines[j]
-			if e.Event != audit.EventEnd || !gaveUp(e) || e.TS > s.TS {
+			if e.Event != audit.EventEnd || !gaveUp(e) || ruleKind(e.Rules) != kind || e.TS > s.TS {
 				continue
 			}
 			if first := lineOf(lines, audit.EventStart, e.ID); first != nil && sameTarget(first, s) {
@@ -474,6 +475,21 @@ func retryStart(lines []auditRec, from, to float64) *auditRec {
 		}
 	}
 	return nil
+}
+
+// ruleKind returns the kind of the prompt of the rules of an end line: a site prompt has
+// the rule site, a download prompt the rule download, a tab_add prompt the rule tab_add,
+// and a protected prompt the other rules.
+func ruleKind(rules []string) string {
+	switch {
+	case slices.Contains(rules, proto.RuleSite):
+		return kindSite
+	case slices.Contains(rules, proto.RuleDownload):
+		return kindDownload
+	case slices.Contains(rules, proto.RuleTabAdd):
+		return proto.PromptTabAdd
+	}
+	return kindProtected
 }
 
 // newWindow reports whether a prompt with the texts of the answered one shows in

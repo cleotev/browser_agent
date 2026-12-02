@@ -335,6 +335,12 @@ func TestAnswerMiss(t *testing.T) {
 			wantFails: 1,
 		},
 		{
+			name:      "a call again after a give-up of a prompt of another kind",
+			lines:     []string{startA, `{"event":"end","ts":610.838,"id":"A","tool":"act","code":"timeout","rules":["site"],"source":"builtin"}`, startB},
+			checks:    []check{{620.5, 627.0}},
+			wantFails: 1,
+		},
+		{
 			name:      "no audit file",
 			checks:    []check{{620.5, 627.0}},
 			wantFails: 1,
