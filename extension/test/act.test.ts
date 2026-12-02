@@ -446,7 +446,7 @@ test("HOP the slotted button of m2/shadow.html: a hit on the host of its slotted
   assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [{ x: 160, y: 315 }]);
   assert.deepEqual(
     describes(run),
-    [{ backendNodeId: 92, depth: -1, pierce: true }, { backendNodeId: 90 }],
+    [{ backendNodeId: 92, depth: -1, pierce: true }, { backendNodeId: 90, depth: 1 }],
     "the subtree of the target and the hit, whose children come at depth 1; a slotted text node needs no describe",
   );
 });

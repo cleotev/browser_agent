@@ -17,5 +17,21 @@
      {"kind": "wait", "for": "report", "match": {"page": "drag", "ev": "drop"}, "timeout": "10s"},
      {"kind": "check", "what": "report", "match": {"page": "drag", "ev": "dragstart", "id": "item", "trusted": "true"}, "count": 1},
      {"kind": "check", "what": "report", "match": {"page": "drag", "ev": "drop", "id": "zone", "trusted": "true"}, "count": 1}
+   ]},
+  {"id": "I458-slot-button", "step": "g1", "uc": ["UC15"], "proves": [], "tags": [],
+   "title": "The slot rule after #458 on m2/shadow.html: a click on the ref of the button whose label comes through a slot, where the hit is the host of the slotted text, gives no covered and one trusted click",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m2/shadow.html"}, "as": "open", "expect": {"has": {"page": {"url": "$base/m2/shadow.html", "title": "LBA shadow"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "wait", "for": "report", "match": {"page": "shadow", "ev": "load"}, "timeout": "10s"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA shadow"}}}},
+     {"kind": "call", "client": "a", "tool": "find", "args": {"tab_id": "$tab_id", "query": "Slotted label"}, "as": "find_slot", "expect": {"has": {"page": {"matches": [{"role": "button", "name": "Slotted label"}]}}}},
+     {"kind": "save", "name": "slot", "from": "find_slot", "path": "page.matches.0.ref"},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$slot"}, "as": "click_slot", "expect": {"has": {"result": {"ok": true}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "shadow", "ev": "click"}, "timeout": "10s"},
+     {"kind": "check", "what": "report", "match": {"page": "shadow", "ev": "click", "id": "slot-host", "trusted": "true"}, "count": 1}
    ]}
 ]
