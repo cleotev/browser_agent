@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -350,23 +349,24 @@ func TestAnswerMiss(t *testing.T) {
 			root := t.TempDir()
 			if tc.lines != nil {
 				file, err := auditFile(root)
-				if err == nil {
-					err = os.MkdirAll(filepath.Dir(file), 0o700)
-				}
-				if err == nil {
-					err = os.WriteFile(file, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600)
-				}
 				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(file, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			w := (&session{root: root}).newWatcher(t.TempDir(), []Answer{{Prompt: kindProtected, Click: nameAllow}}, false)
-			at := func(ts float64) time.Time { return time.UnixMilli(int64(math.Round(ts * 1000))) }
+			at := func(ts float64) time.Time { return time.UnixMilli(msOf(ts)) }
 			st := &showing{scope: "window", owed: w.entries[0]}
 			for i, c := range tc.checks {
-				st.readAt, st.wantGone = at(c.readAt), at(c.readAt+1)
-				if goOn := w.notTaken(kindProtected, st, at(c.now)); goOn == (tc.wantVoid && i == len(tc.checks)-1) {
-					t.Errorf("check %d: notTaken = %v", i+1, goOn)
+				st.readAt = at(c.readAt)
+				want := !(tc.wantVoid && i == len(tc.checks)-1) // Only the miss that voids the run stops the watcher.
+				if got := w.notTaken(kindProtected, st, at(c.now)); got != want {
+					t.Errorf("check %d: notTaken = %v, want %v", i+1, got, want)
 				}
 			}
 			if got := w.entries[0].fails; got != tc.wantFails {
