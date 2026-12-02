@@ -174,7 +174,7 @@ func buildLine(lba string) string {
 }
 
 // realOut checks the output folder of a call in the real profile: an absolute path
-// outside the repository, and for a new call a folder with nothing in it but an empty
+// outside the repository, and for a new grid a folder with nothing in it but an empty
 // m3 folder (a new, empty folder for each step run).
 func (r *runner) realOut(m3 string) error {
 	out := filepath.Dir(m3)
@@ -184,8 +184,10 @@ func (r *runner) realOut(m3 string) error {
 	if rel, err := filepath.Rel(r.repo, out); err == nil && !strings.HasPrefix(rel, "..") {
 		return fmt.Errorf("the output folder %s is inside the repository", out)
 	}
-	if r.list != nil && r.o.resume != "" {
-		return nil // A resume goes on in the folder of its list file.
+	if r.o.verb == "run" || r.o.resume != "" {
+		// A resume goes on in the folder of its list file, and a run adds one run folder
+		// to the folder of its step (a repeat of one run, #368).
+		return nil
 	}
 	for _, dir := range []string{out, m3} {
 		entries, err := os.ReadDir(dir)
