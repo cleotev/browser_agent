@@ -1,0 +1,14 @@
+{
+  "argv": ["$bin/probe", "--calls", "$run/calls.json", "--", "$lba", "mcp", "--client-name", "$cell"],
+  "env": {"LBA_TEST_ROOT": "$root", "LBA_TEST_CHROME_HOME": "$chrome_home"},
+  "pass_env": [],
+  "files": [{"path": "$run/calls.json", "from": "calls.json", "mode": "0600"}],
+  "modes": {},
+  "endpoints": {},
+  "version": [],
+  "stop": [],
+  "served": {},
+  "calls": {"select": {"kind": "call"}, "name": "name", "prefix": "", "error": "is_error"},
+  "tool_timeout": null,
+  "prompt_size": []
+}

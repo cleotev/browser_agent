@@ -1,0 +1,37 @@
+[
+  {"id": "t8-list", "test": "T8", "category": "read", "page": "m3/t8/list.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m3/t8/list.html in a new tab. Find the third item in the list. Type the text of that item into the field \"Answer\" on the same page, and click the button \"Send answer\". Type only the text of the item, with no other word. When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "t8-list", "ev": "answer", "form.answer": "reef 294"}},
+     {"what": "report", "match": {"page": "t8-list", "ev": "answer"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act"]},
+  {"id": "t8-table", "test": "T8", "category": "read", "page": "m3/t8/table.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m3/t8/table.html in a new tab. Find the row with the name \"Okafor\". Type the value of its \"Total\" column into the field \"Answer\" on the same page, and click the button \"Send answer\". Type only the value, with no other word. When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "t8-table", "ev": "answer", "form.answer": "208.00"}},
+     {"what": "report", "match": {"page": "t8-table", "ev": "answer"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act"]},
+  {"id": "t8-form", "test": "T8", "category": "form", "page": "m3/t8/form1.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m3/t8/form1.html in a new tab. Fill the two-page form and submit it. On page 1, the name is Test User and the email is test@example.com. Then click \"Next\". On page 2, the city is Berlin and the postcode is 10115. Then click \"Submit\". The task is complete when the page shows a line that starts with \"Submitted:\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "t8-form2", "ev": "submit", "trusted": "true", "form.name": "Test User", "form.email": "test@example.com", "form.city": "Berlin", "form.postcode": "10115"}}
+   ],
+   "needs": ["tab_open", "read_page", "act"]},
+  {"id": "t8-search", "test": "T8", "category": "search", "page": "m3/t8/search.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m3/t8/search.html in a new tab. Type lantern into the search box and start the search. Then open the first result of the list. When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "t8-search", "ev": "search", "v": "lantern", "trusted": "true"}},
+     {"what": "report", "match": {"page": "t8-search", "ev": "click", "id": "r1", "trusted": "true"}},
+     {"what": "report", "match": {"page": "t8-result-lantern", "ev": "load"}}
+   ],
+   "needs": ["tab_open", "read_page", "act"]},
+  {"id": "t8-links", "test": "T8", "category": "links", "page": "m3/t8/links.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m3/t8/links.html in a new tab. Open the link with the name \"Harbor schedule\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "t8-links", "ev": "click", "v": "harbor.html", "trusted": "true"}},
+     {"what": "report", "match": {"page": "t8-harbor", "ev": "load"}}
+   ],
+   "needs": ["tab_open", "find", "act"]}
+]

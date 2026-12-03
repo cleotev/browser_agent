@@ -1,0 +1,41 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Task: missing button</title></head><body>
+<h1>Settings</h1>
+<p>Task: click the "Export" button.</p>
+<button id="import">Import</button> <button id="reset">Reset</button>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "t8-missing", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

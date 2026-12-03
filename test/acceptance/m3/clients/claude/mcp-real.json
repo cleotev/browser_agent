@@ -1,0 +1,7 @@
+{"mcpServers": {"lba": {
+  "command": "$run/lba-tee.sh",
+  "args": ["mcp", "--client-name", "m3c-$cell"],
+  "env": {
+    "LBA_BIN": "$lba",
+    "LBA_OUT_LOG": "$run/lba-out.jsonl"
+  }}}}

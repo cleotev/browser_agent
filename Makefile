@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22
+	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -93,6 +93,8 @@ gate-tools:
 	swiftc -O -o "$(GATE_BIN)/uidrive" test/gate/uidrive/main.swift
 	go build -tags lbatest -o "$(GATE_BIN)/scratch" ./test/gate/scratch/cmd/scratch
 	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
+	go build -tags lbatest -o "$(GATE_BIN)/auditcount" ./test/gate/auditcount/cmd/auditcount
+	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
 
 # Each live gate target holds the display awake until this make ends, so the screen does
 # not lock in the run (issue 91). A target runs its recipe once for each make, so one
@@ -178,10 +180,70 @@ acceptance-m22: gate-awake gate-preflight gate-run-tools
 acceptance-m22-lifecycle: gate-awake gate-run-tools
 	"$(GATE_BIN)/gaterun" run --table test/acceptance/m22/rows --step g2 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
+# The rows of M3 with no model (the reference rows of T8, the baseline rows of T23 and
+# of the harder set, and the value rows), on scratch Chromes. It is not part of test.
+# The targets of G-A and G-B run it first.
+acceptance-m3-rows: gate-awake gate-preflight gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m3/rows --step g1 --bin "$(GATE_BIN)" --record M3-rows.md --evidence m3-rows $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G-A of M3 (#357): clientrun runs T8 and then T9 through each cell of
+# test/acceptance/m3/cells.json, on a scratch Chrome. It starts real clients and
+# models, so it is not part of test. The rows of acceptance-m3-rows run first, so a
+# failed row stops it before a model run starts. Both grids always run, so a red T8
+# grid cannot hide T9. No line that holds both may name $(MAKE): make -n would run that
+# line. The pass rule of the step reads the list files and the records, not this exit
+# code (test/acceptance/M3.md). A Ctrl-C reaches clientrun too, which cleans up and then
+# ends by the same signal (#439). The traps end the recipe after the grid that got the
+# signal, also with an older clientrun that exits 1, so T9 does not start. A status
+# above 128 ends it too: a signal sent to clientrun alone never reaches the traps.
+acceptance-m3-a: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
+	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; \
+	"$(GATE_BIN)/clientrun" grid --test T8 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
+	"$(GATE_BIN)/clientrun" grid --test T9 --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run) || rc=1; \
+	exit $$rc
+
+# G-B of M3 (#364): T23, the harder set, T25, and the retry task in the cells, on a scratch
+# Chrome. It starts clients and models, so it is not part of test. It runs on the remote
+# Mac (plan D13). The rows with no model run first. All four grids always run, so a red
+# grid cannot hide the next one. The cell table has no key that limits a test to a
+# client, so the RETRY grid names the two Hermes cells (#361). The pass rule of the step
+# reads the list files and the records, not this exit code (test/acceptance/M3.md).
+# A Ctrl-C reaches clientrun too, which cleans up and then ends by the same signal
+# (#439). The traps end the loop after the grid that got the signal, also with an older
+# clientrun that exits 1. A status above 128 ends it too: a signal sent to clientrun alone
+# never reaches the traps.
+acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
+	@rc=0; trap 'exit 130' INT; trap 'exit 143' TERM; dry='$(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)'; \
+	for t in T23 HARD T25 RETRY; do \
+	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-inkling --cell hermes-sonnet'; fi; \
+	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
+	done; exit $$rc
+
+# G-C of M3 (#368): T8 in the real profile, 1 run for each cell, with the release build. The
+# person is at the computer and answers the site prompt by hand. It starts no scratch tool,
+# so it has no gate-preflight. The lba of the clients is ./lba of build, with no tag. The
+# tagged lba of gate-lba and probe are for the tools/list helper only, in a temporary root,
+# and no client config names them. M3C_TASKS holds the tasks of the decision
+# real_profile_tasks of #368. GATE_DRY_RUN=1 starts no Chrome, no client, and no server.
+M3C_TASKS ?= t8-list t8-table t8-form t8-search t8-links
+
+acceptance-m3-c: gate-awake build gate-lba
+	mkdir -p "$(GATE_BIN)"
+	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
+	"$(GATE_BIN)/clientrun" grid --test T8 --real-profile --runs 1 $(foreach t,$(M3C_TASKS),--task $(t)) --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba
 	go build -o "$(GATE_BIN)/probe" ./test/probe
 	"$(GATE_BIN)/investigate" toolsize --lba "$(GATE_BIN)/lba" --probe "$(GATE_BIN)/probe"
+
+# The base check of M3 (plan D27). No Chrome and no swiftc.
+m3-base: investigate-tool gate-lba
+	go build -o "$(GATE_BIN)/probe" ./test/probe
+	go build -tags lbatest -o "$(GATE_BIN)/gaterun" ./test/gate/gaterun
+	go build -tags lbatest -o "$(GATE_BIN)/m3base" ./test/gate/m3base
+	"$(GATE_BIN)/m3base" --bin "$(GATE_BIN)"
 
 # npm ci empties node_modules first, so a cut-off install leaves no stamp. This
 # rule stays below build, because the first target is what a bare make runs. All

@@ -223,6 +223,16 @@ export async function describe(
   return objectOf(described) as DomNode;
 }
 
+// DOM.describeNode of a node with its children and no deeper node. With no `depth`, Chrome
+// gives no children, also to a node whose one child is a text node, and with `depth: 1` it
+// gives them; the shadowRoots of a host come with both (verified live 2026-12-02, Chrome
+// 158.0.8127.107, #458). The CDP docs give 1 as the default depth.
+async function describeWithChildren(session: CdpSession, tabId: number, node: NodeRef): Promise<DomNode> {
+  const params = { backendNodeId: node.backendNodeId, depth: 1 };
+  const { node: described } = await session.send<{ node?: unknown }>(tabId, "DOM.describeNode", params, node.sessionId);
+  return objectOf(described) as DomNode;
+}
+
 // The nodes under a described node: children, shadow roots, the documents of frames in
 // the same process, pseudo elements, and template content. Not the node itself.
 function nodesUnder(root: DomNode): DomNode[] {
@@ -545,13 +555,21 @@ class Reach {
   // node is its host, as for the slot button of m2/shadow.html (the I3 record). A text
   // node that a <slot> outside the target holds can be the hit too, as in a cover of
   // the same shadow root, so a host with one is a cover. The children of the hit come
-  // with its DOM.describeNode, whose depth is 1 by default (the CDP docs), with no text
-  // node of white space only.
+  // with its DOM.describeNode at depth 1 (describeWithChildren), with no text node of
+  // white space only.
+  // A target text node (a StaticText ref) is in its own flat tree, so a hit on its parent
+  // takes it too (#458). The parent of a target text with no shadow root is taken when it
+  // holds other text nodes, because a mouse event of any of them goes to that parent, as
+  // one of the target does. A host keeps the rule above, because its text nodes can be in
+  // different slots.
   async hostsText(described: DomNode): Promise<boolean> {
     const own = childrenOf(described).filter(isText);
     if (own.length === 0) return false;
+    const target = this.target.backendNodeId;
+    const holdsTarget = own.some(({ backendNodeId }) => backendNodeId === target);
+    if (holdsTarget && nodesIn(described.shadowRoots).length === 0) return true;
     const { texts } = await this.flatTree();
-    return own.every(({ backendNodeId }) => isNumber(backendNodeId) && texts.has(backendNodeId));
+    return own.every(({ backendNodeId }) => backendNodeId === target || (isNumber(backendNodeId) && texts.has(backendNodeId)));
   }
 }
 
@@ -584,7 +602,7 @@ export async function hitTest(
     const hit: NodeRef = sessionId === undefined ? { backendNodeId } : { sessionId, backendNodeId };
     const home = reach !== undefined && reach.target.sessionId === sessionId;
     if (home && (await reach.under(hit))) return reach.target;
-    const described = await describe(session, tabId, hit);
+    const described = await describeWithChildren(session, tabId, hit);
     if (home && ((await reach.labels(hit, described)) || (await reach.hostsText(described)))) return reach.target;
     const frameId = text(described.frameId);
     const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
