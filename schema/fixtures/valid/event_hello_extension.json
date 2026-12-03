@@ -1,1 +1,1 @@
-{"v": 3, "type": "event", "name": "hello", "from": "extension", "protocol_version": 3, "browser_id": "<uuid>", "extension_version": "0.1.0"}
+{"v": 4, "type": "event", "name": "hello", "from": "extension", "protocol_version": 4, "browser_id": "<uuid>", "extension_version": "0.1.0"}

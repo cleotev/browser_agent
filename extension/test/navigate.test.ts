@@ -6,6 +6,7 @@ import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
 import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
 import { DOWNLOAD_WAIT_MS } from "../dist/downloads.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   answered,
   bootWorker,
@@ -1311,7 +1312,7 @@ test("HOP a navigate to a page with a Turnstile widget returns status complete, 
   const response = responseTo(env.port, "nav");
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, { status: "complete", method: "direct" });
-  assert.deepEqual(captchaEvents(env), [{ v: 3, type: "event", name: "captcha_detected", client: CLIENT, tab_id: tabId }]);
+  assert.deepEqual(captchaEvents(env), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: tabId }]);
   assert.equal(stateOfTab(env, tabId), "user");
   assert.equal(env.port.posted.indexOf(captchaEvents(env)[0]) < env.port.posted.indexOf(response), true, "the event goes out before the answer");
   assert.deepEqual(response.cdp.filter((method: string) => !NAVIGATE_ROW.has(method)), [], "each command is in its row of spec 18.1");

@@ -1,1 +1,1 @@
-{"v": 3, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "cdp": ["Page.navigate"]}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "cdp": ["Page.navigate"]}

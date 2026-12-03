@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { tabStripError } from "../dist/cdp_errors.js";
 import { CALL_LIMIT_MS, unknownTabError } from "../dist/dispatch.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
   answered,
   bootWorker,
@@ -1078,7 +1079,7 @@ test("UC40 tab_open with the url of a page with a Turnstile widget starts the ha
   const response = responseTo(env.port, "open");
   assert.equal(response.ok, true, JSON.stringify(response.error));
   assert.deepEqual(response.result.result, {});
-  assert.deepEqual(captchaEvents(env), [{ v: 3, type: "event", name: "captcha_detected", client: CLIENT, tab_id: tabId }]);
+  assert.deepEqual(captchaEvents(env), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: tabId }]);
   assert.ok(env.port.posted.indexOf(captchaEvents(env)[0]) < env.port.posted.indexOf(response), "the event goes out before the answer");
   assert.equal(chrome.storage.session.data.tab_safety[tabId].state, "user");
   assert.equal(commands(chrome).includes("Page.getFrameTree"), false);

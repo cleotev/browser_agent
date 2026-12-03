@@ -1,1 +1,1 @@
-{"v":3,"id":"<uuid>","client":"<pid>","type":"response","ok":false,"error":{"code":"stopped","message":"The user stopped the agent.","fix":"The user stopped the agent. Wait until the user resumes it in the side panel.","source":"builtin"}}
+{"v":4,"id":"<uuid>","client":"<pid>","type":"response","ok":false,"error":{"code":"stopped","message":"The user stopped the agent.","fix":"The user stopped the agent. Wait until the user resumes it in the side panel.","source":"builtin"}}
