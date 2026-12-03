@@ -898,6 +898,8 @@ Each is on the board P14 with the status `Todo`, a sub-issue of #425, and assign
 
 Sign-off page v1: https://claude.ai/artifact/SVhKw4jFUtUHerQYp2CP9T, posted on #425 on 2026-11-29. The person approved it in words on 2026-11-30, with each recommendation of Q1 to Q7. The `<!-- plan-approved -->` comment is on #425 (https://github.com/cleotev/browser_agent/issues/425#issuecomment-7287406899), with `merge_policy: auto`. The next step is `/project-orc 14 --merge-rollup` with the base override `browser_agent=m4`, after `m3` merges into `main` (D3).
 
+Sign-off page v2: https://claude.ai/artifact/WWJyp6boAJ1WrqMbmw82Xw, posted on #425 on 2026-12-03 (https://github.com/cleotev/browser_agent/issues/425#issuecomment-7394357733). It is a new artifact, because the planning agent could not publish to the artifact of v1. It shows the filed state after the intake #402 (sections 4, 9.8, 11.2, and 12) and asks the person Q1 to Q4: approve v2, name the second hosted model of HOST2 (the three decisions of #476), accept the two stops of #464 and #462, and leave part P of #423 with no run-of-record check. The orchestrator starts none of the ten intake issues before the person approves v2 and a new `<!-- plan-approved -->` comment is on #425.
+
 ## 10. Next steps
 
 1. The issue drafts in `docs/M4_ISSUE_DRAFTS.md`.
