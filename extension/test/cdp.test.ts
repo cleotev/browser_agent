@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { DETACHED_TEXT, EXT_DIR, notAttachedText } from "./support.ts";
 import {
+  answered,
   AUTO_ATTACH,
   bootWorker,
   CLIENT,
@@ -24,6 +25,7 @@ import {
   request,
   responseTo,
   restart,
+  stepsAfter,
   tick,
   errorsLogged,
 } from "./fake_chrome.ts";
@@ -61,7 +63,10 @@ function unknownTab(tabId: number) {
   };
 }
 
-type Session = { send(tabId: number, method: string, params?: object): Promise<any> };
+type Session = {
+  send(tabId: number, method: string, params?: object): Promise<any>;
+  withDomain(tabId: number, domain: string, fn: () => Promise<any>, sessionId?: string): Promise<any>;
+};
 type Probe = (session: Session, call: any) => Promise<any>;
 
 const sendOne: Probe = async (session) => session.send(TAB, METHOD);
@@ -411,6 +416,101 @@ test("a command just before the limit still goes out", async (t) => {
   assert.equal(response.ok, true);
   assert.deepEqual(response.cdp, [...FIRST_ATTACH, METHOD, METHOD]);
   assert.equal(probeCommands(env).length, 2);
+});
+
+// --- The off path of a domain (#401; spec 17.5, CDP, and Rules for each P1 tool, item 9)
+
+test("UC15 a domain that a handler past the limit turned on goes off after its response, is not on its list, and the next enable on the tab goes out", async (t) => {
+  let given: any;
+  const env = await bootCdp(t, {
+    past: (session, call) => {
+      given = call;
+      return session.withDomain(TAB, "Runtime", never);
+    },
+    inCall: (session) => session.withDomain(TAB, "Runtime", () => session.send(TAB, METHOD)),
+    bySend: async (session) => {
+      await session.send(TAB, "Log.enable");
+      await session.send(TAB, "Log.disable");
+      await session.send(TAB, "Log.enable");
+      return session.send(TAB, "Log.disable");
+    },
+  });
+
+  env.port.deliver(request("past", "past", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  const past = responseTo(env.port, "past");
+  assert.equal(past.error.code, "timeout");
+  assert.deepEqual(past.cdp, [...FIRST_ATTACH, "Runtime.enable"]);
+  assert.deepEqual(given.cdp, [...FIRST_ATTACH, "Runtime.enable"], "the off after the end adds nothing to the list");
+  assert.deepEqual(probeCommands(env).map(({ method }) => method), ["Runtime.enable", "Runtime.disable"], "the off went out at the end");
+
+  const next = await call(env, "next", "inCall");
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.cdp, ["Runtime.enable", METHOD, "Runtime.disable"], "the enable goes out again, and both are on the list in order");
+
+  const bySend = await call(env, "bySend", "bySend");
+  assert.deepEqual(bySend.cdp, ["Log.enable", "Log.disable", "Log.enable", "Log.disable"], "a disable through send lets the next enable go out");
+
+  assert.deepEqual(probeCommands(env).map(({ method }) => method), [
+    "Runtime.enable", "Runtime.disable",
+    "Runtime.enable", METHOD, "Runtime.disable",
+    "Log.enable", "Log.disable", "Log.enable", "Log.disable",
+  ]);
+  // Only console_read may send it (spec 18.1, rule 1; D19). Each enable went out, and the
+  // fake saw no second one (rule 3).
+  assert.deepEqual(env.chrome.debugger.forbidden, ["Runtime.enable", "Runtime.enable"]);
+  env.chrome.debugger.forbidden.length = 0;
+});
+
+test("UC26 a Stop during a withDomain sends the off once before the detach, and the late off of an old call does not end the domain of the next call", async (t) => {
+  const gates = { a: Promise.withResolvers<void>(), b: Promise.withResolvers<void>(), s: Promise.withResolvers<void>() };
+  // Each call turns its domain on and waits for the gate of its id.
+  const waits = (domain: string): Probe => (session, call) =>
+    session.withDomain(TAB, domain, async () => {
+      await gates[call.id as keyof typeof gates].promise;
+      return {};
+    });
+  const env = await bootCdp(t, { runtime: waits("Runtime"), network: waits("Network") });
+  const count = (method: string) => probeCommands(env).filter((entry) => entry.method === method).length;
+
+  // The holder: a passes the limit with its fn still running, and b turns Runtime on.
+  env.port.deliver(request("a", "runtime", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  assert.equal(responseTo(env.port, "a").error.code, "timeout");
+  assert.equal(count("Runtime.disable"), 1, "the off of a goes out at its end");
+  env.port.deliver(request("b", "runtime", { tab_id: TAB }));
+  await flush();
+  assert.equal(count("Runtime.enable"), 2, "b turns Runtime on again");
+
+  gates.a.resolve();
+  await flush();
+  assert.equal(answered(env, "b"), false);
+  assert.equal(count("Runtime.disable"), 1, "the late end of a sends no off while b holds Runtime");
+
+  gates.b.resolve();
+  await flush();
+  assert.deepEqual(responseTo(env.port, "b").cdp, ["Runtime.enable", "Runtime.disable"]);
+  assert.equal(count("Runtime.disable"), 2);
+  // Only console_read may send it (spec 18.1, rule 1; D19).
+  assert.deepEqual(env.chrome.debugger.forbidden, ["Runtime.enable", "Runtime.enable"]);
+  env.chrome.debugger.forbidden.length = 0;
+
+  // Stop: the off goes out at the end of the call, before the detach, and once.
+  env.port.deliver(request("s", "network", { tab_id: TAB }));
+  await flush();
+  const from = env.chrome.debugger.log.length;
+  await env.mods.stop.stop();
+  await flush();
+  const stopped = responseTo(env.port, "s");
+  assert.equal(stopped.error.code, "stopped");
+  assert.deepEqual(stopped.cdp, ["Network.enable"], "the off after the end is not on the list");
+  assert.deepEqual(stepsAfter(env, from), ["Network.disable", "detach"]);
+
+  gates.s.resolve();
+  await flush();
+  assert.deepEqual(stepsAfter(env, from), ["Network.disable", "detach"], "the end of fn after Stop sends no second off");
 });
 
 test("a failed command stays in the list", async (t) => {

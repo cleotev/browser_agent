@@ -286,7 +286,8 @@ function fakeDebugger() {
   };
 
   const methodFailures = callFailures<string>();
-  // The enables of each session since the last attach of its tab, by "tab/session".
+  // The domains that are on in each session since the last attach of its tab, by
+  // "tab/session": an enable adds, a disable deletes.
   const enabled = new Map<string, Set<string>>();
   const sessionKey = (tabId: number, sessionId?: string) => `${tabId}/${sessionId ?? ""}`;
 
@@ -347,11 +348,15 @@ function fakeDebugger() {
       const target = sessionId === undefined ? { tabId } : { tabId, sessionId };
       debug.log.push({ op: "sendCommand", ...target, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
-      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach.
+      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach. A
+      // disable turns it off, so the enable after it is not a second one.
+      const key = sessionKey(tabId, sessionId);
       if (method.endsWith(".enable")) {
-        const on = enabled.get(sessionKey(tabId, sessionId)) ?? new Set<string>();
+        const on = enabled.get(key) ?? new Set<string>();
         if (on.has(method)) debug.forbidden.push(`a second ${method}`);
-        enabled.set(sessionKey(tabId, sessionId), on.add(method));
+        enabled.set(key, on.add(method));
+      } else if (method.endsWith(".disable")) {
+        enabled.get(key)?.delete(`${method.slice(0, -".disable".length)}.enable`);
       }
       if (debug.holdCommands || debug.holdMethods.has(method)) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
@@ -1749,6 +1754,11 @@ export function responseTo(port: FakePort, id: string) {
 
 export function answered(env: Env, id: string) {
   return responses(env.port).some((frame) => frame.id === id);
+}
+
+// What went out after `from` in the debugger log: the method of a command, or the op.
+export function stepsAfter(env: Env, from: number) {
+  return env.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
 }
 
 // A port is closed: pass the 1-second retry, and the new port has no response.
