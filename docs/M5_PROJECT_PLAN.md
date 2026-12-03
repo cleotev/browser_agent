@@ -1,8 +1,8 @@
 # M5 project plan: LBA, packaging for others
 
-Status: Phase 6 (2026-12-02). The registry, the decisions D1 to D29, the contract, and the design specs are approved. The second-pass review is done, and the person ruled on its findings (section 11). The 37 issue drafts in `docs/M5_ISSUE_DRAFTS.md` have each ruling. M3 is in `main` (section 4.1), and TBD-3 is closed. M3 gave one new decision, D29, and the person accepted it on 2026-12-02 (AM63). The person approved state B9 (mockup version 4) and gave the word to file on 2026-12-02. The board P15 exists. The filing goes on from the branch `m5`.
+Status: Phase 7 (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The sign-off page waits for the approval of the person. The registry, the decisions D1 to D29, the contract, and the design specs are approved, and the person ruled on the findings of the second-pass review (section 11). M3 is in `main` (section 4.1). M4 is not done, so the board starts only after gate step START.
 
-PLAN_STAGE: 6 (B9 is approved; the word to file is given on 2026-12-02)
+PLAN_STAGE: 7 (filed on 2026-12-02; the sign-off page waits for the approval of the person)
 
 Board: [P15: LBA M5 packaging (#15)](https://github.com/users/cleotev/projects/15), made on 2026-11-30. Slug: `P15-lba-m5`.
 
@@ -459,7 +459,7 @@ Each issue but A0 also blocks on A0 (AM39). A0 waits for the start step of the p
 | A16 | M-A | The store ID and key: `allowed_origins`, the manifest `key`, and each pin of the old ID | UC2 | A1, and the two values of the person |
 | A17 | M-A | `file_access_off`: `file_upload` checks the file access of the extension | UC19 | A1, A2 |
 | A18 | M-A | The profile list: a refused read of `Local State` names Full Disk Access (#465, D29) | UC4, and infrastructure for UC23 | A1, A6, A14 |
-| CC1 | M-A | Chain: install | UC1, UC2, UC23 | A6, A7, A8, A10, A16 |
+| CC1 | M-A | Chain: install | UC1, UC2, UC23 | A6, A7, A8, A10, A11, A16 |
 | CC2 | M-A | Chain: version skew | UC6 | A6 |
 | CC3 | M-A | Chain: upgrade | UC7 | A6, A10 |
 | CC4 | M-A | Chain: uninstall | UC9 | A7, A9 |
@@ -472,7 +472,7 @@ Each issue but A0 also blocks on A0 (AM39). A0 waits for the start step of the p
 | B4 | M-B | Documents: the user guide and the reference, with the reference test | UC15, UC24 | A4, A12, A17 |
 | B5 | M-B | The threat model: `docs/user/SECURITY.md` and the three spec texts | UC16 | A3, A4, A14, A15 |
 | B6 | M-B | Store listing: the texts, the permission reasons, the data answers, the test instructions, the icon, and the screenshot | UC17 | A11, A16, B1, B3 |
-| CC8 | M-C | Chain: the stranger (the recipe, the guest, and the judge form for S1 and S2) | UC22 | A4, A10, A11, B1, B2 |
+| CC8 | M-C | Chain: the stranger (the recipe, the guest, and the judge form for S1 and S2) | UC22 | A4, A10, A11, B1, B2, B6 |
 | C1 | M-C | The store rows: the script of gate step INV-S | UC19, UC26 | A2, A11, A14 |
 | C2 | M-C | Version 0.5.1: `activeTab` if INV-S confirms that the file access switch needs it, and the corrections from the INV-S record | UC19, and infrastructure for UC26 | A17, C1, and part 1 of INV-S |
 | CC9 | M-C | Chain: `file_upload` on a store install | UC19 | A17, C2 |
@@ -650,6 +650,7 @@ Each amendment below is a ruling of section 11.1 or 11.2 in full. The first text
 | AM61 | the epic | F8, F18, F46 | **For the epic.** The wire traces (F8, with the corrections of AM38, AM47, and AM53), the scored checklist (F18, with each gap now covered or deferred), and the state matrix (F46) go in the epic in Phase 6. #CC4 names the matrix. A cell of the matrix whose finding the refutation step removed gets its owner or the word "refuted" with the reason. |
 | AM62 | AM27, AM37, AM39, AM41, AM42, AM45, AM48, AM49, AM56, AM58, 10.2 | the notes of the six agents | **Rulings from the round that applied the review.** (1) AM45: the row `CC2-ext-newer` and `M5-RUNNER-3` cannot prove the hello path alone, because the host starts its read of stdin and its scan of the socket folder together (`internal/host/relay.go:60-61`). Each row passes on both paths, and the Go unit test of #A1 is the proof of the hello path. A recorded limit. (2) AM39: the repair text of #A0 for a `project/15` that exists is "merge `origin/m5` into `project/15` and push". #A0 also has the edge #425 (the epic of P14) in "Blocked by", as #397 has #371. (3) AM27: a finding of #B5 has the draft name `TM<n>`, because `F<n>` is a finding of the review. The public `SECURITY.md` names a fix in words and holds no issue number of the private repository. (4) AM56 covers a statement that waits for a gate. The sentence of AM60 for `SUPPORT.md` stays. (5) New blocks: #B2 on #A10, and #B6 on #B1. The PATH criteria of #B1 and #B2 compare with the text table of #A10 in spec 17.6, because the source of `install.sh` holds the line with escape characters. (6) AM41: the recording is a part of gate step STORE. (7) AM37: `docs/store/`, `docs/RELEASE.md`, `.github/`, and `release/*.txt` are public paths. `TestPublicTree` reads the home path from `os.UserHomeDir()`, so the test holds no account name. `TestSpikeOutOfBuild` reads the spike of `research/` only when the file exists. The public tree holds the host name of the author in examples of the spec, in test fixtures, and in the gate records of M1 to M2.2, so in PUB the person reads the tree before the push and rules: keep, or change in `m5` and run REL again. (8) AM48: `make public-tree DOCS_ONLY=1` fails when `VERSION` of `HEAD` differs from `VERSION` of the public tree. (9) AM58: a file `lba.host-*.tmp` with no other LBA file does not count as installed and stays. A recorded limit. (10) AM59: the G51 commit is the release commit of version 0.5.1, which has #C2 and #CC9. (11) AM42: the fix of path 3 also names the switch, for a person with a zip copy whose switch is off. The person gives the ruling on `activeTab` in the record of INV-S, part 1, or as a comment on #C2, and #C2 halts with neither. (12) AM38: `release/addresses.txt` holds full addresses (also the homepage of the listing), and `TestFixedAddresses` leaves out a release address, which gives 404 before the release. |
 | AM63 | D29, UC4, UC23, S9, A14, 8.1, 8.2, 10.2, 10.3, 10.4 | #465 | **The details of D29** (accepted 2026-12-02). (1) The state is B9 of the pick block of M2.1, not a state of board H: today B8 shows "LBA could not read the profile list." with no reason (`extension/src/browser_view.ts:25`, `:186-199`). Section 8.2 has its spec block. (2) The contract gets S19 and S20, and #A1 owns them. (3) The new issue #A18 owns `launch.ReadProfiles` (it keeps the permission error with `%w`), `profileList` and the hello key, `localStateFailed`, the store of the key in the extension, B9, the anchor `b9` of `FAULT_ANCHORS`, one Go unit test, one TypeScript unit test, and the gate row `A18-no-access`. (4) A gate row cannot get the refusal of macOS on a scratch Chrome, because the scratch data is in a test folder. A `sandbox-exec` profile that denies the read of `Local State` to the daemon gives the same error ("Operation not permitted"). So the row field `sandbox` of #A14 names a profile file of `test/gate/sandbox/` (`"no-network"` for #A14), and #A18 adds `no-local-state.sb`. `gaterun` refuses a `browser_launch` call only with `no-network`. If row K6 shows that no session runs under `sandbox-exec`, #A18 has no row, and its unit tests and row K14 are the proof (a recorded limit). (5) `lba doctor` gets the check `profiles` as row 5, before `extension`, so it has thirteen checks (#A8). Its fault: `macOS refuses the read of <path>`, with the fix "Give Full Disk Access to this terminal app and to the app that starts your MCP client: System Settings, Privacy & Security, Full Disk Access. Quit each of these apps and open it again. Then start the MCP client again." The doctor runs in Terminal, so it sees only the grant of Terminal: a client app with no grant is a recorded limit. (6) Row K14 of #A3 runs in the guest: the Full Disk Access rows of the TCC database, then the read of `Local State` and a test write in `NativeMessagingHosts`, through `tart exec` and through Terminal, the prompt of macOS if one shows, and the macOS version. If the write from Terminal fails, #A3 halts for the person, because `install.sh` (D2) then needs the grant first. If macOS 26 refuses nothing, the documents say that the refusal is from macOS 27 (the M3 record, 27.0.1). (7) The documents: the quick start (#B1) gives the step, the fault guide (#B2) gets the part "macOS does not let LBA read the profile list" with the anchor `macos-does-not-let-lba-read-the-profile-list`, so the panel has six fixed anchors, and the privacy statement (#B3) says why LBA reads `Local State`. (8) The stranger test (#CC8) records the grants of its guest. If the pick shows B9, the subagent gives the grant by real clicks in System Settings, as the quick start says, and the judge counts that as a step of the documents. (9) CC6 gets case (d). (10) The drafts use the copy of 8.2 before the person approved the mockup of B9. A change of the copy changes 8.2, #A18, #B1, and #B2. (11) From Checks 6, 7, and 11 on this change (2026-12-02): `link: false` on an unpaired home also skips the pairing of the runner (#A2); macOS applies Full Disk Access to a running app only after it quits (from general knowledge), so the copy of B9, S20, and the row `profiles` name the quit, and K14 records it; with two clients the pick works when one can read; with a pairing record `browser_launch` reads no `Local State`; with no record and no extension, S20 comes before `extension_missing`; `UNINSTALL.md` names the grant as a trace; #A1 owns the texts of S19 and S20 in spec 17.6, and #A18 the copy of B9; the row `A8-clean` runs `lba doctor` under the profile `no-local-state`. |
+| AM64 | 10.2, AM55 | The check at the filing (2026-12-02) | **Two hop blocks.** `project-orc` reads each `#number` in a `## Blocked by` section as a block, and it halts a chain issue that can start before each hop issue of its row in `## Chain Claims` is merged. Two hops had no block: #A11 of #CC1 (the zip of the Exit, "Serves: #CC8, #CC1") and #B6 of #CC8. So #CC1 blocks on #A11 and #CC8 on #B6. #CC1 moves from wave 9 to wave 10, #CC8 from 10 to 11, and #B7 from 11 to 12. The note of #CC8 that names #B6 and #B7 moves from `## Blocked by` to `## Rollout order`, because its `#B7` made the loop #CC8, #B7, #CC8. No design changes. |
 
 ## 12. Next steps
 
@@ -657,4 +658,50 @@ Each amendment below is a ruling of section 11.1 or 11.2 in full. The first text
 2. Done on 2026-12-02: the check of M3 and M4 (section 4.1). TBD-3 is closed. On the word of the person, `origin/main` was merged into `m4` and pushed (724656a).
 3. Done on 2026-12-02: D29 is accepted and applied (AM63): the issue #A18 and the changes of #A1, #A3, #A8, #A14, #B1, #B2, #B3, #CC6, #CC7, #CC8, and the epic. Checks 6, 7, and 11 ran on the change.
 4. Done on 2026-12-02: the person approved state B9 (mockup version 4, https://claude.ai/artifact/5PvzCQMv4JcL9a5DiHa1dy) with the copy of section 8.2.
-5. Given on 2026-12-02: the word of the person for two steps: a branch `m5` from `main` with the four plan documents (a commit and a push, because each issue body links `blob/m5/docs/M5_PROJECT_PLAN.md`), and the filing of the issues. Then Phase 6 (the board and the epic) and Phase 7 (the sign-off page).
+5. Given on 2026-12-02: the word of the person for two steps: a branch `m5` from `main` with the four plan documents (a commit and a push, because each issue body links `blob/m5/docs/M5_PROJECT_PLAN.md`), and the filing of the issues. Then Phase 6 (the board and the epic) and Phase 7 (the sign-off page). Done on 2026-12-02: `m5` at ea6f3f3, and the filing of section 13, with AM64, which the person approved before the filing.
+6. The person approves the sign-off page. Then the approval comment on #516, and `/project-orc 15` after gate step START.
+
+## 13. Filed on GitHub (2026-12-02)
+
+The epic is #516. The board P15 has the epic and the 37 issues, each a sub-issue of #516 in wave order, with the Priority P0 (M-A, 25 issues), P1 (M-B, 8 issues), or P2 (M-C, 4 issues). #479 (A0) and #483 (A4) have the label `size:trivial`. Each issue is assigned to the person and has the status Todo. The decisions comment of #516 has `store_extension_id` and `store_public_key` under #495, each with the placeholder for the value. Before the filing, the check of the `## Blocked by` sections found a loop and two hops with no block, and the person approved AM64. The waves below are those of the filed `## Blocked by` sections (the DAG of `project-orc`), counted from wave 0.
+
+| Draft | Issue | Wave | Priority |
+|---|---|---|---|
+| A0 | #479 | 0 | P0 |
+| A1 | #480 | 1 | P0 |
+| A4 | #483 | 1 | P1 |
+| A2 | #481 | 2 | P0 |
+| A5 | #484 | 2 | P0 |
+| A16 | #495 | 2 | P0 |
+| A3 | #482 | 3 | P0 |
+| A12 | #491 | 3 | P0 |
+| A13 | #492 | 3 | P0 |
+| A17 | #496 | 3 | P0 |
+| A7 | #486 | 4 | P0 |
+| A9 | #488 | 4 | P0 |
+| A14 | #493 | 4 | P0 |
+| A15 | #494 | 4 | P0 |
+| CC5 | #502 | 4 | P0 |
+| B4 | #508 | 4 | P1 |
+| A6 | #485 | 5 | P0 |
+| CC4 | #501 | 5 | P0 |
+| CC7 | #504 | 5 | P0 |
+| B3 | #507 | 5 | P1 |
+| B5 | #509 | 5 | P1 |
+| A18 | #497 | 6 | P0 |
+| CC2 | #499 | 6 | P0 |
+| A8 | #487 | 7 | P0 |
+| CC6 | #503 | 7 | P0 |
+| A10 | #489 | 8 | P0 |
+| A11 | #490 | 9 | P0 |
+| CC3 | #500 | 9 | P0 |
+| B1 | #505 | 9 | P1 |
+| B2 | #506 | 9 | P1 |
+| CC1 | #498 | 10 | P0 |
+| B6 | #510 | 10 | P1 |
+| C1 | #512 | 10 | P2 |
+| CC8 | #511 | 11 | P2 |
+| C2 | #513 | 11 | P2 |
+| CC9 | #514 | 12 | P2 |
+| B7 | #515 | 12 | P1 |
+| E | #516 | | |

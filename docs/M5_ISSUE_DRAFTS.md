@@ -1,6 +1,6 @@
 # M5 issue drafts
 
-Status: draft of 2026-11-30, after the second-pass review. Each ruling of plan section 11 is applied (AM37 to AM63, with D29). Each draft is the verbatim body of one issue. `#E` stands for the epic number, and `#A0` to `#A17`, `#B1` to `#B7`, `#C1`, `#C2`, and `#CC1` to `#CC9` for the issue numbers that GitHub gives at filing. The drafts follow the plan `docs/M5_PROJECT_PLAN.md`, with its decisions D1 to D29 and its amendments AM1 to AM63. Agents wrote the drafts on `m4-plan` at a672bd5, in three rounds. Nothing here is on GitHub.
+Status: draft of 2026-11-30, after the second-pass review. Each ruling of plan section 11 is applied (AM37 to AM64, with D29). Each draft is the verbatim body of one issue. `#E` stands for the epic number, and `#A0` to `#A17`, `#B1` to `#B7`, `#C1`, `#C2`, and `#CC1` to `#CC9` for the issue numbers that GitHub gives at filing. The drafts follow the plan `docs/M5_PROJECT_PLAN.md`, with its decisions D1 to D29 and its amendments AM1 to AM63. Agents wrote the drafts on `m4-plan` at a672bd5, in three rounds. Filed on 2026-12-02: the epic is #516, and the issues are #479 to #515 in the order of this file (plan section 13). The filed bodies have the issue numbers in place of the draft IDs.
 
 The first section is the draft of the tracking issue (the epic). Then the 37 issues come in the order of plan 10.2. The last section, "Open notes", is not part of any issue.
 
@@ -10,7 +10,7 @@ The first section is the draft of the tracking issue (the epic). Then the 37 iss
 
 Package LBA for people other than the author: a published `lba` program and extension, one command to install and one to remove, a quick start for each client, a fault guide, a threat model with the known limits, and a privacy statement, so that a stranger on a clean macOS arm64 account with Google Chrome installs LBA, connects an MCP client, and completes the T8 task with no help from the author and no install step that the documents do not give.
 
-Spec: `BROWSER_AGENT_SPEC.md`, section 13, item 5, and section 14. Plan: `docs/M5_PROJECT_PLAN.md`, with the decisions D1 to D29 and the amendments AM1 to AM63. Research: `docs/M5_RESEARCH_NOTES.md`. Review: `docs/M5_REVIEW_NOTES.md`. Board: P15. Work branch: `m5`.
+Spec: `BROWSER_AGENT_SPEC.md`, section 13, item 5, and section 14. Plan: `docs/M5_PROJECT_PLAN.md`, with the decisions D1 to D29 and the amendments AM1 to AM64. Research: `docs/M5_RESEARCH_NOTES.md`. Review: `docs/M5_REVIEW_NOTES.md`. Board: P15. Work branch: `m5`.
 
 ## Summary
 
@@ -3029,7 +3029,7 @@ Hands on: `release/lba-extension-<VERSION>.zip`, whose manifest keeps `key`, for
 - #A10
 
 ## Rollout order
-Milestone M-A (plan section 9). It comes after #A5 (`VERSION`, the version step, the pinned toolchain, and `make release`) and #A10 (plan AM14: both change `make release` and `cmd/lba/build_test.go`). It blocks #B6, #C1, and #CC8 (plan 10.2). Gate step REL runs `make package` after it.
+Milestone M-A (plan section 9). It comes after #A5 (`VERSION`, the version step, the pinned toolchain, and `make release`) and #A10 (plan AM14: both change `make release` and `cmd/lba/build_test.go`). It blocks #B6, #C1, #CC1, and #CC8 (plan 10.2, AM64). Gate step REL runs `make package` after it.
 
 ## Proves
 Proves: UC2, UC18, UC25
@@ -4398,10 +4398,11 @@ Harness: the rows in `test/acceptance/m5/rows/cc1.json`, run by `gaterun` on a s
 - #A7 (and through it #A1 and #A3). The Exit reads "no block LBA program", and #A7 writes that block (plan AM55).
 - #A8 (and through it #A2, #A3, and #A5)
 - #A10 (and through it #A2, #A3, and #A5)
+- #A11 (and through it #A5 and #A10). The Exit uses `lba-extension-<VERSION>.zip`, whose manifest keeps `key`, and #A11 makes that zip (plan AM64).
 - #A16 (and through it #A1, and the two values of the person)
 
 ## Rollout order
-Milestone M-A (plan section 9). Terminal node of CC1, after #A6, #A7, #A8, #A10, and #A16 (plan 10.2, with AM55). Its rows run in gate step G1. Gate steps S1 and S2 come later, in milestone M-C.
+Milestone M-A (plan section 9). Terminal node of CC1, after #A6, #A7, #A8, #A10, #A11, and #A16 (plan 10.2, with AM55 and AM64). Its rows run in gate step G1. Gate steps S1 and S2 come later, in milestone M-C.
 
 ## Proves
 Proves: UC1, UC2, UC23
@@ -6923,11 +6924,12 @@ Harness: the written recipe `test/acceptance/m5/STRANGER.md`, with the guest hel
 - #A11
 - #B1 (and through it #A16)
 - #B2 (and through it #A9)
-
-The hop owner #B6 is not in this list (plan 10.2). The recipe needs no text of #B6: the store item is a need of gate step S2, which comes after gate step STORE. #B7 lands after this issue, and its file `release/addresses.txt` is a need of the gate steps only.
+- #B6 (the store texts, a hop of the chain for gate step S2; plan AM64)
 
 ## Rollout order
-Milestone M-C (plan section 9). Terminal node of CC8, after #A4, #A10, #A11, #B1, and #B2. Gate step S1 uses the recipe after gate step PUB. Gate step S2 uses it after gate step R51, with the store item published (plan 10.3, AM47, AM59). M5 closes with S2 (plan AM1).
+Milestone M-C (plan section 9). Terminal node of CC8, after #A4, #A10, #A11, #B1, #B2, and #B6. Gate step S1 uses the recipe after gate step PUB. Gate step S2 uses it after gate step R51, with the store item published (plan 10.3, AM47, AM59). M5 closes with S2 (plan AM1).
+
+The hop owner #B6 is in the list "Blocked by" because `project-orc` halts a chain issue that can start before each of its hop issues is merged (plan AM64). The recipe needs no text of #B6: the store item is a need of gate step S2, which comes after gate step STORE. #B7 lands after this issue, and its file `release/addresses.txt` is a need of the gate steps only.
 
 ## Proves
 Proves: UC22
@@ -7612,7 +7614,7 @@ Line numbers are for a672bd5. #A0 gives the corrections, also for the lines that
    - The two repositories (AM37). The text states the state from gate step PUB on, with the words "from the release 0.5.0", because this issue merges before PUB and the public reader comes after it. Development is in the private repository `cleotev/browser_agent-dev`, on the branch `m5` (GitHub project P15). The public repository `cleotev/browser_agent` gets one commit for each release, and document commits (`make public-tree DOCS_ONLY=1`, AM48). The work of milestone M-C (#C2) stays on `m5`. No branch of the private repository goes to the public repository, so the merge of `m5` into `main` is not the release path: the release path is `docs/RELEASE.md`. The merge of `m5` into `main` of the private repository stays with the person (D23). Correct each sentence of `CLAUDE.md` that says something else. The repository holds LBA through M5. M6 is the next part.
    - One sentence for the public reader (the recorded limit of AM37): `CLAUDE.md` and the spec name plan documents, `SPEC_SUMMARY.html`, and issue numbers that the public repository does not have.
    - The tools: read `toolTable`. M5 adds no tool. The M4 text of #424 on the tools stays, and one sentence says that a tool that `## Block tools` of a policy file names leaves the tool list (S15).
-   - Section 17.6 is the M5 contract, and the M5 plan is `docs/M5_PROJECT_PLAN.md` with D1 to D29 and the amendments AM1 to AM63 (there is no AM33; AM55). `test/acceptance/M5.md` is the record form of the gate steps of plan 10.3, with START, IMG after G1 and after G2, and G51 (AM59).
+   - Section 17.6 is the M5 contract, and the M5 plan is `docs/M5_PROJECT_PLAN.md` with D1 to D29 and the amendments AM1 to AM64 (there is no AM33; AM55). `test/acceptance/M5.md` is the record form of the gate steps of plan 10.3, with START, IMG after G1 and after G2, and G51 (AM59).
    - `CLAUDE.md:13`: in the place of "Until M5, …": the extension comes from the Chrome Web Store or from "load unpacked" of `lba-extension-<VERSION>.zip`, and the program from `install.sh` or from a build (D1, D2, AM7). The `key` of `extension/manifest.json` is the public key of the store item: keep it. `make package` takes it out of the store zip only. The version is the file `VERSION` (S1). The repository has no CI (D12).
    - The line on the public suffix list: the snapshot date of #A11, and the same steps.
 5. `CLAUDE.md:15-47` ("Commands"): add `make release` and `make package` (D3), `make investigate-m5`, `make acceptance-m5` (G1 of M5), and `make acceptance-m5-lifecycle` (G2 of M5, after G1), with the folder `test/acceptance/m5/rows/` and the flags `--record M5.md --evidence m5` of the runner. Add the rule of AM2: no gate row on the host runs `install.sh`, `lba register`, or `lba uninstall` of a release build. Name the store kit (`test/acceptance/m5/store/`) and the steps that run in a tart guest (S1, both parts of INV-S, and S2). Name `docs/RELEASE.md` as the steps of a release for the author: the gate steps REL, PUB, and R51 (AM54). Add the release targets `make public-tree PUBLIC_DIR=<dir>` with `DOCS_ONLY=1` (AM37, AM48), `make vulncheck` (AM43), and `make check-addresses` (AM38, step 16), and say that the last two open network connections and are no part of `make test`. Name the gate steps of plan 10.3 that have no target of their own (AM59): START, the step of the person that starts the board; IMG, after G1 and after G2; and G51, which runs G1, G2, IMG, G3, SIZE, and REL again on the release commit of version 0.5.1, which has #C2 and #CC9, before R51. Take each name from the merged `Makefile`.
