@@ -74,7 +74,7 @@ func (rr *rowRun) run() string {
 		for i := range rr.row.Steps {
 			s := &rr.row.Steps[i]
 			if err := rr.step(i+1, s); err != nil {
-				reason = fmt.Sprintf("step %d (%s): %v", i+1, s.Kind, err)
+				reason = stepError(i, s, err).Error()
 				break
 			}
 		}
@@ -110,7 +110,6 @@ func (rr *rowRun) runCleanup() string {
 		return ""
 	}
 	rr.inCleanup = true
-	defer func() { rr.inCleanup = false }()
 	var faults []string
 	for i := range rr.row.Cleanup {
 		s := &rr.row.Cleanup[i]
@@ -119,7 +118,7 @@ func (rr *rowRun) runCleanup() string {
 			continue
 		}
 		if err := rr.step(i+1, s); err != nil {
-			faults = append(faults, fmt.Sprintf("cleanup step %d (%s): %v", i+1, s.Kind, err))
+			faults = append(faults, cleanupError(i, s, err).Error())
 		}
 	}
 	return strings.Join(faults, "; ")

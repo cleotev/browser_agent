@@ -14,7 +14,7 @@
 //
 // With --dry-run the command checks the table and prints each row and each step. It
 // starts no Chrome, no daemon, and no server, and it runs no preflight. With --only it
-// runs or prints only the rows of the step with those ids, in table order.
+// runs or prints only the rows of the step with those ids, in run order.
 package main
 
 import (

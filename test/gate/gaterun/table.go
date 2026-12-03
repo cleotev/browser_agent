@@ -115,12 +115,18 @@ type FileSpec struct {
 	Text string `json:"text" ref:"y"`
 }
 
-// perm returns the mode of the file. The validator checked the text.
+// perm returns the mode of the file.
 func (f FileSpec) perm() os.FileMode {
 	if f.Mode == "" {
 		return 0o600
 	}
-	n, _ := strconv.ParseUint(f.Mode, 8, 32)
+	return modeBits(f.Mode)
+}
+
+// modeBits returns the permission bits of the octal text of a mode, such as "0600".
+// The validator checked the text with octalMode.
+func modeBits(text string) os.FileMode {
+	n, _ := strconv.ParseUint(text, 8, 32)
 	return os.FileMode(n)
 }
 
@@ -704,21 +710,26 @@ func decodeRow(raw json.RawMessage) (*Row, error) {
 	if err := row.Chrome.UnmarshalJSON(w.Chrome); err != nil {
 		return nil, err
 	}
-	row.Steps = make([]Step, len(w.Steps))
-	for i, rawStep := range w.Steps {
-		step := &row.Steps[i]
-		if err := step.UnmarshalJSON(rawStep); err != nil {
-			return nil, stepError(i, step, err)
-		}
+	var err error
+	if row.Steps, err = decodeSteps(w.Steps, "step"); err != nil {
+		return nil, err
 	}
-	row.Cleanup = make([]Step, len(w.Cleanup))
-	for i, rawStep := range w.Cleanup {
-		step := &row.Cleanup[i]
-		if err := step.UnmarshalJSON(rawStep); err != nil {
-			return nil, cleanupError(i, step, err)
-		}
+	if row.Cleanup, err = decodeSteps(w.Cleanup, "cleanup step"); err != nil {
+		return nil, err
 	}
 	return &row, nil
+}
+
+// decodeSteps decodes one list of steps of a row. An error names the place of the
+// step, its number, and its kind.
+func decodeSteps(raws []json.RawMessage, place string) ([]Step, error) {
+	steps := make([]Step, len(raws))
+	for i, raw := range raws {
+		if err := steps[i].UnmarshalJSON(raw); err != nil {
+			return nil, placeError(place, i, &steps[i], err)
+		}
+	}
+	return steps, nil
 }
 
 // placeError puts the place of a step, its number from 1, and its kind before an

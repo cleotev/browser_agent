@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
@@ -184,19 +183,16 @@ func checkFile(k *CkFile) error {
 		return fmt.Errorf("no file %s", k.Path)
 	case k.State == "absent" && len(found) > 0:
 		return fmt.Errorf("the file %s is there", found[0])
-	case k.State != "present" || k.Mode == "":
+	case k.Mode == "": // The validator takes a mode only with state present.
 		return nil
 	}
-	want, err := strconv.ParseUint(k.Mode, 8, 32)
-	if err != nil {
-		return fmt.Errorf("the mode %q is no octal file mode", k.Mode)
-	}
+	want := modeBits(k.Mode)
 	for _, path := range found {
 		info, err := os.Stat(path)
 		if err != nil {
 			return err
 		}
-		if got := info.Mode().Perm(); uint64(got) != want {
+		if got := info.Mode().Perm(); got != want {
 			return fmt.Errorf("%s has mode %04o, want %s", path, got, k.Mode)
 		}
 	}
@@ -552,7 +548,7 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 			sent = append(sent, cmd)
 			switch {
 			case slices.Contains(cdpAccepted, cmd):
-			case strings.HasSuffix(cmd, ".enable") && slices.Contains(k.Enables[key], cmd):
+			case slices.Contains(k.Enables[key], cmd): // The validator takes only .enable commands there.
 			case strings.HasSuffix(cmd, ".enable"):
 				faults = append(faults, fmt.Sprintf("%s sent %s", key, cmd))
 			case !slices.Contains(allowed, cmd):

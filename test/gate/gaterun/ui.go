@@ -849,7 +849,8 @@ func (u *ui) chromeEnd() error {
 // hostTerm is the ui step host_term (AM58), the TERM of cc7_term in
 // test/acceptance/m2/cc7.sh: the host is the one child of the scratch Chrome pid whose
 // program is the same file as the lba of --bin. With no such child, or more than one,
-// no signal goes out. The proof is that the pid is gone, or a zombie, within 5 s.
+// no signal goes out. The proof is that the pid is gone, or a zombie, within
+// hostTermWait.
 func (u *ui) hostTerm() error {
 	if u.pid <= 0 {
 		return errors.New("host_term with no pid of a scratch Chrome")
@@ -862,18 +863,23 @@ func (u *ui) hostTerm() error {
 	if err != nil {
 		return fmt.Errorf("host_term: the process table: %w", err)
 	}
+	parent := strconv.Itoa(u.pid)
 	var hosts []int
 	for _, line := range strings.Split(string(table), "\n") {
 		f := strings.Fields(line)
-		if len(f) != 2 || f[1] != strconv.Itoa(u.pid) {
+		if len(f) != 2 || f[1] != parent {
 			continue
 		}
+		child, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue
+		}
+		// One read for each child: the path of the program can have spaces.
 		comm, err := exec.Command("/bin/ps", "-o", "comm=", "-p", f[0]).Output()
 		if err != nil {
 			continue // The child ended.
 		}
-		info, err := os.Stat(strings.TrimSpace(string(comm)))
-		if child, cerr := strconv.Atoi(f[0]); cerr == nil && err == nil && os.SameFile(info, lba) {
+		if info, err := os.Stat(strings.TrimSpace(string(comm))); err == nil && os.SameFile(info, lba) {
 			hosts = append(hosts, child)
 		}
 	}

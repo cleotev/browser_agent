@@ -259,21 +259,18 @@ func printDryRow(r *Row, w io.Writer) error {
 		}
 		fmt.Fprintf(w, "FILE %s\n", encodeTree(nil, tree))
 	}
-	for i := range r.Steps {
-		s := &r.Steps[i]
-		tree, err := structTree(reflect.ValueOf(s.inner()).Elem(), sc, "kind")
-		if err != nil {
-			return stepError(i, s, err)
+	for _, list := range []struct {
+		label, place string
+		steps        []Step
+	}{{"STEP", "step", r.Steps}, {"CLEANUP", "cleanup step", r.Cleanup}} {
+		for i := range list.steps {
+			s := &list.steps[i]
+			tree, err := structTree(reflect.ValueOf(s.inner()).Elem(), sc, "kind")
+			if err != nil {
+				return placeError(list.place, i, s, err)
+			}
+			fmt.Fprintf(w, "%s %d %s %s\n", list.label, i+1, s.Kind, encodeTree(nil, tree))
 		}
-		fmt.Fprintf(w, "STEP %d %s %s\n", i+1, s.Kind, encodeTree(nil, tree))
-	}
-	for i := range r.Cleanup {
-		s := &r.Cleanup[i]
-		tree, err := structTree(reflect.ValueOf(s.inner()).Elem(), sc, "kind")
-		if err != nil {
-			return cleanupError(i, s, err)
-		}
-		fmt.Fprintf(w, "CLEANUP %d %s %s\n", i+1, s.Kind, encodeTree(nil, tree))
 	}
 	return nil
 }
