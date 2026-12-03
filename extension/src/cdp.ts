@@ -466,8 +466,15 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
   // off goes out once: domainOffFor drops the holder at the first send. As for focus, the
   // extension does not wait for its reply while a dialog is open.
   const withDomain = async <T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T> => {
+    await ready(tabId, sessionId);
     refuseEnded();
     const key = holderKey(tabId, domain, sessionId);
+    const holder = domainHolders.get(key);
+    // A domain that is on with no holder (a domain that stays on across calls) or that this
+    // call holds already: this call did not turn it on, so it takes no holder and sends no off.
+    if (enabledIn(tabId, sessionId)?.has(`${domain}.enable`) && (holder === undefined || holder === call)) {
+      return fn();
+    }
     domainHolders.set(key, call);
     try {
       await send(tabId, `${domain}.enable`, undefined, sessionId);
