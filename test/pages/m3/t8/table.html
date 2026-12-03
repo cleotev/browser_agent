@@ -1,0 +1,96 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Task T02: table</title></head><body>
+<h1>Invoices</h1>
+<table border="1">
+<tr><th>Name</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr>
+<tr><td>Novak</td><td>1</td><td>8.00</td><td>8.00</td></tr>
+<tr><td>Ito</td><td>8</td><td>56.00</td><td>448.00</td></tr>
+<tr><td>Quinn</td><td>8</td><td>16.00</td><td>128.00</td></tr>
+<tr><td>Dubois</td><td>9</td><td>17.00</td><td>153.00</td></tr>
+<tr><td>Rossi</td><td>8</td><td>37.00</td><td>296.00</td></tr>
+<tr><td>Haddad</td><td>4</td><td>51.00</td><td>204.00</td></tr>
+<tr><td>Dlamini</td><td>3</td><td>31.00</td><td>93.00</td></tr>
+<tr><td>Yilmaz</td><td>7</td><td>12.00</td><td>84.00</td></tr>
+<tr><td>Lund</td><td>7</td><td>31.00</td><td>217.00</td></tr>
+<tr><td>Meyer</td><td>4</td><td>5.00</td><td>20.00</td></tr>
+<tr><td>Lopez</td><td>5</td><td>60.00</td><td>300.00</td></tr>
+<tr><td>Fahmy</td><td>5</td><td>6.00</td><td>30.00</td></tr>
+<tr><td>Ibrahim</td><td>4</td><td>16.00</td><td>64.00</td></tr>
+<tr><td>Kowalski</td><td>7</td><td>59.00</td><td>413.00</td></tr>
+<tr><td>Khan</td><td>2</td><td>7.00</td><td>14.00</td></tr>
+<tr><td>Wang</td><td>3</td><td>18.00</td><td>54.00</td></tr>
+<tr><td>Evans</td><td>8</td><td>21.00</td><td>168.00</td></tr>
+<tr><td>Nakamura</td><td>1</td><td>54.00</td><td>54.00</td></tr>
+<tr><td>Tanaka</td><td>6</td><td>58.00</td><td>348.00</td></tr>
+<tr><td>Costa</td><td>5</td><td>29.00</td><td>145.00</td></tr>
+<tr><td>Patel</td><td>2</td><td>9.00</td><td>18.00</td></tr>
+<tr><td>Jones</td><td>2</td><td>18.00</td><td>36.00</td></tr>
+<tr><td>Xu</td><td>4</td><td>5.00</td><td>20.00</td></tr>
+<tr><td>Fischer</td><td>6</td><td>28.00</td><td>168.00</td></tr>
+<tr><td>Adeyemi</td><td>8</td><td>13.00</td><td>104.00</td></tr>
+<tr><td>Vogel</td><td>8</td><td>58.00</td><td>464.00</td></tr>
+<tr><td>Abe</td><td>3</td><td>60.00</td><td>180.00</td></tr>
+<tr><td>Chen</td><td>7</td><td>16.00</td><td>112.00</td></tr>
+<tr><td>Mbeki</td><td>3</td><td>24.00</td><td>72.00</td></tr>
+<tr><td>Jensen</td><td>4</td><td>57.00</td><td>228.00</td></tr>
+<tr><td>Brown</td><td>4</td><td>51.00</td><td>204.00</td></tr>
+<tr><td>Hansen</td><td>4</td><td>15.00</td><td>60.00</td></tr>
+<tr><td>Zhao</td><td>9</td><td>17.00</td><td>153.00</td></tr>
+<tr><td>Garcia</td><td>7</td><td>35.00</td><td>245.00</td></tr>
+<tr><td>Eriksen</td><td>2</td><td>31.00</td><td>62.00</td></tr>
+<tr><td>Bauer</td><td>1</td><td>11.00</td><td>11.00</td></tr>
+<tr><td>Singh</td><td>2</td><td>7.00</td><td>14.00</td></tr>
+<tr><td>Gomez</td><td>9</td><td>21.00</td><td>189.00</td></tr>
+<tr><td>Okafor</td><td>4</td><td>52.00</td><td>208.00</td></tr>
+<tr><td>Usman</td><td>7</td><td>21.00</td><td>147.00</td></tr>
+</table>
+<form id="answer-form" method="post" action="/204?page=t8-table&amp;ev=answer">
+<p><label for="answer">Answer</label> <input id="answer" name="answer" type="text" autocomplete="off"></p>
+<p><button id="send" type="submit">Send answer</button></p>
+</form>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "t8-table", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+// The form posts itself to /204, which answers 204, so the page stays and the log line
+// has form.answer. The timer turns the field and the button off after the post took
+// its body: a page takes one answer for each load.
+document.getElementById("answer-form").addEventListener("submit", function () {
+  document.getElementById("out").textContent = "Answer sent.";
+  setTimeout(function () {
+    document.getElementById("answer").disabled = true;
+    document.getElementById("send").disabled = true;
+  }, 0);
+});
+</script></body></html>

@@ -85,8 +85,9 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
   const nameOf = (node: FakeNode) => node.name ?? "DIV";
   const attrsOf = (node: FakeNode) => node.attrList ?? Object.entries(node.attrs ?? {}).flat();
   const backendNode = (node: FakeNode) => ({ backendNodeId: node.backend, nodeName: nameOf(node) });
-  // The children (and a shadow root) to `depth`, as Chrome gives them: depth 1 by
-  // default (the CDP docs), -1 for all.
+  // The children to `depth`, as Chrome gives them: none with no depth (verified live, #458,
+  // where the CDP docs say 1), -1 for all. A shadow root comes at each depth, with its
+  // children to the depth below.
   const describe = (doc: FakeDoc, node: FakeNode, depth: number): object => ({
     ...backendNode(node),
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
@@ -96,7 +97,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     ...(depth === 0 || node.kids === undefined
       ? {}
       : { children: node.kids.map((kid) => describe(doc, nodeOf(doc, kid), depth - 1)) }),
-    ...(depth === 0 || node.shadow === undefined ? {} : { shadowRoots: [describe(doc, nodeOf(doc, node.shadow), depth - 1)] }),
+    ...(node.shadow === undefined ? {} : { shadowRoots: [describe(doc, nodeOf(doc, node.shadow), depth === 0 ? 0 : depth - 1)] }),
   });
   const results = chrome.debugger.results;
 
@@ -121,7 +122,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
     return { backendNodeId: hit.backend, frameId: hit.inFrame ?? "FRAME" };
   });
 
-  results.set("DOM.describeNode", ({ sessionId }: any, { backendNodeId, depth = 1 }: any) => {
+  results.set("DOM.describeNode", ({ sessionId }: any, { backendNodeId, depth = 0 }: any) => {
     const doc = docOf(sessionId);
     return { node: describe(doc, nodeOf(doc, backendNodeId), depth) };
   });

@@ -124,7 +124,23 @@ For Claude Code:
 claude mcp add --scope user lba -- "$PWD/lba" mcp
 ```
 
-The command form comes from `claude mcp add --help` (verified 2026-11-05). No run of this entry with `lba` is recorded yet.
+The command form comes from `claude mcp add --help` (verified 2026-11-05). Verified 2026-12-02 (gate step G-C of M3, `test/acceptance/M3.md`, section "Real profile", steps 6 and 7): this command, run in the folder of the build, added the entry, and `claude mcp list` showed `lba` as connected. A `claude -p` call of `browser_status` through the entry, after the profile pick, gave `paired: true`, and its audit line pair has `client` `claude-code` and `code` `ok`.
+
+For a headless run with `lba` as the only MCP server, put the entry in a JSON file, pass the file with `--mcp-config` and `--strict-mcp-config`, and allow the LBA tools with `--allowedTools "mcp__lba__*"`:
+
+```sh
+claude -p "<prompt>" --mcp-config lba.mcp.json --strict-mcp-config \
+  --allowedTools "mcp__lba__*" --tools "" --no-chrome
+```
+
+The file has the form `{"mcpServers": {"lba": {"command": "<full path>", "args": ["mcp"]}}}`.
+
+- Verified 2026-12-01 (`test/acceptance/m3/spikes.md`, K2 and K3, Claude Code 2.1.333, step R1 of #384): with this form the model got the 13 LBA tools as `mcp__lba__<tool>`, and the call reached LBA. The spike command also had `--model`, `--output-format stream-json --verbose`, and `--no-session-persistence` (`spikes.md`, "The base command of R1").
+- `--allowedTools "mcp__lba"` works too. With no `--allowedTools`, Claude Code denies the call, the model gets "Claude requested permissions to use mcp__lba__browser_status, but you haven't granted it yet.", and LBA gets no call (K3).
+- `--tools ""` sends each LBA schema in the first model request (eager mode), and `--tools ToolSearch` defers the LBA tools behind the tool search (K10).
+- In each spike and M3 run, the `command` of the file was a wrapper that keeps a copy of the output of `lba`: in the spikes the spike script `tee-lba.sh`, which adds `mcp` to the `args` (`spikes.md`, "The Phase V setup (VM)"), and in the M3 runs `test/acceptance/m3/clients/lba-tee.sh`, which runs `lba` with the `args` unchanged. A file whose `command` is `lba` itself is inferred from that form, and it is unverified.
+- The spike command read stdin from `/dev/null`: with no stdin from a pipe, a `-p` run waits 3 seconds and warns on stderr (`spikes.md`, "The base command of R1"). Add `< /dev/null` to the command above when it runs with no pipe on stdin.
+- The M3 templates are in `test/acceptance/m3/clients/claude/`: `client.json` (the command), `mcp.json` (the entry on a scratch Chrome), and `mcp-real.json` (the entry in the real profile).
 
 To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`), and `label` and `profile` are `null` for an unpaired browser. In M2.2, `protocol_version` is 3, and `permissions` is `"site permissions (M2.2)"`. The section "Policy file" explains the six policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
 
@@ -140,11 +156,13 @@ Two actions bind a browser and set `paired` to `true`. One is a confirm of the p
 
 `browser_status` then shows the label in `label`. A pick needs a running MCP client. With no client, the button is off, and the panel shows "Start an MCP client, then pick again."
 
+On macOS a pick can fail with "LBA could not read the profile list." (verified 2026-12-02, gate step G-C of M3, `test/acceptance/M3.md`, section "Real profile", step 7). In that run macOS refused the daemon's read of `~/Library/Application Support/Google/Chrome/Local State` ("Operation not permitted"), because the terminal app that started the client had no Full Disk Access. The fix of that run: give the terminal app that starts the client Full Disk Access (System Settings, Privacy & Security, Full Disk Access; from general knowledge), start a new client session, and pick again. The empty list with no fix text is the M3 finding #465.
+
 M2.2 has fourteen tools: the twelve of M2.1 (`browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`, `read_page`, `find`, `act`, `wait_for`, and `screenshot`), and `hand_over` and `tab_add`. `act` also takes `action: type_secret` with `field` (see "Secrets file"), and `wait_for` takes `until: user_done` (see "Hand over"). `screenshot` is in the tool list only with screenshots on, and `browser_launch` only with `launch` on, which is the default (see "Config file"). So the default list has thirteen tools.
 
 ### Hermes
 
-The config keys and the `-t` rule are verified on the stand-in (`PROXY_TEST.md` section 9: Hermes docs 2026-10-27, runs 2026-10-28). They are unverified on `lba`. No Hermes run with real `lba` has happened, so `--client-name hermes` through Hermes is unverified too. The `args` list form below is inferred from the key names, and it is unverified.
+The config keys and the `-t` rule were first verified on the stand-in (`PROXY_TEST.md` section 9: Hermes docs 2026-10-27, runs 2026-10-28). The record of 2026-11-05: no Hermes run with real `lba` had happened, so `--client-name hermes` through Hermes was unverified, and the `args` list form below was inferred from the key names. Verified 2026-12-01 on `lba` with Hermes `ae2a81c` (`test/acceptance/m3/spikes.md`, H1, H2, and H3, step R1 of #384): the keys under `mcp_servers`, the `args` list form, the one-shot command below, and `--client-name`. Each M3 run used them through the template `test/acceptance/m3/clients/hermes/config.yaml`.
 
 Stdio servers go under `mcp_servers` in `$HERMES_HOME/config.yaml`. The default is `~/.hermes/config.yaml`.
 
@@ -155,12 +173,31 @@ mcp_servers:
     args: ["mcp", "--client-name", "hermes"]
 ```
 
+Hermes `ae2a81c` sends `clientInfo` `{"name":"hermes-agent","version":"unknown"}` in `initialize` (verified 2026-12-01, H3). The version is `unknown` because that build came from an archive with no git data (H1). With no `--client-name`, the audit `client` is `hermes-agent`. With `--client-name hermes`, it is `hermes`, because the flag of `lba mcp` wins over `clientInfo` (spec section 17.1). Each M3 run passed `--client-name <cell>` with `args: ["mcp", "--client-name", "$cell"]` of the template, so the audit lines of a run name its cell. Gate step G-C passed `m3c-<cell>` (`config-real.yaml`).
+
+- The `args` list form is verified: run 2 of H3 had `args: ["--client-name", "hermes"]` behind a spike wrapper that adds `mcp`, and each M3 run had `args: ["mcp", "--client-name", "<cell>"]` behind the wrapper `test/acceptance/m3/clients/lba-tee.sh`, which runs `lba` with the `args` unchanged. In each spike and M3 run, `command` was such a wrapper, and the `env` block held its variables. An entry whose `command` is `lba` itself, as above, is inferred from that form, and it is unverified.
 - `command` must be a full path, because only the `env` block of the entry reaches the server process.
 - `lba mcp` needs no `env` block, because it gets the home folder from the user record and not from `HOME` (code read, 2026-11-05). If you use `LBA_HOME`, put it in that block. `browser_launch` gives Chrome the same short environment plus `HOME` (code read, 2026-11-05). Whether Chrome runs well with it is unverified.
-- Use the bare key in the `-t` list, for example `-t file,memory,lba`. On the stand-in, `mcp-shim` was rejected and the bare key worked. The full `hermes` command line around `-t` is not recorded.
-- Leave the built-in `browser` toolset out of the `-t` list. It owns `browser_navigate`, `browser_click`, `browser_snapshot`, and `browser_type`, and Hermes drops an MCP tool whose name a built-in toolset owns. Whether a built-in name matches `browser_status` or `browser_launch` is unverified (spec section 11).
-- If no server shows, run `hermes mcp test lba` first. The Hermes venv needs the `mcp` Python SDK.
-- `/reload-mcp` reloads the entry. `tools.tool_search.enabled: off` sends every tool eagerly.
+- Use the bare key in the `-t` list, for example `-t file,memory,lba`. On the stand-in, `mcp-shim` was rejected and the bare key worked. On 2026-11-05 the full `hermes` command line around `-t` was not recorded. A `-t` list with other toolsets beside `lba` has no M3 run, and it is unverified on `lba`.
+- The one-shot command of M3 (verified 2026-12-01, H2): `hermes chat -Q -q "<prompt>" -t lba --format stream-json`. `-t lba` alone is accepted, and `--oneshot` is not needed. The spike added `--max-turns 6`. The command of the M3 template, `test/acceptance/m3/clients/hermes/client.json`, has no `--max-turns`.
+- Leave the built-in `browser` toolset out of the `-t` list. On the stand-in it owned `browser_navigate`, `browser_click`, `browser_snapshot`, and `browser_type`, and Hermes drops an MCP tool whose name a built-in toolset owns. On 2026-11-05 it was unverified whether a built-in name matches `browser_status` or `browser_launch` (spec section 11). On Hermes `ae2a81c` the `browser` toolset owns `browser_exec`, `browser_cdp`, `browser_dialog`, and `browser_vault` (code read of `toolsets.py`, 2026-11-26, H5). Verified 2026-12-01 on Hermes `ae2a81c` (H5, and step R4 of #384, table "Tool names and tool size" of `test/acceptance/M3.md`): Hermes registers each MCP tool as `mcp__lba__<tool>`, so no LBA name matches a built-in name. Hermes dropped no LBA tool, and with `-t lba` the model got no built-in tool.
+- If no server shows, run `hermes mcp test lba` first. The Hermes venv needs the `mcp` Python SDK. On `ae2a81c`, `hermes mcp test lba` listed the 13 LBA tools (verified 2026-12-01, H5).
+- `/reload-mcp` reloads the entry (stand-in docs; no M3 run used it, so it is unverified on `lba`).
+
+Hermes `ae2a81c` has two modes for the tool list (verified 2026-12-01, `test/acceptance/m3/spikes.md`, H6, and step R4 of #384, table "Tool names and tool size" of `test/acceptance/M3.md`):
+
+- `deferred` is the default, with no `tools.tool_search` key. The first model request has 3 tools, `tool_search`, `tool_describe`, and `tool_call`, with 774 tokens in all. The LBA tools are names in a catalog in the description of `tool_search`. The model calls `tool_search`, then `tool_describe`, and then the LBA tool through `tool_call`.
+- `eager` is `tools.tool_search.enabled: "off"`. The first model request has the 13 LBA tools as `mcp__lba__<tool>`, with 1,959 tokens. The M3 template adds the key from `eager.yaml`.
+
+### Claude Code with a local model
+
+Plan D16 of M3 planned the cell of Claude Code with the local model, `claude-qwen` in plan section 7.4, with the model `Qwen3.8-27B-MLX-4bit` of plan D14. By the ruling of the person of 2026-12-01 the local model is `Inkling-2-Mini-oQ4e-mtp` on oMLX, and the cell is `claude-inkling`.
+
+- Result: possible (verified 2026-12-01, `test/acceptance/m3/spikes.md`, K12, step R1 of #384). Claude Code 2.1.333 against `POST /v1/messages` of oMLX 0.8.3 made one call of `browser_status` through LBA, in eager mode. The cell was not run with `Qwen3.8-27B-MLX-4bit`.
+- In the gate steps of M3 (`test/acceptance/M3.md`, 2026-12-02): G-A, T8, 10 of 10 runs passed; G-B, T23, 17 of 23 tasks passed. G-C, T8 in the real profile, passed 5 of 5 (2026-12-02 and 2026-12-03, section "Real profile").
+- The settings are the variables that `omlx launch claude` sets (K12): `ANTHROPIC_BASE_URL` (the address of oMLX, `http://127.0.0.1:8000` on the remote Mac), `ANTHROPIC_AUTH_TOKEN`, an empty `ANTHROPIC_API_KEY`, the model id in `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_SUBAGENT_MODEL`, and the other variables that K12 lists. The run also had the flags `--disallowedTools LSP` and `--settings '{"useAutoModeDuringPlan":false}'` of the launcher.
+- The run needs no login. K12 set `CLAUDE_CONFIG_DIR` to a new, empty folder. On the remote Mac the oMLX settings have `server.host: 127.0.0.1` and `auth.skip_api_key_verification: true`, and with both oMLX takes any key from the loopback bind (K12, code read and live), so `ANTHROPIC_AUTH_TOKEN` held a text that is no credential. An oMLX without that setting needs its key there (from general knowledge, unverified).
+- The M3 template is the block `endpoints.omlx` of `test/acceptance/m3/clients/claude/client.json`.
 
 ## Config file
 

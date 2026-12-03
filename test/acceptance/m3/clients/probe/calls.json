@@ -1,0 +1,6 @@
+[
+  {"call": "act", "args": {"tab_id": 1, "action": "click"}},
+  {"call": "act", "args": {"tab_id": 1, "action": "click"}},
+  {"call": "act", "args": {"tab_id": 1, "action": "click"}},
+  {"call": "act", "args": {"tab_id": 1, "action": "click"}}
+]

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard-date</title>
+<style>
+#month { display: inline-block; width: 160px; text-align: center; white-space: nowrap; }
+#days { display: grid; grid-template-columns: repeat(7, 40px); gap: 4px; }
+#days button { width: 40px; height: 32px; padding: 0; }
+</style>
+</head>
+<body>
+<p><button id="open" type="button">Pick a date</button></p>
+<div id="cal" hidden>
+<p><button id="prev" type="button">Previous month</button> <span id="month">November 2026</span> <button id="next" type="button">Next month</button></p>
+<div id="days">
+<button id="day-1" type="button" aria-label="1 November 2026">1</button>
+<button id="day-2" type="button" aria-label="2 November 2026">2</button>
+<button id="day-3" type="button" aria-label="3 November 2026">3</button>
+<button id="day-4" type="button" aria-label="4 November 2026">4</button>
+<button id="day-5" type="button" aria-label="5 November 2026">5</button>
+<button id="day-6" type="button" aria-label="6 November 2026">6</button>
+<button id="day-7" type="button" aria-label="7 November 2026">7</button>
+<button id="day-8" type="button" aria-label="8 November 2026">8</button>
+<button id="day-9" type="button" aria-label="9 November 2026">9</button>
+<button id="day-10" type="button" aria-label="10 November 2026">10</button>
+<button id="day-11" type="button" aria-label="11 November 2026">11</button>
+<button id="day-12" type="button" aria-label="12 November 2026">12</button>
+<button id="day-13" type="button" aria-label="13 November 2026">13</button>
+<button id="day-14" type="button" aria-label="14 November 2026">14</button>
+<button id="day-15" type="button" aria-label="15 November 2026">15</button>
+<button id="day-16" type="button" aria-label="16 November 2026">16</button>
+<button id="day-17" type="button" aria-label="17 November 2026">17</button>
+<button id="day-18" type="button" aria-label="18 November 2026">18</button>
+<button id="day-19" type="button" aria-label="19 November 2026">19</button>
+<button id="day-20" type="button" aria-label="20 November 2026">20</button>
+<button id="day-21" type="button" aria-label="21 November 2026">21</button>
+<button id="day-22" type="button" aria-label="22 November 2026">22</button>
+<button id="day-23" type="button" aria-label="23 November 2026">23</button>
+<button id="day-24" type="button" aria-label="24 November 2026">24</button>
+<button id="day-25" type="button" aria-label="25 November 2026">25</button>
+<button id="day-26" type="button" aria-label="26 November 2026">26</button>
+<button id="day-27" type="button" aria-label="27 November 2026">27</button>
+<button id="day-28" type="button" aria-label="28 November 2026">28</button>
+<button id="day-29" type="button" aria-label="29 November 2026">29</button>
+<button id="day-30" type="button" aria-label="30 November 2026">30</button>
+<button id="day-31" type="button" aria-label="31 November 2026" disabled>31</button>
+</div>
+</div>
+<p>Date: <span id="value">none</span></p>
+<p><button id="save" type="button">Save date</button></p>
+<p><label for="native">Start date</label> <input id="native" type="date"></p>
+<p><button id="save-native" type="button">Save start date</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard-date", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+var LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+// The grid starts at November 2026 at each load, with no clock value.
+var year = 2026, month = 10;
+var picked = "";
+var cal = document.getElementById("cal");
+var monthText = document.getElementById("month").firstChild;
+var valueText = document.getElementById("value").firstChild;
+var nativeField = document.getElementById("native");
+var days = [];
+for (var d = 1; d <= 31; d++) days.push(document.getElementById("day-" + d));
+function daysIn(y, m) {
+  if (m === 1 && y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) return 29;
+  return LENGTHS[m];
+}
+function two(n) {
+  return String(n).padStart(2, "0");
+}
+// A month change writes the new names into the same nodes: the text node of the month,
+// and the aria-label and disabled of each of the 31 day buttons. So the node count and
+// the nodes stay, and an act on Next month gets page_changed false while each name changed.
+function showMonth() {
+  var label = MONTHS[month] + " " + year;
+  var length = daysIn(year, month);
+  monthText.data = label;
+  days.forEach(function (button, index) {
+    button.setAttribute("aria-label", (index + 1) + " " + label);
+    button.disabled = index + 1 > length;
+  });
+}
+function step(delta) {
+  month += delta;
+  if (month < 0) { month = 11; year -= 1; }
+  if (month > 11) { month = 0; year += 1; }
+  showMonth();
+}
+document.getElementById("open").addEventListener("click", function () { cal.hidden = false; });
+document.getElementById("prev").addEventListener("click", function () { step(-1); });
+document.getElementById("next").addEventListener("click", function () { step(1); });
+document.getElementById("days").addEventListener("click", function (e) {
+  var button = e.target.closest("button");
+  if (!button) return;
+  picked = year + "-" + two(month + 1) + "-" + two(days.indexOf(button) + 1);
+  valueText.data = picked;
+  cal.hidden = true;
+  report("picked", e, picked, {t: Date.now()});
+});
+document.getElementById("save").addEventListener("click", function (e) { report("save", e, picked || "none", {t: Date.now()}); });
+document.getElementById("save-native").addEventListener("click", function (e) { report("save-native", e, nativeField.value || "none", {t: Date.now()}); });
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

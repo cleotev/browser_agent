@@ -1,0 +1,9 @@
+{"mcpServers": {"lba": {
+  "command": "$run/lba-tee.sh",
+  "args": ["mcp", "--client-name", "$cell"],
+  "env": {
+    "LBA_BIN": "$lba",
+    "LBA_OUT_LOG": "$run/lba-out.jsonl",
+    "LBA_TEST_ROOT": "$root",
+    "LBA_TEST_CHROME_HOME": "$chrome_home"
+  }}}}

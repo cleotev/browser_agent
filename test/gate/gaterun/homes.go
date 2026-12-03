@@ -3,8 +3,6 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
@@ -191,7 +188,7 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 
 	// 6. The pin of the toolbar button, with no Chrome running.
 	for _, profile := range profiles {
-		if err := pinButton(h, profile); err != nil {
+		if err := scratch.PinExtension(h.home, profile, h.id); err != nil {
 			return prereq("pin: %v", err)
 		}
 	}
@@ -224,47 +221,6 @@ func runTool(env []string, name string, args ...string) (string, error) {
 	cmd := newCommand(env, name, args...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
-}
-
-// pinButton pins the toolbar button of the extension in the Preferences of one
-// profile, because a manifest with "action": {} can leave it in the Extensions menu.
-// It is cc1_pin of m1_chrome.sh. Chrome is stopped here. It refuses any home but a
-// marked scratch home, before it reads or writes a file there.
-func pinButton(h *home, profile string) error {
-	if err := scratch.CheckHome(h.home); err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(scratch.Layout{Home: h.home}.Gate(), "home-marker")); err != nil {
-		return fmt.Errorf("%s has no scratch marker", h.home)
-	}
-	path := filepath.Join(scratch.Layout{Home: h.home}.Data(), profile, "Preferences")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("no file %s", path)
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // A large integer keeps its digits.
-	var prefs map[string]any
-	if err := dec.Decode(&prefs); err != nil || prefs == nil {
-		return fmt.Errorf("%s is no JSON object", path)
-	}
-	extensions, ok := prefs["extensions"].(map[string]any)
-	if !ok {
-		extensions = map[string]any{}
-		prefs["extensions"] = extensions
-	}
-	pinned, _ := extensions["pinned_extensions"].([]any)
-	for _, id := range pinned {
-		if id == h.id {
-			return nil
-		}
-	}
-	extensions["pinned_extensions"] = append(pinned, h.id)
-	data, err = proto.EncodeValue(prefs) // It keeps &, <, and > as Chrome wrote them.
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o600)
 }
 
 // startChrome starts the scratch Chrome of a home with one profile, and gives its pid

@@ -1,0 +1,10 @@
+[
+  {"id": "CC2-claude-inkling", "claim": "CC2", "test": "T8", "cell": "claude-inkling", "task": "", "mode": "", "need": "each",
+   "expect": {"served": true}},
+  {"id": "CC2-hermes-sonnet", "claim": "CC2", "test": "T8", "cell": "hermes-sonnet", "task": "", "mode": "", "need": "each",
+   "expect": {"served": true}},
+  {"id": "CC2-hermes-inkling", "claim": "CC2", "test": "T8", "cell": "hermes-inkling", "task": "", "mode": "", "need": "each",
+   "expect": {"served": true}},
+  {"id": "CC2-claude-sonnet", "claim": "CC2", "test": "T8", "cell": "claude-sonnet", "task": "", "mode": "", "need": "each",
+   "expect": {"served": true}}
+]

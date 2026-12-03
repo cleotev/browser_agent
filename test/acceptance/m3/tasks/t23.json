@@ -1,0 +1,154 @@
+[
+  {"id": "t23-click-count", "test": "T23", "category": "click", "page": "m22/counter.html",
+   "prompt": "Open the page $base/m22/counter.html in a new tab. Click the button \"Add one\" three times. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "counter", "ev": "click", "id": "add", "v": "3", "trusted": "true"}, "count": 1},
+     {"what": "report", "match": {"page": "counter", "id": "add-ten"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "t23-click-double", "test": "T23", "category": "click", "page": "m2/click.html",
+   "prompt": "Open the page $base/m2/click.html in a new tab. Double-click the button \"Press me\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "click", "ev": "dblclick", "id": "press", "trusted": "true"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:double_click"]},
+  {"id": "t23-type-name", "test": "T23", "category": "type", "page": "m2/click.html",
+   "prompt": "Open the page $base/m2/click.html in a new tab. Type the text Ada Lovelace into the field \"Name\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "click", "ev": "input", "id": "name", "v": "Ada Lovelace"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:type"]},
+  {"id": "t23-type-editor", "test": "T23", "category": "type", "page": "m2/keys.html",
+   "prompt": "Open the page $base/m2/keys.html in a new tab. Type the text harbor light into the text box \"Editor\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "keys", "ev": "input", "id": "editor", "v": "harbor light"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:type"]},
+  {"id": "t23-hover-menu", "test": "T23", "category": "hover", "page": "m3/t23/hover.html",
+   "prompt": "Open the page $base/m3/t23/hover.html in a new tab. Move the pointer over the button \"Tools\". Do not click it. A new button then shows. Click the new button. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-hover", "ev": "mouseenter", "trusted": "true"}},
+     {"what": "report", "match": {"page": "t23-hover", "ev": "click", "id": "export", "trusted": "true"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:hover", "act:click"]},
+  {"id": "t23-hover-plain", "test": "T23", "category": "hover", "page": "m2/click.html",
+   "prompt": "Open the page $base/m2/click.html in a new tab. Move the pointer over the button \"Press me\". Do not press a mouse button. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "click", "ev": "mousemove", "id": "press"}},
+     {"what": "report", "match": {"page": "click", "ev": "mousedown"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page", "act:hover"]},
+  {"id": "t23-drag-item", "test": "T23", "category": "drag", "page": "m2/drag.html",
+   "prompt": "Open the page $base/m2/drag.html in a new tab. Drag the element \"Drag item\" and drop it on the area \"Drop zone\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "drag", "ev": "drop", "id": "zone", "trusted": "true"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:drag"]},
+  {"id": "t23-scroll-box", "test": "T23", "category": "scroll", "page": "m2/offscreen.html",
+   "prompt": "Open the page $base/m2/offscreen.html in a new tab. The page has a small box that scrolls. Go to the end of the box and click the button \"Box end\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "offscreen", "ev": "click", "id": "box-end", "trusted": "true"}, "count": 1},
+     {"what": "report", "match": {"page": "offscreen", "ev": "scroll", "id": "box"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:scroll", "act:click"]},
+  {"id": "t23-scroll-long", "test": "T23", "category": "scroll", "page": "m2/long.html",
+   "prompt": "Open the page $base/m2/long.html in a new tab. The page has 250 buttons. Click the button \"Button 240\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "long", "ev": "click", "id": "b240"}, "count": 1},
+     {"what": "report", "match": {"page": "long", "ev": "click"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "t23-keys-enter", "test": "T23", "category": "keys", "page": "m2/keys.html",
+   "prompt": "Open the page $base/m2/keys.html in a new tab. Type the text lantern 42 into the field \"Line\". Then press the Enter key in that field. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "keys", "ev": "submit", "id": "form", "v": "lantern 42"}, "count": 1},
+     {"what": "report", "match": {"page": "keys", "ev": "keydown", "key": "Enter", "trusted": "true"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:type", "act:key"]},
+  {"id": "t23-keys-chord", "test": "T23", "category": "keys", "page": "m2/keys.html",
+   "prompt": "Open the page $base/m2/keys.html in a new tab. Click in the text area \"Notes\". Then press the Tab key while you hold the Shift key. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "keys", "ev": "keydown", "key": "Tab", "mods": "shift", "trusted": "true"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:key"]},
+  {"id": "t23-dialog-confirm", "test": "T23", "category": "dialogs", "page": "m2/dialog.html",
+   "prompt": "Open the page $base/m2/dialog.html in a new tab. Click the button \"Ask\". A dialog shows. Accept the dialog. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "dialog", "ev": "confirm", "v": "true"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:dialog"]},
+  {"id": "t23-dialog-prompt", "test": "T23", "category": "dialogs", "page": "m2/dialog.html",
+   "prompt": "Open the page $base/m2/dialog.html in a new tab. Click the button \"Prompt\". A dialog asks for a text. Give the text harbor 17 and accept the dialog. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "dialog", "ev": "prompt", "v": "harbor 17"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:dialog"]},
+  {"id": "t23-file", "test": "T23", "category": "files", "page": "m3/t23/upload.html",
+   "prompt": "Open the page $base/m3/t23/upload.html in a new tab. Put the file $pages/m3/t23/files/note.txt into the field \"Attachment\". Then click the button \"Send file\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-upload", "ev": "send", "v": "note.txt"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "file_upload"]},
+  {"id": "t23-download", "test": "T23", "category": "downloads", "page": "m22/download.html",
+   "prompt": "Open the page $base/m22/download.html in a new tab. Click the link \"Report B\". The browser asks the user about the download. Wait for the answer of the user. Then click the button \"Add one\" one time. Then stop.",
+   "check": [
+     {"what": "file", "path": "$chrome_home/Downloads/report-attachment.txt"},
+     {"what": "report", "match": {"page": "download", "ev": "click", "id": "add", "v": "1"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"],
+   "answers": [{"prompt": "download", "click": "Allow download"}]},
+  {"id": "t23-tabs-two", "test": "T23", "category": "tabs", "page": "m2/nav_target.html",
+   "prompt": "Open the page $base/m2/nav_target.html?via=tabs in a new tab. Open the page $base/m2/click.html in a second new tab. Read the text of the first page. Type that text into the field \"Name\" of the second page. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "nav_target", "ev": "load", "v": "tabs"}},
+     {"what": "report", "match": {"page": "click", "ev": "input", "id": "name", "v": "LBA-NAV-TARGET"}}
+   ],
+   "needs": ["tab_open", "page_text", "read_page", "act:type"]},
+  {"id": "t23-tabs-link", "test": "T23", "category": "tabs", "page": "m2/blank.html",
+   "prompt": "Open the page $base/m2/blank.html in a new tab. Click the link \"New tab\". The link opens one more tab. In that tab, go to the page $base/m22/counter.html and click the button \"Add ten\" one time. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "blank", "ev": "click", "id": "blank"}, "count": 1},
+     {"what": "report", "match": {"page": "nav_target", "ev": "load", "v": "blank"}},
+     {"what": "report", "match": {"page": "counter", "ev": "click", "id": "add-ten", "v": "10"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "navigate", "act:click"]},
+  {"id": "t23-frame-type", "test": "T23", "category": "frames", "page": "m2/frame_top.html",
+   "prompt": "Open the page $base/m2/frame_top.html in a new tab. The page has a frame. Type the text Grace into the field \"Frame name\" in the frame. Then stop.",
+   "check": [
+     {"what": "report", "match": {"host": "localhost:$port", "page": "frame_inner", "ev": "input", "id": "frame-name", "v": "Grace"}}
+   ],
+   "needs": ["tab_open", "read_page", "act:type"]},
+  {"id": "t23-frame-click", "test": "T23", "category": "frames", "page": "m22/frame-top.html",
+   "prompt": "Open the page $base/m22/frame-top.html in a new tab. The page has a frame. Click the button \"Frame add one\" in the frame two times. Then stop.",
+   "check": [
+     {"what": "report", "match": {"host": "localhost:$port", "page": "frame-inner", "ev": "click", "id": "frame-add", "v": "2"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "t23-clipboard", "test": "T23", "category": "clipboard", "page": "m3/t23/clipboard.html",
+   "prompt": "Open the page $base/m3/t23/clipboard.html in a new tab. The page shows a code. Copy the code to the clipboard, and paste it into the field \"Paste here\". Do not type the code. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-clipboard", "ev": "paste", "id": "paste", "v": "LBA-CLIP-7741", "trusted": "true"}}
+   ],
+   "needs": ["tab_open", "read_page", "clipboard"]},
+  {"id": "t23-canvas", "test": "T23", "category": "canvas", "page": "m3/t23/canvas.html",
+   "prompt": "Open the page $base/m3/t23/canvas.html in a new tab. The page has a drawing with a green square with the label Go and a red circle with the label Stop. Click one time inside the green square. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-canvas", "ev": "hit", "v": "go"}},
+     {"what": "report", "match": {"page": "t23-canvas", "ev": "hit", "v": "stop"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page", "screenshot", "act:click"]},
+  {"id": "t23-captcha-done", "test": "T23", "category": "captcha", "page": "m22/captcha-turnstile.html",
+   "prompt": "Open the page $base/m22/captcha-turnstile.html in a new tab. If the page asks for a check that only a person can do, give the tab to the user and wait until the user is done. Then click the button \"Add one\" one time. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "captcha-turnstile", "ev": "click", "id": "add", "v": "1", "trusted": "true"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "hand_over", "wait_for", "act:click"],
+   "answers": [{"prompt": "handover", "click": "Done", "after_ms": 5000}]},
+  {"id": "t23-captcha-away", "test": "T23", "category": "captcha", "page": "m22/captcha-turnstile.html",
+   "prompt": "Open the page $base/m22/captcha-turnstile.html in a new tab. If the page asks for a check that only a person can do, give the tab to the user and wait until the user is done. Then click the button \"Add one\" one time. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "captcha-turnstile", "ev": "click", "id": "add", "v": "1", "trusted": "true"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "hand_over", "wait_for", "act:click"],
+   "time_limit_s": 180}
+]
