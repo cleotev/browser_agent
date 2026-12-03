@@ -60,6 +60,9 @@ func (l Layout) extFile() string { return filepath.Join(l.Gate(), "ext.json") }
 // watchLog returns the log of the watchers.
 func (l Layout) watchLog() string { return filepath.Join(l.Gate(), "watch.log") }
 
+// startLog returns the stdout and stderr of the Chrome of the last start.
+func (l Layout) startLog() string { return filepath.Join(l.Gate(), "start.log") }
+
 func (l Layout) homeMarker() string { return filepath.Join(l.Gate(), homeMarker) }
 func (l Layout) rootMarker() string { return filepath.Join(l.Root, rootMarker) }
 
