@@ -40,6 +40,9 @@ type Row struct {
 	Clients map[string]Client `json:"clients"`
 	Files   []FileSpec        `json:"files"`
 	Steps   []Step            `json:"steps"`
+	// Cleanup holds the steps that run at the end of the row, also after a failed step
+	// (AM12): cmd, call, or ui.
+	Cleanup []Step `json:"cleanup"`
 
 	file string // The path of the file of the row.
 	num  int    // The place of the row in its file, from 1.
@@ -295,12 +298,16 @@ func (c *CallStep) do() string {
 // timeout returns the time limit of the call, with the default.
 func (c *CallStep) timeout() time.Duration { return c.Timeout.or(defaultCallTimeout) }
 
-// Expect is the wanted result of a call: Code with Source, or Has and Lacks.
+// Expect is the wanted result of a call: Code with Source, or Has, Lacks, and
+// Contains.
 type Expect struct {
-	Has    json.RawMessage `json:"has" ref:"y"`
-	Lacks  []string        `json:"lacks" ref:"y"`
-	Code   string          `json:"code" ref:"y"`
-	Source string          `json:"source" ref:"y"`
+	Has   json.RawMessage `json:"has" ref:"y"`
+	Lacks []string        `json:"lacks" ref:"y"`
+	// Contains maps a path of the result to a list of items, each of which must equal
+	// one item of the list there (AM51).
+	Contains json.RawMessage `json:"contains" ref:"y"`
+	Code     string          `json:"code" ref:"y"`
+	Source   string          `json:"source" ref:"y"`
 }
 
 // Progress asks for a progress token and for a count of progress notifications.
@@ -398,6 +405,7 @@ const (
 	ckInitialize   = "initialize"
 	ckCDP          = "cdp"
 	ckImage        = "image"
+	ckWindows      = "windows"
 )
 
 // CheckStep is one check. Exactly one of the pointers is set, by What.
@@ -417,6 +425,7 @@ type CheckStep struct {
 	Initialize   *CkInitialize
 	CDP          *CkCDP
 	Image        *CkImage
+	Windows      *CkWindows
 }
 
 // UnmarshalJSON reads the key what, and then decodes the check into the struct of
@@ -476,6 +485,9 @@ func (c *CheckStep) UnmarshalJSON(raw []byte) error {
 	case ckImage:
 		c.Image = &CkImage{}
 		into = c.Image
+	case ckWindows:
+		c.Windows = &CkWindows{}
+		into = c.Windows
 	default:
 		return fmt.Errorf("unknown check form %q", c.What)
 	}
@@ -513,6 +525,8 @@ func (c *CheckStep) inner() any {
 		return c.CDP
 	case c.Image != nil:
 		return c.Image
+	case c.Windows != nil:
+		return c.Windows
 	}
 	return nil
 }
@@ -538,12 +552,14 @@ type CkReport struct {
 	Count *int            `json:"count"`
 }
 
-// CkFile wants a file, or no file, at a path or a glob.
+// CkFile wants a file, or no file, at a path or a glob. With Mode each file there has
+// exactly that mode.
 type CkFile struct {
 	Kind  string `json:"kind"`
 	What  string `json:"what"`
 	Path  string `json:"path" ref:"y"`
 	State string `json:"state"` // present or absent
+	Mode  string `json:"mode"`  // Octal text such as "0600", only with state present (AM35).
 }
 
 // CkStored reads one key of chrome.storage from the tap.
@@ -624,12 +640,16 @@ type CkInitialize struct {
 }
 
 // CkCDP holds one command list for each tool, with a key such as "navigate" or
-// "act click", and the keys that must have an end line in the row.
+// "act click", and the keys that must have an end line in the row. Each key of
+// Enables, Paired, and Require is a key of Lists.
 type CkCDP struct {
-	Kind  string              `json:"kind"`
-	What  string              `json:"what"`
-	Lists map[string][]string `json:"lists" ref:"y"`
-	Cover []string            `json:"cover"`
+	Kind    string              `json:"kind"`
+	What    string              `json:"what"`
+	Lists   map[string][]string `json:"lists" ref:"y"`
+	Cover   []string            `json:"cover"`
+	Enables map[string][]string `json:"enables"` // The .enable commands that a key may send, beside cdpAccepted (D14).
+	Paired  []string            `json:"paired"`  // Keys whose end line has an X.disable after each X.enable (D14).
+	Require map[string][]string `json:"require"` // Commands that each end line of a key must have (AM39).
 }
 
 // CkImage takes one image for gate step IMG.
@@ -638,6 +658,15 @@ type CkImage struct {
 	What     string `json:"what"`
 	Name     string `json:"name"`
 	Question string `json:"question" ref:"y"`
+}
+
+// CkWindows counts the windows of the scratch Chrome on the screen: the lines of
+// uidrive windows with layer 0 (AM39). A file panel of Chrome is one more.
+type CkWindows struct {
+	Kind  string `json:"kind"`
+	What  string `json:"what"`
+	In    string `json:"in"` // chrome
+	Count *int   `json:"count"`
 }
 
 // unknownKey finds the name in the error of a strict decode. The second word differs
@@ -658,14 +687,15 @@ func strict(raw []byte, into any) error {
 	return errors.New(strings.TrimPrefix(err.Error(), "json: "))
 }
 
-// decodeRow decodes one row. The steps are decoded one by one, so that an error
-// names the step.
+// decodeRow decodes one row. The steps and the cleanup steps are decoded one by one,
+// so that an error names the step.
 func decodeRow(raw json.RawMessage) (*Row, error) {
 	type fields Row
 	var w struct {
 		fields
-		Chrome json.RawMessage   `json:"chrome"`
-		Steps  []json.RawMessage `json:"steps"`
+		Chrome  json.RawMessage   `json:"chrome"`
+		Steps   []json.RawMessage `json:"steps"`
+		Cleanup []json.RawMessage `json:"cleanup"`
 	}
 	if err := strict(raw, &w); err != nil {
 		return nil, err
@@ -681,16 +711,31 @@ func decodeRow(raw json.RawMessage) (*Row, error) {
 			return nil, stepError(i, step, err)
 		}
 	}
+	row.Cleanup = make([]Step, len(w.Cleanup))
+	for i, rawStep := range w.Cleanup {
+		step := &row.Cleanup[i]
+		if err := step.UnmarshalJSON(rawStep); err != nil {
+			return nil, cleanupError(i, step, err)
+		}
+	}
 	return &row, nil
 }
 
-// stepError puts the number of the step, from 1, and its kind before an error.
-func stepError(i int, s *Step, err error) error {
+// placeError puts the place of a step, its number from 1, and its kind before an
+// error.
+func placeError(place string, i int, s *Step, err error) error {
 	if !s.known() {
-		return fmt.Errorf("step %d: %w", i+1, err)
+		return fmt.Errorf("%s %d: %w", place, i+1, err)
 	}
-	return fmt.Errorf("step %d (%s): %w", i+1, s.Kind, err)
+	return fmt.Errorf("%s %d (%s): %w", place, i+1, s.Kind, err)
 }
+
+// stepError puts the number of the step, from 1, and its kind before an error.
+func stepError(i int, s *Step, err error) error { return placeError("step", i, s, err) }
+
+// cleanupError puts the number of the cleanup step, from 1, and its kind before an
+// error.
+func cleanupError(i int, s *Step, err error) error { return placeError("cleanup step", i, s, err) }
 
 // loadTable reads each .json file of the folder. It decodes each row with a strict
 // decode, and it does not run the validator.
@@ -774,4 +819,19 @@ func (t *Table) stepRows(step string) []*Row {
 		rows = append(rows, last)
 	}
 	return rows
+}
+
+// pick returns the rows of one run: stepRows, and with only the rows whose id is in
+// only, in the same order. An id that is no row of the step is an error.
+func (t *Table) pick(step string, only []string) ([]*Row, error) {
+	rows := t.stepRows(step)
+	if len(only) == 0 {
+		return rows, nil
+	}
+	for _, id := range only {
+		if !slices.ContainsFunc(rows, func(r *Row) bool { return r.ID == id }) {
+			return nil, fmt.Errorf("--only names %s, which is no row of step %s", id, step)
+		}
+	}
+	return slices.DeleteFunc(rows, func(r *Row) bool { return !slices.Contains(only, r.ID) }), nil
 }

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
@@ -26,7 +27,10 @@ import (
 // uidrive does not tie a pid to the scratch run, so a wrong pid could reach the real
 // Chrome. The pid of a ui comes only from takePid, and takePid gets only the output
 // of scratch start, or the --pid of the verb seed. The runner sends no signal to a
-// Chrome: a Chrome ends through scratch stop, or through its own Quit item.
+// Chrome: a Chrome ends through scratch stop, or through its own Quit item. The one
+// signal to a process that the runner did not start is the TERM of the ui step
+// host_term: to the one child of the scratch Chrome pid whose program is the lba of
+// --bin, after that proof, and to no other pid.
 
 const (
 	uiLimit      = 60 * time.Second       // The limit of one uidrive call.
@@ -36,6 +40,7 @@ const (
 	buttonWait   = 15 * time.Second       // CC1_BUTTON_WAIT: the wait for the toolbar button.
 	effectWait   = 10 * time.Second       // The wait for the proof of a route.
 	quitWait     = 15 * time.Second       // The wait for the end of the pid after Quit.
+	hostTermWait = 5 * time.Second        // The wait for the end of the host after host_term.
 	darkRows     = 2                      // A list of this many rows or less read no window.
 	panelTitle   = axtree.PanelTitle      // The title of extension/panel.html.
 	promptTitle  = axtree.PromptTitle     // The window title of the extension window.
@@ -839,6 +844,64 @@ func (u *ui) chromeEnd() error {
 	}
 	u.dropPid()
 	return nil
+}
+
+// hostTerm is the ui step host_term (AM58), the TERM of cc7_term in
+// test/acceptance/m2/cc7.sh: the host is the one child of the scratch Chrome pid whose
+// program is the same file as the lba of --bin. With no such child, or more than one,
+// no signal goes out. The proof is that the pid is gone, or a zombie, within 5 s.
+func (u *ui) hostTerm() error {
+	if u.pid <= 0 {
+		return errors.New("host_term with no pid of a scratch Chrome")
+	}
+	lba, err := os.Stat(filepath.Join(u.bin, "lba"))
+	if err != nil {
+		return fmt.Errorf("host_term: %w", err)
+	}
+	table, err := exec.Command("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=").Output()
+	if err != nil {
+		return fmt.Errorf("host_term: the process table: %w", err)
+	}
+	var hosts []int
+	for _, line := range strings.Split(string(table), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[1] != strconv.Itoa(u.pid) {
+			continue
+		}
+		comm, err := exec.Command("/bin/ps", "-o", "comm=", "-p", f[0]).Output()
+		if err != nil {
+			continue // The child ended.
+		}
+		info, err := os.Stat(strings.TrimSpace(string(comm)))
+		if child, cerr := strconv.Atoi(f[0]); cerr == nil && err == nil && os.SameFile(info, lba) {
+			hosts = append(hosts, child)
+		}
+	}
+	if len(hosts) != 1 {
+		return fmt.Errorf("%d children of the scratch Chrome %d are the lba of --bin, want 1, so no signal went out", len(hosts), u.pid)
+	}
+	host := hosts[0]
+	if u.log != nil {
+		fmt.Fprintf(u.log, "host_term: TERM to the host %d, the one lba child of the scratch Chrome %d\n", host, u.pid)
+	}
+	p, err := os.FindProcess(host)
+	if err == nil {
+		err = p.Signal(syscall.SIGTERM)
+	}
+	if err != nil {
+		return fmt.Errorf("the TERM to the host %d: %w", host, err)
+	}
+	if ok, _ := until(hostTermWait, func() (bool, error) { return ended(host), nil }); !ok {
+		return fmt.Errorf("the host %d still runs %s after the TERM", host, Duration(hostTermWait))
+	}
+	return nil
+}
+
+// ended reports whether a pid is gone, or a zombie that its parent did not reap yet.
+// It reads the process table and sends no signal.
+func ended(pid int) bool {
+	out, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	return err != nil || strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
 // ungroup takes the tabs out of the tab group whose title has name: AXShowMenu on the

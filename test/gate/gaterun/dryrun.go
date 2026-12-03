@@ -194,12 +194,16 @@ func printSeedDry(o seedOptions, w io.Writer) {
 	}
 }
 
-// printDry prints the rows of one gate step in run order, with one STEP line for each
-// step and with the references in place. It starts nothing and writes no file. The
-// table passed the validator before.
-func printDry(t *Table, step string, w io.Writer) error {
-	rows := t.stepRows(step)
-	fmt.Fprintf(w, "TABLE %s: %d files, %d rows, %d rows of step %s\n", t.Folder, len(t.Files), len(t.Rows), len(rows), step)
+// printDry prints the rows of one run in run order, with one STEP line for each step,
+// one CLEANUP line for each cleanup step, and with the references in place. rows are
+// those of Table.pick. It starts nothing and writes no file. The table passed the
+// validator before.
+func printDry(t *Table, rows []*Row, o runOptions, w io.Writer) error {
+	only := ""
+	if len(o.only) > 0 {
+		only = " (--only " + strings.Join(o.only, ",") + ")"
+	}
+	fmt.Fprintf(w, "TABLE %s: %d files, %d rows, %d rows of step %s%s\n", t.Folder, len(t.Files), len(t.Rows), len(rows), o.step, only)
 	if anyChrome(rows) {
 		// The port of the server is not known in a dry run.
 		for _, host := range seedHosts {
@@ -262,6 +266,14 @@ func printDryRow(r *Row, w io.Writer) error {
 			return stepError(i, s, err)
 		}
 		fmt.Fprintf(w, "STEP %d %s %s\n", i+1, s.Kind, encodeTree(nil, tree))
+	}
+	for i := range r.Cleanup {
+		s := &r.Cleanup[i]
+		tree, err := structTree(reflect.ValueOf(s.inner()).Elem(), sc, "kind")
+		if err != nil {
+			return cleanupError(i, s, err)
+		}
+		fmt.Fprintf(w, "CLEANUP %d %s %s\n", i+1, s.Kind, encodeTree(nil, tree))
 	}
 	return nil
 }

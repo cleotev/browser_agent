@@ -1,22 +1,24 @@
 //go:build lbatest
 
-// Command gaterun runs a gate table: the table of M2.2, or the rows of M3. The table is
-// a folder of JSON files, and each row of it is data: the calls, the steps of a person,
-// and the checks. Only a build with the tag lbatest has the command.
+// Command gaterun runs a gate table: the table of M2.2, the rows of M3, or the table of
+// M4. The table is a folder of JSON files, and each row of it is data: the calls, the
+// steps of a person, and the checks. Only a build with the tag lbatest has the command.
 //
 // Usage:
 //
-//	gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
+//	gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--only <id>[,<id>...]] [--dry-run]
 //	gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 //
 // Exit codes: 0 ok, 1 failure, 2 bad usage. test/README.md has the form of the table,
 // and test/gate/README.md has the check gate binaries.
 //
 // With --dry-run the command checks the table and prints each row and each step. It
-// starts no Chrome, no daemon, and no server, and it runs no preflight.
+// starts no Chrome, no daemon, and no server, and it runs no preflight. With --only it
+// runs or prints only the rows of the step with those ids, in table order.
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,13 +30,15 @@ import (
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
-const usage = `usage: gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
+const usage = `usage: gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--only <id>[,<id>...]] [--dry-run]
        gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]`
 
 // runOptions are the flags of the verb run. record is the file name of the record in
-// LBA_GATE_OUT, and evidence is the folder name of the evidence there.
+// LBA_GATE_OUT, and evidence is the folder name of the evidence there. only holds the
+// ids of --only, or nothing for each row of the step.
 type runOptions struct {
 	table, step, bin, record, evidence string
+	only                               idList
 	dry                                bool
 }
 
@@ -96,6 +100,7 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 	f.StringVar(&o.bin, "bin", "", "folder of the gate tools")
 	f.StringVar(&o.record, "record", "M2.2.md", "file name of the record in LBA_GATE_OUT")
 	f.StringVar(&o.evidence, "evidence", "m22", "folder name of the evidence in LBA_GATE_OUT")
+	f.Var(&o.only, "only", "run only these rows of the step, ids split by commas")
 	f.BoolVar(&o.dry, "dry-run", false, "check the table and print the rows, start nothing")
 	if err := f.Parse(args); err != nil {
 		return 2
@@ -127,16 +132,20 @@ func runVerb(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "FAIL table: %v\n", err)
 		return 1
 	}
+	rows, err := t.pick(o.step, o.only)
+	if err != nil {
+		return badUsage(stderr, err.Error())
+	}
 	// A dry run with no --bin skips the check.
 	if o.bin != "" {
-		if code := binariesStep(o.bin, needsOf(t.stepRows(o.step)), stdout); code != 0 {
+		if code := binariesStep(o.bin, needsOf(rows), stdout); code != 0 {
 			return code
 		}
 	}
 	if !o.dry {
-		return runLive(o, t, stdout)
+		return runLive(o, rows, stdout)
 	}
-	if err := printDry(t, o.step, stdout); err != nil {
+	if err := printDry(t, rows, o, stdout); err != nil {
 		fmt.Fprintf(stdout, "FAIL table: %v\n", err)
 		return 1
 	}
@@ -154,6 +163,21 @@ func binariesStep(bin string, need binNeed, stdout io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// idList is the flag --only: row ids split by commas. The flag can repeat.
+type idList []string
+
+func (l *idList) String() string { return strings.Join(*l, ",") }
+
+func (l *idList) Set(v string) error {
+	for _, id := range strings.Split(v, ",") {
+		if id == "" {
+			return errors.New("an empty id")
+		}
+		*l = append(*l, id)
+	}
+	return nil
 }
 
 // siteList is the flag --site, which can repeat.

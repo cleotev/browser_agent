@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -71,8 +72,9 @@ func (e *engine) imageLine(row, name, file, question string) error {
 }
 
 // cleanImages removes the lines of one gate step from images.md, so a new run of that
-// step leaves no line of an older run. The lines of the other step stay.
-func cleanImages(file, step string) error {
+// step leaves no line of an older run. With only, the ids of --only, it removes only
+// the lines of those rows of the step. The other lines stay.
+func cleanImages(file, step string, only []string) error {
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -80,9 +82,15 @@ func cleanImages(file, step string) error {
 	if err != nil {
 		return err
 	}
+	drop := func(line string) bool {
+		if len(only) == 0 {
+			return strings.HasPrefix(line, "| "+step+" |")
+		}
+		return slices.ContainsFunc(only, func(id string) bool { return strings.HasPrefix(line, "| "+step+" | "+id+" |") })
+	}
 	var keep []string
 	for _, line := range strings.SplitAfter(string(data), "\n") {
-		if !strings.HasPrefix(line, "| "+step+" |") {
+		if !drop(line) {
 			keep = append(keep, line)
 		}
 	}
@@ -123,7 +131,8 @@ func (rr *rowRun) keepLogs() {
 	}
 }
 
-// keepReplies writes each reply of the row: step-<nn>-<as or tool>.json.
+// keepReplies writes each reply of the row: step-<nn>-<as or tool>.json, or for a
+// call of a cleanup step cleanup-<nn>-<as or tool>.json.
 func (rr *rowRun) keepReplies() {
 	for _, c := range rr.sent {
 		if !c.isDone() || c.gone {
@@ -133,7 +142,11 @@ func (rr *rowRun) keepReplies() {
 		if name == "" {
 			name = c.tool
 		}
-		rr.keep(fmt.Sprintf("step-%02d-%s.json", c.stepN, name), append([]byte(c.raw), '\n'))
+		prefix := "step"
+		if c.cleanup {
+			prefix = "cleanup"
+		}
+		rr.keep(fmt.Sprintf("%s-%02d-%s.json", prefix, c.stepN, name), append([]byte(c.raw), '\n'))
 	}
 }
 
