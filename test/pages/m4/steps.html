@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 steps</title>
+<style>
+#done { margin-top: 16px; padding: 24px; min-height: 80px; font-size: 64px; font-weight: bold; color: #fff; background: #555; }
+</style>
+</head>
+<body>
+<p><button id="step1" type="button">Step 1</button> <button id="step2" type="button">Step 2</button> <button id="step3" type="button">Step 3</button></p>
+<div id="done"></div>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "steps", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var colors = {step1: "#b71c1c", step2: "#1b5e20", step3: "#0d47a1"};
+var done = document.getElementById("done");
+window.addEventListener("load", function () { report("load"); });
+["step1", "step2", "step3"].forEach(function (id) {
+  document.getElementById(id).addEventListener("click", function (e) {
+    done.textContent = "Step " + id.slice(4) + " done";
+    done.style.background = colors[id];
+    report("click", e);
+  });
+});
+</script>
+</body>
+</html>
