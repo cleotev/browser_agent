@@ -723,7 +723,7 @@ With no host, it serves native frames on its own stdin and stdout. With a host a
 This run sends one `ping` frame of 64 bytes. The header is 32 bits in native byte order. The example is for little-endian arm64, where the octal `\100` is 64:
 
 ```sh
-body='{"v":3,"id":"p1","client":"4242","type":"control","name":"ping"}'
+body='{"v":4,"id":"p1","client":"4242","type":"control","name":"ping"}'
 printf '\100\0\0\0%s' "$body" |
   "$BIN/fakeext" --record "$BIN/record.jsonl" > "$BIN/out.bin"
 ```
@@ -733,7 +733,7 @@ printf '\100\0\0\0%s' "$body" |
 ### Record lines
 
 ```json
-{"seq":1,"link":1,"time":"2026-11-05T07:30:08.531575Z","message":{"v":3,"id":"p1","client":"4242","type":"control","name":"ping"}}
+{"seq":1,"link":1,"time":"2026-11-05T07:30:08.531575Z","message":{"v":4,"id":"p1","client":"4242","type":"control","name":"ping"}}
 ```
 
 `seq` counts from 1 over all links. `link` counts from 1. An invalid frame has `"bad":"<text>"` in place of `message`: the frame text, or the error text for an empty frame. Only frames from the peer are recorded, not what fakeext sends.
