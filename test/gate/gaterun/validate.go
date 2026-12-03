@@ -378,7 +378,7 @@ func (v *rowCheck) call(c *CallStep) error {
 func (v *rowCheck) clientSource(key string) { v.sources[clientRef(key)] = true }
 
 // containsForm checks the expect form contains: a JSON object from a path of the
-// result to a list of items.
+// result to a list of one item or more. An empty list would pass on any result.
 func containsForm(raw json.RawMessage) error {
 	var paths map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &paths); err != nil || paths == nil {
@@ -388,11 +388,14 @@ func containsForm(raw json.RawMessage) error {
 		return errors.New("expect: contains is empty")
 	}
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		var items []json.RawMessage
 		switch {
 		case path == "":
 			return errors.New("expect: contains has an empty path")
-		case !strings.HasPrefix(strings.TrimSpace(string(paths[path])), "["):
+		case !strings.HasPrefix(strings.TrimSpace(string(paths[path])), "["), json.Unmarshal(paths[path], &items) != nil:
 			return fmt.Errorf("expect: contains of %q is no JSON list", path)
+		case len(items) == 0:
+			return fmt.Errorf("expect: contains of %q is an empty list", path)
 		}
 	}
 	return nil
@@ -708,6 +711,12 @@ func (v *rowCheck) check(c *CheckStep) error {
 				if !strings.HasSuffix(cmd, ".enable") {
 					return fmt.Errorf("enables of %q has %q, which is no .enable command", key, cmd)
 				}
+			}
+		}
+		// An empty require list would ask for nothing.
+		for _, key := range slices.Sorted(maps.Keys(k.Require)) {
+			if len(k.Require[key]) == 0 {
+				return fmt.Errorf("require of %q is an empty list", key)
 			}
 		}
 	case ckWindows:

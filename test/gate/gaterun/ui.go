@@ -898,10 +898,16 @@ func (u *ui) hostTerm() error {
 }
 
 // ended reports whether a pid is gone, or a zombie that its parent did not reap yet.
-// It reads the process table and sends no signal.
+// It reads the process table and sends no signal. Only the exit 1 of ps with no line,
+// no such pid, means gone: another failure of ps proves nothing.
 func ended(pid int) bool {
 	out, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-	return err != nil || strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
+	stat := strings.TrimSpace(string(out))
+	var exit *exec.ExitError
+	if err != nil {
+		return errors.As(err, &exit) && exit.ExitCode() == 1 && stat == ""
+	}
+	return strings.HasPrefix(stat, "Z")
 }
 
 // ungroup takes the tabs out of the tab group whose title has name: AXShowMenu on the
