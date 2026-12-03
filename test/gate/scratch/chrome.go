@@ -145,7 +145,7 @@ func (c *child) hasExited() bool {
 
 // launch is the common start of a Chrome: stop what a dead owner left, refuse a
 // live lock, spawn, record, start the watcher, and wait for the lock of the child.
-// For the kind start it empties gate/start.log and gives it to Chrome as stdout and
+// For the kind start it makes a new gate/start.log and gives it to Chrome as stdout and
 // stderr. Any failure after the spawn stops the child by pid and drops its record.
 func (h *Harness) launch(kind string, args []string, extra []*os.File, owner int) (*child, error) {
 	if err := h.checkPrepared(); err != nil {
@@ -181,15 +181,19 @@ func (h *Harness) launch(kind string, args []string, extra []*os.File, owner int
 	return c, nil
 }
 
-// openStartLog empties and opens gate/start.log for the proof Chrome. A flagged Chrome
-// gets nil and keeps /dev/null. It runs after refuseLive, so no live Chrome still writes
-// to the file. O_APPEND keeps Chrome and its helpers, which share the file, from
-// writing over each other.
+// openStartLog makes a new gate/start.log for the proof Chrome. A flagged Chrome gets
+// nil and keeps /dev/null. It removes the old file first, so a helper of an earlier
+// Chrome that outlived the lock writes to the removed file and not into the record of
+// this try. O_APPEND keeps Chrome and its helpers, which share the file, from writing
+// over each other.
 func (h *Harness) openStartLog(kind string) (*os.File, error) {
 	if kind != kindStart {
 		return nil, nil
 	}
-	f, err := os.OpenFile(h.l.startLog(), os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err := os.Remove(h.l.startLog()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("scratch: remove start log: %w", err)
+	}
+	f, err := os.OpenFile(h.l.startLog(), os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("scratch: open start log: %w", err)
 	}
