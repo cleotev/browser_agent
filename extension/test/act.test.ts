@@ -33,6 +33,7 @@ import {
   responseTo,
   sayHello,
   sayLists,
+  stepsAfter,
   tabSets,
   TEST_SITES,
   tick,
@@ -1759,11 +1760,6 @@ test("a Cancel during the quiet wait ends the act with debugger_detached in unde
 // --- A Stop during a press (#138; spec 17.3, Stop, item 2, D16, UC34). The shortcut
 // calls stop() (stop.test.ts has the three controls). The Stop during a drag is with
 // the drag tests of #134.
-
-// What went out after `from` in the debugger log: the method of a command, or the op.
-function stepsAfter(run: Run, from: number) {
-  return run.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
-}
 
 // An act click with its button down: the press went at 75 ms, the release goes at 135.
 async function pressed(run: Run) {

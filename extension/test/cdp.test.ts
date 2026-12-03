@@ -25,6 +25,7 @@ import {
   request,
   responseTo,
   restart,
+  stepsAfter,
   tick,
   errorsLogged,
 } from "./fake_chrome.ts";
@@ -141,11 +142,6 @@ function loggedTabs(env: Env, op: DebuggerOp) {
 // The commands that a probe sent, without the commands of each attach.
 function probeCommands(env: Env) {
   return logged(env, "sendCommand").filter((entry) => !FIRST_ATTACH.includes(entry.method!));
-}
-
-// What went out after `from` in the debugger log: the method of a command, or the op.
-function stepsAfter(env: Env, from: number) {
-  return env.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
 }
 
 function firstAttachLog(tabId: number) {

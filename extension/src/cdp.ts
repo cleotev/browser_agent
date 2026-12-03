@@ -51,7 +51,7 @@ const ATTACH_COMMANDS: ReadonlyArray<readonly [string, object | undefined]> = [
 ];
 
 // The domains that a P1 tool turns on and off (spec 18.1, the rows of console_read and
-// network_read). A new domain needs a new member, so a tool cannot turn on a domain that
+// network_read). A new domain needs a new member, so withDomain turns on no domain that
 // no 18.1 row names.
 export type CdpDomain = "Runtime" | "Log" | "Network";
 
@@ -69,7 +69,8 @@ export interface CdpSession {
   // The domain on around `fn` (spec 17.5, CDP; 18.1, rule 2). The enable goes through
   // send, so it is on the list of the call. The disable goes out once, when `fn` ends or
   // when the call ends first (the limit, a Stop, a dialog), and after the end it is not on
-  // the list. Only the call that last turned the domain on in the session sends it.
+  // the list. Only the call that last turned the domain on in the session sends it. A
+  // domain that is on with no holder, or that this call holds, gets neither.
   withDomain<T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T>;
 }
 
@@ -366,6 +367,18 @@ async function focusOff(call: ToolCall, tabId: number): Promise<void> {
   }
 }
 
+// The raw disable of domainOffFor and domainOff, in the list of `listed` if it has no
+// answer yet. A failure needs no handling.
+async function rawDisable(listed: ToolCall | undefined, tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  const method = `${domain}.disable`;
+  listFor(listed, method);
+  try {
+    await command(tabId, method, undefined, sessionId);
+  } catch {
+    // The session or the frame ended, and the domain with it.
+  }
+}
+
 // The raw send of a domain off: it goes out also after the call has its answer, and then
 // it is not on the list. Only the holder sends it, so the late off of a call past the
 // limit cannot end the domain of the next call on the tab. The enable leaves the on set
@@ -376,13 +389,7 @@ async function domainOffFor(call: ToolCall, tabId: number, domain: CdpDomain, se
   domainHolders.delete(key);
   if (!links.has(tabId)) return;
   enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
-  const method = `${domain}.disable`;
-  listFor(call, method);
-  try {
-    await command(tabId, method, undefined, sessionId);
-  } catch {
-    // The session or the frame ended, and the domain with it.
-  }
+  await rawDisable(call, tabId, domain, sessionId);
 }
 
 // `ready` attaches, and refuses a tab with a mark (spec 17.3, Dialogs, items 7 and 9).
@@ -470,8 +477,8 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
     refuseEnded();
     const key = holderKey(tabId, domain, sessionId);
     const holder = domainHolders.get(key);
-    // A domain that is on with no holder (a domain that stays on across calls) or that this
-    // call holds already: this call did not turn it on, so it takes no holder and sends no off.
+    // On with no holder (a domain that stays on across calls, D20), or held by this call (a
+    // nested withDomain): this withDomain sends no enable, takes no holder, and sends no off.
     if (enabledIn(tabId, sessionId)?.has(`${domain}.enable`) && (holder === undefined || holder === call)) {
       return fn();
     }
@@ -535,13 +542,7 @@ export async function domainOff(tabId: number, domain: CdpDomain, sessionId?: st
   if (!links.has(tabId)) return;
   domainHolders.delete(holderKey(tabId, domain, sessionId));
   enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
-  const method = `${domain}.disable`;
-  listFor(current.get(tabId), method);
-  try {
-    await command(tabId, method, undefined, sessionId);
-  } catch {
-    // The session ended, and the domain with it.
-  }
+  await rawDisable(current.get(tabId), tabId, domain, sessionId);
 }
 
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do

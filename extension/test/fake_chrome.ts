@@ -1756,6 +1756,11 @@ export function answered(env: Env, id: string) {
   return responses(env.port).some((frame) => frame.id === id);
 }
 
+// What went out after `from` in the debugger log: the method of a command, or the op.
+export function stepsAfter(env: Env, from: number) {
+  return env.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
+}
+
 // A port is closed: pass the 1-second retry, and the new port has no response.
 export async function retryHasNoResponse(env: Env) {
   const before = env.chrome.ports.length;
