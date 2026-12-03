@@ -194,6 +194,10 @@ type Template struct {
 	Calls       *Calls              `json:"calls"`
 	ToolTimeout *Block              `json:"tool_timeout"`
 	PromptSize  []SizeSource        `json:"prompt_size"`
+	// RealProfile holds files that replace the base file of the same path in a run with
+	// --real-profile (#368): a client config with the release lba, the client name
+	// m3c-<cell>, and no scratch variable.
+	RealProfile *Block `json:"real_profile,omitempty"`
 
 	dir  string          // The template folder.
 	file string          // client.json, for the errors.
@@ -212,6 +216,9 @@ func (tpl *Template) allFiles() []FileSpec {
 	}
 	if tpl.ToolTimeout != nil {
 		files = append(files, tpl.ToolTimeout.Files...)
+	}
+	if tpl.RealProfile != nil {
+		files = append(files, tpl.RealProfile.Files...)
 	}
 	return files
 }
@@ -642,6 +649,19 @@ func (t *tables) checkTemplate(tpl *Template) error {
 	}
 	if tpl.ToolTimeout != nil {
 		if err := check("tool_timeout", *tpl.ToolTimeout, true); err != nil {
+			return err
+		}
+	}
+	if rp := tpl.RealProfile; rp != nil {
+		if len(rp.Argv) > 0 || len(rp.Env) > 0 || len(rp.PassEnv) > 0 || len(rp.Files) == 0 {
+			return errors.New("real_profile has only files")
+		}
+		for _, f := range rp.Files {
+			if !slices.ContainsFunc(tpl.Files, func(b FileSpec) bool { return b.Path == f.Path }) {
+				return fmt.Errorf("real_profile files: %q is no path of a file of the base", f.Path)
+			}
+		}
+		if err := check("real_profile", *rp, false); err != nil {
 			return err
 		}
 	}

@@ -124,7 +124,7 @@ type evidence struct {
 	t9Ended      bool   // The audit file has an end line of that tool.
 	stoppedCalls int
 	checkErr     error
-	calls        int // calls of the counter: the start lines of the audit file.
+	calls        int      // calls of the counter: the start lines of the audit file.
 	changed      []string // The keep files of the endpoint that the run changed.
 }
 
@@ -247,6 +247,8 @@ type runState struct {
 	voidText    string // The text of a void with a detail (answer failed, no handover, a stale header).
 	runAudit    string
 	keepBefore  map[string]string // The hash of each keep file of the endpoint before the client.
+	sockBefore  map[string]bool   // The real profile: the live sockets before the client (#368).
+	cutEnd      time.Time         // The real profile: the end of the audit cut, after the daemon check.
 }
 
 // auditClear is the audit check before a run: no audit file, and no socket of a live
@@ -289,7 +291,7 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 		}
 	}
 	vals := values{run: dir, lba: r.lba, bin: r.bin, root: s.root, chromeHome: s.home, port: s.port,
-		pages: filepath.Join(r.repo, "test", "pages")}
+		pages: filepath.Join(r.repo, "test", "pages"), real: s.real}
 	l, err := r.t.buildLaunch(p, vals, false)
 	if err != nil {
 		return nil, err
@@ -299,7 +301,7 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 	}
 	// The tool list of the run, before the client starts, in a root of its own (#360).
 	if len(p.task.Needs) > 0 {
-		reply, _, err := listTools(r.lba, filepath.Join(r.bin, "probe"), s.root, s.logf)
+		reply, _, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), s.root, s.logf)
 		if err != nil {
 			return nil, err
 		}
@@ -399,14 +401,28 @@ func (s *session) endClient(rs *runState, only string) {
 		fmt.Fprintf(stopOut, "clientrun: the stop exited with %v\n", err)
 	}
 	rs.ended = rs.exited
+	daemons := func() []int { return liveDaemons(s.root, s.r.lba, only) }
+	if s.real {
+		// The socket folder of a release build also holds the daemons of the person:
+		// only a new socket of m3c-<cell> counts (#368).
+		daemons = func() []int { return realDaemons(rs.sockBefore, s.r.lba, realName(rs.p.cell.ID)) }
+	}
 	for end := time.Now().Add(daemonWait); ; time.Sleep(500 * time.Millisecond) {
 		at := time.Now()
-		if rs.stayed = liveDaemons(s.root, s.r.lba, only); len(rs.stayed) == 0 || time.Now().After(end) {
+		if rs.stayed = daemons(); len(rs.stayed) == 0 || time.Now().After(end) {
 			break
 		}
 		rs.ended = at // The lba mcp of the client still lived at this read.
 	}
 	rs.ev.stayed = len(rs.stayed) > 0
+	if s.real {
+		// The end lines of the open calls of a daemon come after its socket is gone: the
+		// cut ends after its process ended, at most daemonWait later.
+		for end := time.Now().Add(daemonWait); len(realProcs(s.r.lba, realName(rs.p.cell.ID))) > 0 && time.Now().Before(end); {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	rs.cutEnd = time.Now()
 }
 
 // copyLogs copies the new lines of the server log and of the endpoint log into the
@@ -588,12 +604,17 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 			}
 		}
 	}
-	if err := s.auditClear(); err != nil {
-		return nil, outcome{harness: err}
+	if !s.real { // The real audit file and socket folder are those of the person (rule 8 of #368).
+		if err := s.auditClear(); err != nil {
+			return nil, outcome{harness: err}
+		}
 	}
 	rs, err := s.prepareRun(p)
 	if err != nil {
 		return nil, outcome{harness: err}
+	}
+	if s.real {
+		rs.sockBefore = realSockets()
 	}
 	var w *watcher
 	if s.chrome {
@@ -647,7 +668,17 @@ func (s *session) runOne(p *planned) (*Record, outcome) {
 		return harnessFail(err)
 	}
 	rs.runAudit = filepath.Join(rs.dir, "audit.jsonl")
-	if err := moveAudit(s.root, rs.runAudit); err != nil {
+	if s.real {
+		// The audit cut: read only, the lines of m3c-<cell> from the start of the client
+		// to the end of the daemon check (rule 8 of #368).
+		src, err := realAudit()
+		if err == nil {
+			err = cutAudit(src, rs.runAudit, realName(p.cell.ID), rs.started, rs.cutEnd)
+		}
+		if err != nil {
+			return harnessFail(fmt.Errorf("the audit cut: %v", err))
+		}
+	} else if err := moveAudit(s.root, rs.runAudit); err != nil {
 		return harnessFail(err)
 	}
 	if rs.cmd != nil && rs.cmd.Process != nil {

@@ -73,6 +73,8 @@ type listFile struct {
 	Runs    []*listRun  `json:"runs"`
 	Rows    []rowResult `json:"rows"`
 	Faults  []fault     `json:"faults"`
+	// RealProfile marks a grid of --real-profile (#368), so a resume takes the same kind.
+	RealProfile bool `json:"real_profile,omitempty"`
 }
 
 // runner is one call of clientrun.
@@ -81,8 +83,11 @@ type runner struct {
 	t      *tables
 	repo   string
 	bin    string
-	lba    string
+	lba    string // The lba of the clients: <bin>/lba, or <repo>/lba with --real-profile.
 	stdout io.Writer
+	// toolsLba is the tagged lba of the tools/list helper (#360), <bin>/lba. With
+	// --real-profile no client config names it (rule 8 of #368).
+	toolsLba string
 
 	outMu sync.Mutex
 	mu    sync.Mutex
@@ -148,6 +153,10 @@ func start(o options, stdout io.Writer) int {
 		return exitFail
 	}
 	r.lba = filepath.Join(r.bin, "lba")
+	r.toolsLba = r.lba
+	if o.real {
+		r.lba = filepath.Join(root, "lba") // The release build of make build (rule 3 of #368).
+	}
 	cells := o.cells
 	if cells == "" {
 		cells = filepath.Join(root, defaultCells)
@@ -174,6 +183,13 @@ func start(o options, stdout io.Writer) int {
 	} else if plan, skips, err = r.planGrid(); err != nil {
 		r.printf("FAIL table: %v", err)
 		return exitFail
+	}
+	if r.o.real {
+		// The rules of the real profile, before any program starts, also in a dry run.
+		if line := r.realRefusal(open(plan)); line != "" {
+			r.printf("%s", line)
+			return exitFail
+		}
 	}
 	if r.o.dry {
 		return r.printDry(plan, skips)
@@ -296,7 +312,7 @@ func (r *runner) planGrid() ([]*planned, []string, error) {
 		switch {
 		case r.o.mode != "":
 			modes = []string{r.o.mode}
-		case test == "T8":
+		case test == "T8" && !r.o.real: // The real profile: the default mode only (#368).
 			modes = cell.T8Modes
 		}
 		runs := testRuns[test]
@@ -375,6 +391,10 @@ func (r *runner) readResume() int {
 		r.printf("FAIL resume: the list file is in the output folder %s, not in --out %s", out, r.o.out)
 		return exitUsage
 	}
+	if list.RealProfile != r.o.real {
+		r.printf("FAIL resume: %s has real_profile %v, and the call has --real-profile %v", path, list.RealProfile, r.o.real)
+		return exitUsage
+	}
 	r.o.out, r.o.test = out, list.Test
 	r.o.cell, r.o.task, r.o.mode, r.o.runs = list.Filter.Cell, list.Filter.Task, list.Filter.Mode, list.Filter.Runs
 	r.list, r.listPath = list, path
@@ -443,7 +463,7 @@ func (r *runner) live(plan []*planned) int {
 	todo := open(plan)
 	m3 := filepath.Join(outFolder(r.o), "m3")
 	if r.o.verb == "grid" && r.list == nil {
-		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: gitHead(r.repo),
+		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: gitHead(r.repo), RealProfile: r.o.real,
 			Filter: listFilter{Cell: r.o.cell, Task: r.o.task, Mode: r.o.mode, Runs: r.o.runs},
 			Rows:   []rowResult{}, Faults: []fault{}}
 		for _, p := range plan {
@@ -473,8 +493,10 @@ func (r *runner) live(plan []*planned) int {
 		r.printf("FAIL prereq: the call has cells with and without chrome")
 		return exitFail
 	}
-	if chrome || r.usesLba(todo) || hasNeeds(todo) {
-		if err := needTag(r.lba); err != nil {
+	// With --real-profile, rule 3 of #368 (in start) replaces the tag check of the lba of
+	// the clients; the tools/list helper still needs the tagged lba.
+	if !r.o.real && (chrome || r.usesLba(todo)) || hasNeeds(todo) {
+		if err := needTag(r.toolsLba); err != nil {
 			r.printf("FAIL prereq: %v", err)
 			return exitFail
 		}
@@ -485,7 +507,12 @@ func (r *runner) live(plan []*planned) int {
 			return exitFail
 		}
 	}
-	if chrome {
+	if r.o.real {
+		if err := r.realOut(m3); err != nil {
+			r.printf("FAIL prereq: %v", err)
+			return exitFail
+		}
+	} else if chrome {
 		if _, err := os.Stat(filepath.Join(r.repo, "extension", "dist", "worker.js")); err != nil {
 			r.printf("FAIL prereq: no extension/dist/worker.js: run make build")
 			return exitFail

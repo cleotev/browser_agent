@@ -72,6 +72,7 @@
                "id": "tool_use_id", "error": "is_error"}
   },
   "tool_timeout": {"env": {"MCP_TOOL_TIMEOUT": "$tool_timeout_ms"}},
+  "real_profile": {"files": [{"path": "$run/mcp.json", "from": "mcp-real.json", "mode": "0600"}]},
   "prompt_size": [{"from": "client", "json": {"type": "assistant"},
                    "tokens": ["message.usage.input_tokens", "message.usage.cache_creation_input_tokens", "message.usage.cache_read_input_tokens"]},
                   {"from": "endpoint", "match": "Added request [^ ]+ with ([0-9]+) prompt tokens"}]

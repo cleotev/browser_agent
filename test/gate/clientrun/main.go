@@ -9,9 +9,9 @@
 //
 // Usage:
 //
-//	clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-//	clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-//	clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+//	clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+//	clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+//	clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
 //	clientrun clean <out folder>
 //	clientrun cause <run folder> [--cells <file>]
 //	clientrun measure <run folder>... [--cells <file>]
@@ -32,9 +32,9 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-       clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-       clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+       clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+       clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
        clientrun clean <out folder>
        clientrun cause <run folder> [--cells <file>]
        clientrun measure <run folder>... [--cells <file>]`
@@ -74,6 +74,7 @@ type options struct {
 	cells   string
 	resume  string
 	dry     bool
+	real    bool   // --real-profile: the real Chrome profile and the release lba (#368).
 	cleanAt string // clean: the out folder.
 }
 
@@ -144,6 +145,7 @@ func parse(args []string, stderr io.Writer) (options, int) {
 	f.StringVar(&o.bin, "bin", "", "folder of the gate tools, default the folder of clientrun")
 	f.StringVar(&o.cells, "cells", "", "cell table, default "+defaultCells)
 	f.BoolVar(&o.dry, "dry-run", false, "read the tables and print the planned runs, start nothing")
+	f.BoolVar(&o.real, "real-profile", false, "run in the real Chrome profile with the release build <repo>/lba (#368)")
 	if o.verb == "grid" {
 		f.StringVar(&o.test, "test", "", "T8, T9, T23, HARD, T25, or RETRY")
 		f.IntVar(&o.runs, "runs", 0, "run count of each cell, task, and mode")

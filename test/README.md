@@ -1285,9 +1285,9 @@ The code of these parts exists, and no live run of #242 used it:
 The runner of M3 (#352, plan D2). `gaterun` is its own MCP client: it starts `lba mcp` and sends each call from the row data, so it cannot start a real client. `clientrun` starts one real client (Hermes, Claude Code, or the scripted probe of the baseline) on a scratch Chrome, with LBA as its only browser tool, gives it one task, stops it at the time limit, and writes one record that agrees with the test server log and the audit file of that run. It is a Go command with the tag `lbatest`, and `make gate-tools` builds it as `test/gate/bin/clientrun`. Run it from the repository root.
 
 ```
-clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
-clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--dry-run]
+clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
 clientrun clean <out folder>
 clientrun cause <run folder> [--cells <file>]
 clientrun measure <run folder>... [--cells <file>]
@@ -1303,6 +1303,7 @@ clientrun measure <run folder>... [--cells <file>]
 | `--runs` | Replaces the run count of the test: 2 for T8 and T9, 1 for T23, HARD, and T25, 3 for RETRY. A cell with the client `probe` always has 1 run. |
 | `--resume` | Goes on with the grid of a list file. See "The list file". |
 | `--dry-run` | See "The dry run". `GATE_DRY_RUN=1` in the environment has the same effect. |
+| `--real-profile` | The run in the real Chrome profile of the person with the release build `<repo>/lba` (#368, gate step G-C). See "The real profile". A resume needs the flag when its list file has `real_profile: true`, and only then. |
 
 **Which cells a grid covers.** A cell with `client: probe` (the cell `baseline`) is in a T9 grid only. A grid of each other test covers each other cell. A T9 grid runs only the `t9_task` of a cell, and `--task` replaces it. A T8 grid runs each mode of `t8_modes`, and each other test runs only `default_mode`. The grid `RETRY` is called with `--cell hermes-inkling --cell hermes-sonnet` (#361, #364), and the cell table has no key for it. The task file of a test is `tasks/<test in lower case>.json`, and each task in it must have that test. **The run order.** A grid plans the cells with `client: probe` first and then the other cells, each group in the order of the cell table (`gridOrder`, #396). So the T9 baseline runs before each model run, and a new order of `cells.json` cannot move it. Within a cell the runs go task by task in the order of the task file, then mode by mode, then by run number. A resume keeps the order of its list file.
 
@@ -1675,6 +1676,29 @@ The gate steps do not read the exit code: their pass rules read the list file an
 ### The dry run
 
 With `--dry-run`, the runner reads the cell table, the templates, the task files, and the chain rows, and prints: each `SKIP` line; for each planned run `RUN <cell> <task> <mode> r<n>`, then `ARGV` (the argv as JSON), `CWD <run>/work`, one `ENV <name>=<value>` line for each variable of the template, `PASS_ENV <name> set|not set`, one `FILE <path> <mode> from <files>` line with the text of the file (or `raw` and no text), `VERSION`, `STOP`, `LIMIT`, and `NEEDS <task id> missing=<entries joined with a comma, or none>` (#360); one line `ANSWER <task id> <prompt> <click> after_ms=<n> times=<n>` for each entry of `answers` of a task; and for a grid `ROW <row id>` for each chain row in the filter. The references that need a session (`$base`, `$root`, `$chrome_home`) stay as they are. A grid of T25 prints `PAIR <actor cell> <other cell>` before the two runs of each pair run. It starts no Chrome, no server, no client, and no model call, runs no preflight, reads no `session.json`, and writes no file. When a planned task has `needs`, it sends one `tools/list` to the tagged `lba` of `--bin` through `probe`, in a temporary root of its own ("The tool list of a run"), so it needs no `LBA_TEST_ROOT` and touches no file of the real state folder (ruling R20); a failed call prints `FAIL tools: <reason>` and exits 1. With no `needs` in the plan it starts no program. A table error fails it with exit 1.
+
+### The real profile (#368)
+
+`make acceptance-m3-c` runs `clientrun grid --test T8 --real-profile --runs 1` with a `--task` for each id of `M3C_TASKS` (the decision `real_profile_tasks` of #368). With `--real-profile` the runner works in the real, signed-in Chrome profile of the person, which is open before the call, and the person answers each prompt by hand. Each cell runs in its default mode only. The lba of the clients is `<repo>/lba` of `make build`; the tagged `<bin>/lba` is only for the `tools/list` helper of #360, in a temporary root, and no client config names it.
+
+The refusals. Before any program starts, also in a dry run, the runner checks the planned runs and prints one line `FAIL real-profile: rule <n>, <name>: <detail>` and exits 1 on the first rule that a run breaks:
+
+| Rule | Name | The refusal |
+|---|---|---|
+| 1 | no seed | A task with `answers` (the runner clicks no prompt), or a pair run of T25. The runner never runs `gaterun seed` or `uidrive`. |
+| 2 | no scratch variable | `LBA_TEST_ROOT`, `LBA_TEST_CHROME_HOME`, or `CFFIXED_USER_HOME` in the environment of `clientrun`, or named by the argv, env, `pass_env`, or a file of a client command. The runner never runs `scratch`. |
+| 3 | no tagged build | `go version -m <repo>/lba` fails or prints `-tags=lbatest`, or the program holds the name `LBA_TEST_CHROME_HOME`. |
+| 4 | no page outside the local test pages | The `page` of a task is not a file under `test/pages/m3/t8/`, or the prompt does not open `$base/<page>`, or it names another URL (a `://`). `$base` is `http://127.0.0.1:8765`. |
+| 5 | no secrets file | A task with `act:type_secret` or `type_secret` in `needs`. |
+| 6 | no change of the config | A task with `browser_launch` in `needs`. |
+
+A template has the key `real_profile`, a block with `files` only: each of its files replaces the file of the base with the same `path`. `clients/claude/` has `mcp-real.json` for `$run/mcp.json`, and `clients/hermes/` has `config-real.yaml` for `$home/config.yaml`: the tee wrapper with `LBA_BIN=$lba` (`<repo>/lba`), the arguments `mcp --client-name m3c-$cell`, and no `LBA_TEST_ROOT` and no `LBA_TEST_CHROME_HOME`. A template with no `real_profile` keeps the scratch variables of its base config, so rule 2 refuses its cells.
+
+The session. The output folder (`--out`, else `LBA_GATE_OUT`) must be an absolute path outside the repository, and for a new grid it must hold nothing but an empty `m3` folder. A `run` may add one run folder to the folder of its step, for example to repeat a run whose time went on a prompt. The runner prints `SESSION real profile: LBA_GATE_OUT=<folder> lba=<repo>/lba vcs.revision=<commit> vcs.modified=<true|false>`, then the marks before the first run: `AUDIT before: lines=<n> sha256=<sum> inode=<inode>` of `~/Library/Application Support/lba/audit.jsonl`, and `CONFIG before: <name> <size> <time>, ...` of `~/.config/lba` (a list with no read of a file). It checks that `127.0.0.1:8765` is free, starts `test/gate/bin/server --addr 127.0.0.1:8765` one time for the call, and prints the line `PERSON: ...` that asks the person to select "Always allow" in the site prompt. There is no `scratch prepare`, no `lba register`, no pairing, no seed, no restart of Chrome between two runs, no window read, and no cleanup of downloads. Each run leaves one tab group `disconnected · m3c-<cell>` in the real Chrome, and the person closes them after the call.
+
+One run. As "One run", with these changes. No check "the audit file must not exist", and no move to `setup-audit.jsonl`. Before the client starts, the runner lists the sockets of live pids in `~/Library/Application Support/lba/sock`. After the stop it reads the folder again, and only a new socket whose process runs `<repo>/lba mcp` with `--client-name m3c-<cell>` counts as a daemon that stayed (`daemon_stayed` after 10 seconds, and the grid stops). A socket of the first list, and a new socket of another client, gets no signal and does not count. The audit cut: the runner opens the real audit file only to read it, and writes to `$run/audit.jsonl` each line with `client` `m3c-<cell>` and `ts` from the time just before the client starts to the time after the daemon check, when no process of `<repo>/lba mcp --client-name m3c-<cell>` lives (at most 10 seconds more: a daemon removes its socket first and then writes the end lines of its open calls). It never moves, cuts in place, removes, or writes the real audit file. The record keeps the key `cell` with the cell id, with no `m3c-` prefix.
+
+The end. After the last run, also after a signal, the runner prints `AUDIT after: lines=<m> sha256-of-first-<n>=<sum> inode=<inode>` and `PASS AUDIT` when the first `n` lines have the sum of before and the inode is the same (with no audit file before, only the sum of no line) (else `FAIL AUDIT`, and the call exits 1), and `CONFIG after: ...` with `PASS CONFIG` or `FAIL CONFIG`. The list file has `real_profile: true`.
 
 ### The test
 

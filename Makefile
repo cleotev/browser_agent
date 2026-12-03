@@ -6,7 +6,7 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b
+	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -218,6 +218,20 @@ acceptance-m3-b: gate-awake gate-preflight gate-run-tools acceptance-m3-rows
 	  cells=''; if [ $$t = RETRY ]; then cells='--cell hermes-inkling --cell hermes-sonnet'; fi; \
 	  "$(GATE_BIN)/clientrun" grid --test $$t $$cells --bin "$(GATE_BIN)" $$dry || { s=$$?; [ $$s -gt 128 ] && exit $$s; rc=1; }; \
 	done; exit $$rc
+
+# G-C of M3 (#368): T8 in the real profile, 1 run for each cell, with the release build. The
+# person is at the computer and answers the site prompt by hand. It starts no scratch tool,
+# so it has no gate-preflight. The lba of the clients is ./lba of build, with no tag. The
+# tagged lba of gate-lba and probe are for the tools/list helper only, in a temporary root,
+# and no client config names them. M3C_TASKS holds the tasks of the decision
+# real_profile_tasks of #368. GATE_DRY_RUN=1 starts no Chrome, no client, and no server.
+M3C_TASKS ?= t8-list t8-table t8-form t8-search t8-links
+
+acceptance-m3-c: gate-awake build gate-lba
+	mkdir -p "$(GATE_BIN)"
+	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
+	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
+	"$(GATE_BIN)/clientrun" grid --test T8 --real-profile --runs 1 $(foreach t,$(M3C_TASKS),--task $(t)) --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

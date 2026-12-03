@@ -61,6 +61,7 @@ type values struct {
 	run, lba, bin, root, chromeHome string
 	port                            int // 0: no server yet.
 	pages                           string
+	real                            bool // --real-profile: the files of real_profile replace those of the base (#368).
 }
 
 // base returns http://127.0.0.1:<port>, or "" with no server.
@@ -219,7 +220,16 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 	// right after the base, so a line that it adds to a file of the base continues the
 	// last mapping of that file: the timeout key under mcp_servers.lba of the Hermes
 	// config.yaml (#360).
-	blocks := []Block{tpl.Block}
+	base := tpl.Block
+	if v.real && tpl.RealProfile != nil {
+		base.Files = slices.Clone(base.Files)
+		for i, f := range base.Files {
+			if j := slices.IndexFunc(tpl.RealProfile.Files, func(rf FileSpec) bool { return rf.Path == f.Path }); j >= 0 {
+				base.Files[i] = tpl.RealProfile.Files[j]
+			}
+		}
+	}
+	blocks := []Block{base}
 	if p.task.ToolTimeoutS != nil && tpl.ToolTimeout != nil {
 		blocks = append(blocks, *tpl.ToolTimeout)
 	}
