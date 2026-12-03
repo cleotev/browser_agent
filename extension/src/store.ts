@@ -4,6 +4,7 @@
 import type {
   ActAction,
   Category,
+  DownloadState,
   ErrorSource,
   EventHelloDaemon,
   Profile,
@@ -46,6 +47,12 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session, with no reader and no writer
+  // here. #407 writes download_log, #406 page_scripts, #414 network_tabs, #415 recording_tabs.
+  downloadLog: "download_log",
+  pageScripts: "page_scripts",
+  networkTabs: "network_tabs",
+  recordingTabs: "recording_tabs",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -171,6 +178,9 @@ export interface CallEntry {
   tool: string;
   action?: ActAction;
   field?: string;
+  // file_upload only: the file name, 80 characters at most, for the site cell (plan 8.2, C2;
+  // AM25). #404 writes it.
+  file?: string;
   site: string;
   started_at: number;
   ended_at: number | null;
@@ -359,6 +369,31 @@ export interface HeldDownload {
   event?: true;
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
+// The value types of the M4 keys (spec 17.5, AM7, AM10). No code reads or writes them here.
+// tab_id and at stay in the store only: #407 writes them (the tab of the source signal, and
+// Date.now() at the hold) and reads them to drop the entries of a gone tab; the page entry
+// (DownloadEntry) has neither.
+export interface DownloadLogEntry {
+  id: number;
+  name: string;
+  path?: string;
+  url: string;
+  state: DownloadState;
+  tab_id: number;
+  at: number;
+}
+// download_log: one list for each client id (the client tag of the host, the daemon pid),
+// newest first, 50 at most (D29, AM49).
+export type DownloadLog = Record<string, DownloadLogEntry[]>;
+export type PageScripts = boolean; // page_scripts: true while the person has Page scripts on (D17).
+export type NetworkTabs = Record<string, string>; // network_tabs: by tab id, the client that started the list (D20).
+export interface RecordingTab {
+  client: string;
+  frames: number;
+  skipped: number;
+}
+// recording_tabs: by tab id (D26). The frames stay in memory.
+export type RecordingTabs = Record<string, RecordingTab>;
 export type CategoryStateValue = "ask" | "allowed" | "blocked_user" | "blocked_organization";
 export type CategoryState = Record<string, CategoryStateValue>; // By category id.
 
@@ -391,6 +426,12 @@ interface SessionItems {
   [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
   [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
   [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
+  // M4 (spec 17.5, AM7, AM10), by the string value, because no code reads or writes them here.
+  // The tool issue that adds the reader moves its entry to the computed form of the key.
+  download_log: DownloadLog; // #407.
+  page_scripts: PageScripts; // #406.
+  network_tabs: NetworkTabs; // #414.
+  recording_tabs: RecordingTabs; // #415.
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id

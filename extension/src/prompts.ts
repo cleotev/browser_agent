@@ -148,8 +148,15 @@ interface HashedCall {
 }
 
 // Both steps of type_secret hash one fixed form, so no hash comes from `secret` or from
-// `field`, and the grant of secret_site serves the act after it (A2).
+// `field`, and the grant of secret_site serves the act after it (A2). A form_fill and each
+// secret_site step of it also hash one fixed form, of their field `form_fill` (AM21, AM41).
 function hashInput({ tool, args }: HashedCall): HashedCall {
+  // A form_fill, and each secret_site step of it, hash the client input only (AM21, AM41):
+  // no secret, no field, no index, and no quiet_ms. So one grant serves the steps and the
+  // request, and no grant hash holds a secret.
+  if ((tool === "form_fill" || tool === "secret_site") && Array.isArray(args.form_fill)) {
+    return { tool: "form_fill", args: { tab_id: args.tab_id, form_fill: args.form_fill } };
+  }
   if (tool !== "secret_site" && !(tool === "act" && args.action === "type_secret")) return { tool, args };
   return { tool: "act", args: { action: "type_secret", tab_id: args.tab_id, ref: args.ref } };
 }
