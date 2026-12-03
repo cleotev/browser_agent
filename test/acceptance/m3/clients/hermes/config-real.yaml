@@ -1,0 +1,12 @@
+# The Hermes home of one run in the real profile (#368): config.yaml with the release
+# lba of make build, the client name m3c-<cell>, and no scratch variable. The blocks of
+# tool_timeout, of the mode, and of the endpoint follow, as for config.yaml.
+agent:
+  run_budget_seconds: $limit_s
+mcp_servers:
+  lba:
+    command: "$run/lba-tee.sh"
+    args: ["mcp", "--client-name", "m3c-$cell"]
+    env:
+      LBA_BIN: "$lba"
+      LBA_OUT_LOG: "$run/lba-out.jsonl"

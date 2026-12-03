@@ -14,15 +14,15 @@ import (
 )
 
 var (
-	// A row id is a folder name of the evidence and a cell of M2.2.md.
+	// A row id is a folder name of the evidence and a cell of the record.
 	rowIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	// An image name is a file name, and a cell of images.md.
 	imageNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
 // reservedIDs are the names, in lower case, that a row can not have. A row starts with
-// the removal of <out>/m22/<id>, so one of the fixed names of that folder as an id
-// would remove a file or a folder of the run. END is the last line of M2.2.md.
+// the removal of <out>/<evidence>/<id>, so one of the fixed names of that folder as an
+// id would remove a file or a folder of the run. END is the last line of the record.
 var reservedIDs = []string{"end", "ext", "ext-tap", "images.md", "gaterun.log", "server.err"}
 
 // The values of in. A click can also be in the menu of the toolbar button.

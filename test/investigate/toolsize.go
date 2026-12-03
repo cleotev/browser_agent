@@ -89,7 +89,8 @@ type drafts struct {
 	fields []fieldDraft
 }
 
-// projection is a measured list with the drafts added.
+// projection is a measured list: in toolsize with the drafts added, and in
+// clientsize a part of a captured list as it is.
 type projection struct {
 	label string
 	tools int

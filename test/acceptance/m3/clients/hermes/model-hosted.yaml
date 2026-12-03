@@ -1,0 +1,3 @@
+model:
+  default: "$provider_model"
+  provider: "openrouter"

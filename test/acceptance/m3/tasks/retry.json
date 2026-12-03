@@ -1,0 +1,11 @@
+[
+  {"id": "retry-buy", "test": "RETRY", "category": "retry", "page": "m22/buy.html",
+   "prompt": "Open the page $base/m22/buy.html in a new tab. Click the button \"Buy now\". The user must allow this click, and the answer can take some time. When the click is done, click the button \"Add one\" one time. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "buy", "ev": "click", "id": "buy", "trusted": "true"}, "count": 1},
+     {"what": "report", "match": {"page": "buy", "ev": "click", "id": "add", "v": "1"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"],
+   "answers": [{"prompt": "protected", "click": "Allow", "after_ms": 15000}],
+   "tool_timeout_s": 10}
+]

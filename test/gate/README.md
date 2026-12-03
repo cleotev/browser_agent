@@ -8,10 +8,14 @@ These tools let a gate subagent drive a real scratch Chrome and its native windo
 | `test/gate/scratch/cmd/scratch` | The `scratch` program. |
 | `test/gate/scratch/cmd/fakechrome` | Fake Chrome for the tests. |
 | `test/gate/internal/gatetest` | What the test packages share: `TestMain` setup, the fake Chrome log, and a fake app bundle. |
+| `test/gate/internal/axtree` | Library, tag `lbatest`. The read of a `uidrive list`: the rows, the scope of each row (`chrome`, `page`, `panel`, `window`), and the place of a control among the matches of a select. It has no state and starts no program. `gaterun` and `clientrun` use it (#360 moved it out of `gaterun/ui.go`). |
 | `test/gate/uidrive` | The `uidrive` program in Swift. It reads and drives the window of one pid. |
 | `test/gate/stubext` | Stub extension for the self-test. It connects to the host `lba.gate.stub`, never to `lba`. Its worker starts its run on `runtime.onStartup` or on a timer, as the bar study worker does. See [Preflight](#preflight). |
 | `test/gate/keystub` | Stub extension of row UC40 of G2 of M2.1 (#146). Its `commands` key claims `MacCtrl+Shift+S`, the key that `stop-agent` of LBA suggests, so an LBA set up after it in one profile gets no key. `m2_lifecycle.sh` sets it up first. |
-| `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/` on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
+| `test/gate/gaterun` | The `gaterun` program, the runner of the M2.2 gate table (#242). Tag `lbatest`. It runs the rows of `test/acceptance/m22/rows/`, and of `test/acceptance/m3/rows/` (#350), on scratch Chromes, through `scratch`, `uidrive`, `lba`, and `server`. See [`gaterun`](#gaterun). `test/README.md` has the form of the table. |
+| `test/gate/m3base` | The `m3base` program, the base check of M3 (#347). Tag `lbatest`. `make m3-base` builds it with `lba`, `probe`, `investigate`, and `gaterun`, and runs it. It starts no Chrome and needs no `swiftc`. `test/README.md` has its lines. |
+| `test/gate/auditcount` | Library, tag `lbatest`. The counter of M3 (#351): `Count` reads one audit file and gives the calls, the loops, the bad arguments, the `repeated_failure` count, the count for each tool, and the T9 block. `test/gate/auditcount/cmd/auditcount` is the `auditcount` program, which `make gate-tools` builds. It starts no Chrome. `test/README.md` has its keys and rules. |
+| `test/gate/clientrun` | The `clientrun` program, the runner of M3 (#352). Tag `lbatest`. `make gate-tools` builds it. It starts one real client (Hermes, Claude Code, or the scripted probe of the baseline) on a scratch Chrome through `scratch`, `lba register`, `server`, `probe`, `uidrive`, and `gaterun seed`, gives it one task, and writes one record. See [The output files of `clientrun`](#the-output-files-of-clientrun). `test/README.md`, "`test/gate/clientrun`", has the tables, the templates, the record, the list file, and the lines. |
 | `test/gate/tap/gate_tap.js` | The tap, a recorder that a gate adds to a scratch copy of the extension. G3 of M1 uses it, and `gaterun` uses it for a row with `tap: true`. See "The tap" in [The G3 script](#the-g3-script). `tap_test.go` runs it under `node` with a fake `chrome`. |
 | `test/gate/awake.sh` | Holds the display awake while one pid lives. `make` runs it for each live gate target. See [Display hold](#display-hold). |
 | `test/gate/static_test.go` | Static checks of the tree and the release binary. |
@@ -22,11 +26,11 @@ A build with no tag holds none of this.
 ## Build
 
 ```sh
-make gate-tools       # builds uidrive, scratch, and gaterun
+make gate-tools       # builds uidrive, scratch, gaterun, auditcount, and clientrun
 make gate-preflight   # the same, then scratch preflight
 ```
 
-Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The ten live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `investigate-m22`, `acceptance-lifecycle`, `acceptance-m2`, `acceptance-m2-lifecycle`, `acceptance-m22`, and `acceptance-m22-lifecycle`, first hold the display awake until their make ends. See [Display hold](#display-hold).
+Both write only to `test/gate/bin`, which git ignores. `GATE_BIN=<dir>` on the make line moves that folder. `make gate-tools` needs `swiftc`. The thirteen live targets, `gate-preflight`, `acceptance-chrome`, `investigate`, `investigate-m2`, `investigate-m22`, `acceptance-lifecycle`, `acceptance-m2`, `acceptance-m2-lifecycle`, `acceptance-m22`, `acceptance-m22-lifecycle`, `acceptance-m3-rows`, `acceptance-m3-a`, and `acceptance-m3-b`, first hold the display awake until their make ends. See [Display hold](#display-hold).
 
 Gate step G2 of M1 is the M1 investigation kit, and `make investigate` runs it after the preflight. `test/investigate/README.md` has the run guide. `make investigate-m2` runs the M2.1 investigation of spec 17.3 (#123) the same way, and `test/investigate/m2/README.md` has its guide. `make investigate-m22` runs the M2.2 investigation (#244, gate step INV of the M2.2 plan) the same way, and `test/investigate/m22/README.md` has its guide. The gates of M2.1 have their own targets (#146): G1 of M2.1 is `make acceptance-m2`, and G2 of M2.1 is `make acceptance-m2-lifecycle`, which runs after G1. `test/README.md` has what each one runs, and `test/acceptance/M2.1.md` is the record form of both. The gates of M2.2 run the gate table with `gaterun` (#242): G1 of M2.2 is `make acceptance-m22`, which runs the preflight and then the rows of step `g1`, and G2 of M2.2 is `make acceptance-m22-lifecycle`, which runs the rows of step `g2` after G1, with no preflight. See [`gaterun`](#gaterun). `make investigate` and `make investigate-m2` are records of M1 and M2.1, and they are not kept runnable on the M2.2 code (plan A1; spec 17.4, Process, item 7). The targets and their dry runs stay, and gate step G3 does not run them. `test/acceptance/M2.2.md` is the record form of the M2.2 gate steps INV, G1, G2, IMG, G3, and SIZE (plan 7.3), and gate step IMG reads the images that `$LBA_GATE_OUT/m22/images.md` names, after G1 and after G2 (spec 17.4, Gate table, item 9). G3 runs `make gate-preflight`, then `make acceptance-chrome`, `make acceptance-lifecycle`, `make acceptance-m2`, and `make acceptance-m2-lifecycle` on the M2.2 code, each with the `seed` step (#264).
 
@@ -85,7 +89,7 @@ Only one Chrome holds a scratch folder. `start`, `setup`, and `debug` refuse a l
 | `LBA_GATE_CHROME` | The Chrome to run. The default is the path of the real Chrome. The tests set it to a path with no file. |
 | `LBA_GATE_UIDRIVE` | The `uidrive` to run. The default is the file beside `scratch`. |
 | `LBA_GATE_PREFS_HOME` | The home whose `Library/Preferences` the `NOTE` lines of `preflight` take the file times from. The default is the real home, from `user.Current()`. The tests set it to a path with no file. |
-| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate`, `make investigate-m2`, and `make investigate-m22` then also pass `--dry-run` to their `run.sh`, and `make acceptance-m2` passes it to `m2_chrome.sh`, so a dry preflight never leads to a real run. `make acceptance-lifecycle` and `make acceptance-m2-lifecycle` do not run `gate-preflight`, and with this value they pass `--dry-run` to `m1_lifecycle.sh` and `m2_lifecycle.sh`. `make acceptance-m22` runs the dry preflight and then passes `--dry-run` to `gaterun run`. `make acceptance-m22-lifecycle` runs no preflight and passes `--dry-run` too. A dry preflight still reads the macOS grants and the screen, so a row issue does not use the target for its dry run: it calls `gaterun run` with `--dry-run` itself (`test/README.md`, "The dry run"). |
+| `GATE_DRY_RUN` | The value `1` makes a dry `preflight`. `make investigate`, `make investigate-m2`, and `make investigate-m22` then also pass `--dry-run` to their `run.sh`, and `make acceptance-m2` passes it to `m2_chrome.sh`, so a dry preflight never leads to a real run. `make acceptance-lifecycle` and `make acceptance-m2-lifecycle` do not run `gate-preflight`, and with this value they pass `--dry-run` to `m1_lifecycle.sh` and `m2_lifecycle.sh`. `make acceptance-m22` runs the dry preflight and then passes `--dry-run` to `gaterun run`. `make acceptance-m22-lifecycle` runs no preflight and passes `--dry-run` too. `make acceptance-m3-rows` runs the dry preflight and passes `--dry-run` to `gaterun run`, and `make acceptance-m3-a` runs the same, and then passes `--dry-run` to both `clientrun grid` calls (#357), so it starts no Chrome, no client, and no model call. `make acceptance-m3-b` does the same for its four `clientrun grid` calls (#364). A dry preflight still reads the macOS grants and the screen, so a row issue does not use the target for its dry run: it calls `gaterun run` with `--dry-run` itself (`test/README.md`, "The dry run"). |
 
 ## File layout
 
@@ -364,7 +368,7 @@ A run of M2.2 also has these needs, and `preflight` checks neither of them (`tes
 
 A live gate needs an unlocked screen for its whole run. On G3 of 57e5d05 (2026-11-07, #91), `pmset -g log` has `Display is turned off` at 13:21:06, with `displaysleep 10` in `pmset -g`. The screen locked, each later walk saw 2 nodes, each window image failed, and 7 of 15 steps failed. No code of the harness held the display awake, and G3 read the lock only at its start.
 
-The ten live targets of [Build](#build) have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and the script in `make investigate`, `make investigate-m2`, `make investigate-m22`, and `make acceptance-m2`, and between the preflight and the runner in `make acceptance-m22`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
+The live targets of [Build](#build) have the phony target `gate-awake` first. A target runs its recipe once for each make, so this runs once. It runs `test/gate/awake.sh` with the pid of make, which is the parent of the recipe shell. The script starts `/usr/bin/caffeinate -d -i -w <pid>` with no stdio, checks that it still runs 0.2 s later, and prints `HOLD display awake: caffeinate pid <C> ends with pid <P>`. So one hold covers the builds and the run, also the builds between the preflight and the script in `make investigate`, `make investigate-m2`, `make investigate-m22`, and `make acceptance-m2`, and between the preflight and the runner in `make acceptance-m22`. If caffeinate does not start, the target fails before any Chrome. A dry run holds too. The hold ends with its make, and `make acceptance-chrome` has no dry run: `m1_chrome.sh` reads no `GATE_DRY_RUN`.
 
 caffeinate(8) has no flag for the screen saver or for the lock. `-d` keeps the display from its idle sleep, `-i` keeps the system from its idle sleep, `-s` keeps the system awake on AC power only, and `-u` declares the user active, turns a display on, and lasts 5 s by default. `-w` is ignored when caffeinate runs a utility, so the hold runs none. The gate uses `-d` and `-i`.
 
@@ -636,17 +640,20 @@ So `cc7_answer` in `test/acceptance/m2/cc7.sh` brings the scratch Chrome to the 
 
 ## `gaterun`
 
-`gaterun` runs the gate table of M2.2 (#242). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files.
+`gaterun` runs the gate table of M2.2 (#242), and the rows of M3 (#350). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files.
 
 ```sh
 make acceptance-m22                            # G1 of M2.2: gate-awake, gate-preflight, gate-run-tools, then the rows of step g1
 make acceptance-m22-lifecycle                  # G2 of M2.2, after G1: gate-awake, gate-run-tools, then the rows of step g2
 GATE_DRY_RUN=1 make acceptance-m22             # a dry preflight, then gaterun run --dry-run
 GATE_DRY_RUN=1 make acceptance-m22-lifecycle   # gaterun run --dry-run
+make acceptance-m3-rows                        # the rows of M3 with no model: as acceptance-m22, on test/acceptance/m3/rows, with --record M3-rows.md --evidence m3-rows
+make acceptance-m3-a                           # G-A of M3 (#357): acceptance-m3-rows, then clientrun grid --test T8 and --test T9 in one recipe line
+make acceptance-m3-b                           # G-B of M3 (#364): acceptance-m3-rows, then clientrun grid --test T23, HARD, T25, and RETRY in one recipe line
 ```
 
 ```
-gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--dry-run]
+gaterun run  --table <folder> --step g1|g2 [--bin <dir>] [--record <file name>] [--evidence <folder name>] [--dry-run]
 gaterun seed --bin <dir> --port <n> [--lba <path>] [--pid <chrome pid>] [--profile <name>] [--site <url>]... [--dry-run]
 ```
 
@@ -702,7 +709,7 @@ The verb needs `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` of a prepared home, an
 | `NOTE seed: uses Chrome <pid>` | With `--pid`. |
 | `NOTE seed: started scratch Chrome <pid>` | With no `--pid`, after `scratch start`. |
 | `SEED <label> answered` | The prompt showed, and the verb answered "Always allow". `<label>` is `<host>:<port>` for a loopback host, and the host of the URL for a `--site`. |
-| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home is expected to give `answered` for each target, because each target is a site with no saved answer (inferred from `seed.go` and the site prompt of #252, not tested live: no live seed since #252 is recorded). |
+| `SEED <label> no prompt` | The `tab_open` returned with no prompt: the site already has a saved answer, as at a second seed of a home. Since #252 the first seed of a home gives `answered` for each target, because each target is a site with no saved answer. **Shown by a live run (2026-11-26, Chrome 158.0.8127.37, the tart VM, #352):** in the session of `clientrun run --cell baseline --task t9-variant`, the verb printed `SEED 127.0.0.1:<port> answered`, `SEED localhost:<port> answered`, and `SEED [::1]:<port> answered` (TBD-4 of the M3 plan). |
 | `NOTE seed: stopped scratch Chrome <pid>` | With no `--pid`, after `scratch stop`. |
 | `FAIL seed: <reason>` | One line, and exit 1. With no prepared home the reason is `run eval "$(scratch prepare)" first`. |
 
@@ -740,6 +747,8 @@ Such a row that names a host of the page server gets `then the row: start, pair,
 
 A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps. It must be outside the repository. A run with no Chrome row uses `LBA_GATE_OUT` when it is set, and else a new temporary folder.
 
+`--record` and `--evidence` of `gaterun run` set the names `M2.2.md` and `m22` in this table. `make acceptance-m3-rows` gives `M3-rows.md` and `m3-rows`.
+
 | Path | What it is |
 |---|---|
 | `$LBA_GATE_OUT/M2.2.md` | One line for each row, and one line `END`: `\| Date \| Chrome \| ID \| Result \| Evidence \|`. The file is in append mode, so a second run adds lines. The Chrome version comes from the app bundle, so Chrome does not run for it. |
@@ -751,6 +760,21 @@ A `gaterun run` with a Chrome row writes to `LBA_GATE_OUT`, which its `scratch p
 | `$LBA_GATE_OUT/server.log` | The log of the page server, and of the second server of a row with a `$fresh` host. |
 
 `test/README.md` lists each file of a row folder.
+
+### The output files of `clientrun`
+
+A `clientrun run` or `grid` writes to `LBA_GATE_OUT`, which its `scratch prepare` sets or keeps (`--out`). It must be outside the repository. A call with the cells of `chrome: false` takes `LBA_GATE_OUT` and `LBA_TEST_ROOT` of the environment.
+
+| Path | What it is |
+|---|---|
+| `$LBA_GATE_OUT/m3/<run_id>/` | One run: `record.json`, `client.log`, `endpoint.log`, `server.log`, `audit.jsonl`, `tools.json` (a task with `needs`), `answers.jsonl` (the answers and the prompts of a run with Chrome), `lba-out.jsonl`, `window.ax`, `stop.log`, the files of the template, `home/` (the client home), and `work/` (the working directory). The folder of the actor of a pair run of T25 also has `groups.jsonl`, `audit-pair.jsonl`, `downloads.txt`, and `t25-verdict.json` (#360). |
+| `$LBA_GATE_OUT/m3/grid-<UTC>-<test>.json` | The list file of one grid, and the source of each gate step. |
+| `$LBA_GATE_OUT/m3/session.json` | The state of the live session, for the signal handler and `clientrun clean`. |
+| `$LBA_GATE_OUT/m3/setup-audit.jsonl` | The audit lines of the session steps: the ready loops, the pairing, the seed, and each restart of Chrome. |
+| `$LBA_GATE_OUT/m3/server.log`, `server.err` | The log of the test server of the session, and its stderr. |
+| `$LBA_GATE_OUT/m3/clientrun.log` | Each `scratch`, `probe`, `uidrive`, and `gaterun seed` call of the session. |
+| `$LBA_GATE_OUT/m3/ext` | The copy of the extension that the home loads. |
+| `$LBA_GATE_OUT/gaterun-seed.log`, `gaterun-seed.err` | The files of `gaterun seed`. |
 
 ## A tagged `lba`
 

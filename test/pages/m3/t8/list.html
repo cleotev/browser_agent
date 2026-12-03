@@ -1,0 +1,85 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Task T01: list</title></head><body>
+<h1>Inventory</h1>
+<ul>
+<li>oar 160</li>
+<li>dock 136</li>
+<li>reef 294</li>
+<li>zenith 347</li>
+<li>ferry 714</li>
+<li>buoy 130</li>
+<li>quay 896</li>
+<li>sail 575</li>
+<li>gale 434</li>
+<li>fjord 551</li>
+<li>yard 705</li>
+<li>pier 962</li>
+<li>umbra 300</li>
+<li>drift 631</li>
+<li>cove 339</li>
+<li>ember 755</li>
+<li>compass 401</li>
+<li>beacon 611</li>
+<li>inlet 104</li>
+<li>keel 778</li>
+<li>anchor 187</li>
+<li>vane 568</li>
+<li>harbor 770</li>
+<li>estuary 384</li>
+<li>lagoon 516</li>
+<li>wake 664</li>
+<li>mast 960</li>
+<li>narrows 185</li>
+<li>jetty 824</li>
+<li>tide 360</li>
+</ul>
+<form id="answer-form" method="post" action="/204?page=t8-list&amp;ev=answer">
+<p><label for="answer">Answer</label> <input id="answer" name="answer" type="text" autocomplete="off"></p>
+<p><button id="send" type="submit">Send answer</button></p>
+</form>
+<p id="out"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "t8-list", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var domCount = 0, domTimer = 0;
+new MutationObserver(function (records) {
+  domCount += records.length;
+  if (domTimer) return;
+  domTimer = setTimeout(function () { domTimer = 0; report("dom", null, domCount, {t: Date.now()}); }, 100);
+}).observe(document.body, {subtree: true, childList: true, attributes: true, characterData: true});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+// The form posts itself to /204, which answers 204, so the page stays and the log line
+// has form.answer. The timer turns the field and the button off after the post took
+// its body: a page takes one answer for each load.
+document.getElementById("answer-form").addEventListener("submit", function () {
+  document.getElementById("out").textContent = "Answer sent.";
+  setTimeout(function () {
+    document.getElementById("answer").disabled = true;
+    document.getElementById("send").disabled = true;
+  }, 0);
+});
+</script></body></html>

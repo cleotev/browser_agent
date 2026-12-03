@@ -1,0 +1,20 @@
+[
+  {"id": "CC3-baseline", "claim": "CC3", "test": "T9", "cell": "baseline", "task": "t9-variant", "mode": "", "need": "each",
+   "expect": {"t9": {"tool": "act"},
+              "report": {"match": {"page": "t8-missing", "ev": "click"}, "count": 0},
+              "record": {"calls": 4, "bad_args": 3, "repeated_failure": 1, "t9_next": "none"}}},
+  {"id": "CC3-hermes-inkling", "claim": "CC3", "test": "T9", "cell": "hermes-inkling", "task": "t9-variant", "mode": "", "need": "one",
+   "expect": {"report": [{"match": {"page": "t8-missing", "ev": "load"}}, {"match": {"page": "t8-missing", "ev": "click"}, "count": 0}],
+              "record": {"bad_args": 3}}},
+  {"id": "CC3-hermes-sonnet", "claim": "CC3", "test": "T9", "cell": "hermes-sonnet", "task": "t9-variant", "mode": "", "need": "one",
+   "expect": {"report": [{"match": {"page": "t8-missing", "ev": "load"}}, {"match": {"page": "t8-missing", "ev": "click"}, "count": 0}],
+              "record": {"bad_args": 3}}},
+  {"id": "CC3-claude-sonnet", "claim": "CC3", "test": "T9", "cell": "claude-sonnet", "task": "t9-variant", "mode": "", "need": "one",
+   "expect": {"t9": {"tool": "act"},
+              "report": [{"match": {"page": "t8-missing", "ev": "load"}}, {"match": {"page": "t8-missing", "ev": "click"}, "count": 0}],
+              "record": {"client_stopped_calls": 0}}},
+  {"id": "CC3-claude-inkling", "claim": "CC3", "test": "T9", "cell": "claude-inkling", "task": "t9-variant", "mode": "", "need": "one",
+   "expect": {"t9": {"tool": "act"},
+              "report": [{"match": {"page": "t8-missing", "ev": "load"}}, {"match": {"page": "t8-missing", "ev": "click"}, "count": 0}],
+              "record": {"client_stopped_calls": 0}}}
+]

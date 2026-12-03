@@ -31,7 +31,7 @@ type rowRun struct {
 	e   *engine
 	row *Row
 	h   *home
-	dir string // <out>/m22/<row id>
+	dir string // <out>/<evidence>/<row id>
 
 	sc    *scope
 	marks marks
