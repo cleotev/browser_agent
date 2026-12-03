@@ -1915,23 +1915,23 @@ Source: the M4 plan (`docs/M4_PROJECT_PLAN.md`): section 6 with the decisions D1
 3. In the samples, `<uuid>`, `<pid>`, and `<prompt id>` stand for the values. The first block has one inner request of each tool, and the `secret_site` step of a `form_fill`:
 
 ```json
-@@FIXTURE schema/fixtures/valid/request_form_fill.json@@
-@@FIXTURE schema/fixtures/valid/request_secret_site_form_fill.json@@
-@@FIXTURE schema/fixtures/valid/request_file_upload.json@@
-@@FIXTURE schema/fixtures/valid/request_downloads_list.json@@
-@@FIXTURE schema/fixtures/valid/request_clipboard_write.json@@
-@@FIXTURE schema/fixtures/valid/request_console_read.json@@
-@@FIXTURE schema/fixtures/valid/request_network_read.json@@
-@@FIXTURE schema/fixtures/valid/request_record_gif_start.json@@
-@@FIXTURE schema/fixtures/valid/request_eval_js.json@@
+{"v": 4, "id": "<uuid>", "type": "request", "tool": "form_fill", "args": {"tab_id": 12, "quiet_ms": 1500, "fields": [{"index": 0, "ref": "e2", "value": "Ada"}, {"index": 1, "ref": "e3", "option": "Blue"}, {"index": 2, "ref": "e5", "field": "Password", "secret": {"site": "127.0.0.1:8765", "value": "<the value>"}}], "form_fill": [{"ref": "e2", "value": "Ada"}, {"ref": "e3", "option": "Blue"}, {"ref": "e5"}]}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "secret_site", "args": {"tab_id": 12, "ref": "e5", "form_fill": [{"ref": "e2", "value": "Ada"}, {"ref": "e3", "option": "Blue"}, {"ref": "e5"}]}, "inner": true}
+{"v": 4, "id": "<uuid>", "type": "request", "tool": "file_upload", "args": {"tab_id": 12, "ref": "e4", "path": "/Users/u/Documents/note.txt", "shown": "~/Documents/note.txt", "size": 42, "quiet_ms": 1500}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "downloads_list", "args": {"max": 10}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "clipboard", "args": {"tab_id": 12, "op": "write", "text": "lba-clip-test"}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "console_read", "args": {"tab_id": 12, "level": "error", "max": 20}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "network_read", "args": {"tab_id": 12, "max": 20}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "record_gif", "args": {"tab_id": 12, "op": "start"}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "eval_js", "args": {"tab_id": 12, "script": "document.title"}}
 ```
 Fixtures: `schema/fixtures/valid/request_form_fill.json`, `schema/fixtures/valid/request_secret_site_form_fill.json`, `schema/fixtures/valid/request_file_upload.json`, `schema/fixtures/valid/request_downloads_list.json`, `schema/fixtures/valid/request_clipboard_write.json`, `schema/fixtures/valid/request_console_read.json`, `schema/fixtures/valid/request_network_read.json`, `schema/fixtures/valid/request_record_gif_start.json`, `schema/fixtures/valid/request_eval_js.json`.
 
 A protected prompt of `file_upload`, and the refusal of `eval_js` while Page scripts are off:
 
 ```json
-@@FIXTURE schema/fixtures/valid/response_prompt_file_upload.json@@
-@@FIXTURE schema/fixtures/valid/response_error_script_off.json@@
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "protected", "rules": ["file_upload"], "source": "builtin", "site": "127.0.0.1:8765"}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "script_off", "message": "Page scripts are off.", "fix": "The person can turn on Page scripts in the LBA side panel.", "source": "user"}}
 ```
 Fixtures: `schema/fixtures/valid/response_prompt_file_upload.json`, `schema/fixtures/valid/response_error_script_off.json`.
 
@@ -1954,31 +1954,31 @@ Fixtures: `schema/fixtures/valid/response_prompt_file_upload.json`, `schema/fixt
 **Result paths.** `result.fields` (`index`, `ref`, `ok`, `error?`), `result.file` (`name`, `size`), `result.listening`, `result.recording`, `result.path`, `result.frames`, `result.skipped`, `result.dropped`, and `result.ok` of `clipboard`, also for a `read` (AM37, AM64). The inner results of each tool, in the form of `schema/fixtures/valid/results/<tool>.json` (the `result` of a `response_ok` envelope):
 
 ```json
-@@FIXTURE schema/fixtures/valid/results/form_fill.json@@
-@@FIXTURE schema/fixtures/valid/results/file_upload.json@@
-@@FIXTURE schema/fixtures/valid/results/downloads_list.json@@
-@@FIXTURE schema/fixtures/valid/results/clipboard_read.json@@
-@@FIXTURE schema/fixtures/valid/results/console_read.json@@
-@@FIXTURE schema/fixtures/valid/results/network_read.json@@
-@@FIXTURE schema/fixtures/valid/results/network_read_headers.json@@
-@@FIXTURE schema/fixtures/valid/results/record_gif_start.json@@
-@@FIXTURE schema/fixtures/valid/results/record_gif_stop.json@@
-@@FIXTURE schema/fixtures/valid/results/eval_js.json@@
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/form.html","title":"LBA m4 form"},"result":{"ok":true,"page_changed":false,"generation":5,"fields":[{"index":0,"ref":"e2","ok":true},{"index":1,"ref":"e3","ok":false,"error":{"code":"stale_ref","message":"The page changed since this ref was read."}},{"index":2,"ref":"e5","ok":true}]}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/upload.html","title":"LBA m4 upload"},"result":{"ok":true,"page_changed":false,"generation":4,"file":{"name":"note.txt","size":20}}}
+{"page":{"untrusted":true,"url":"","title":"","downloads":[{"id":9,"name":"report-c.txt","url":"http://127.0.0.1:8765/download?name=report-c.txt","state":"held"},{"id":8,"name":"report-b.txt","path":"/Users/u/Downloads/report-b.txt","url":"http://127.0.0.1:8765/download?name=report-b.txt","state":"complete"},{"id":7,"name":"report-a.txt","url":"http://127.0.0.1:8765/download?name=report-a.txt","state":"declined"}]},"result":{}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/clipboard.html","title":"LBA m4 clipboard","clipboard":"lba-clip-test"},"result":{"ok":true}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/console.html","title":"LBA m4 console","console":[{"level":"error","source":"console","text":"lba-console-load-error"},{"level":"error","source":"exception","text":"Uncaught Error: lba-console-throw"},{"level":"error","source":"console","text":"lba-console-frame-error","url":"http://localhost:8765/m4/console-frame.html"}]},"result":{"dropped":0}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/network.html","title":"LBA m4 network","requests":[{"id":"1000.11","method":"GET","url":"http://127.0.0.1:8765/m4/network.html","status":200,"type":"Document"},{"id":"1000.12","method":"GET","url":"http://127.0.0.1:8765/auth","type":"Fetch"}]},"result":{"listening":true}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/network.html","title":"LBA m4 network","headers":{"request":[{"name":"Authorization","value":"***"},{"name":"Cookie","value":"***"},{"name":"Accept","value":"*/*"}],"response":[{"name":"Set-Cookie","value":"***"},{"name":"Content-Type","value":"application/json"}]}},"result":{"listening":true}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/steps.html","title":"LBA m4 steps"},"result":{"recording":true}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/steps.html","title":"LBA m4 steps"},"result":{"frames":["/9j/4AAQ","/9j/4AAR"],"skipped":0}}
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/script.html","title":"LBA m4 script","script":"\"LBA m4 script\""},"result":{}}
 ```
 Fixtures: `schema/fixtures/valid/results/form_fill.json`, `schema/fixtures/valid/results/file_upload.json`, `schema/fixtures/valid/results/downloads_list.json`, `schema/fixtures/valid/results/clipboard_read.json`, `schema/fixtures/valid/results/console_read.json`, `schema/fixtures/valid/results/network_read.json`, `schema/fixtures/valid/results/network_read_headers.json`, `schema/fixtures/valid/results/record_gif_start.json`, `schema/fixtures/valid/results/record_gif_stop.json`, `schema/fixtures/valid/results/eval_js.json`.
 
 The MCP result of each tool, and the refusal of a path before any request, with no `browser`:
 
 ```json
-@@FIXTURE schema/fixtures/valid/mcp/success_form_fill.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_file_upload.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_downloads_list.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_clipboard_read.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_console_read.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_network_read_listening.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_record_gif_stop.json@@
-@@FIXTURE schema/fixtures/valid/mcp/success_eval_js.json@@
-@@FIXTURE schema/fixtures/valid/mcp/error_path_blocked.json@@
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/form.html","title":"LBA m4 form"},"result":{"ok":true,"page_changed":false,"generation":5,"fields":[{"index":0,"ref":"e2","ok":true},{"index":1,"ref":"e3","ok":false,"error":{"code":"stale_ref","message":"The page changed since this ref was read."}},{"index":2,"ref":"e5","ok":true}]}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/upload.html","title":"LBA m4 upload"},"result":{"ok":true,"page_changed":false,"generation":4,"file":{"name":"note.txt","size":20}}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"page":{"untrusted":true,"url":"","title":"","downloads":[{"id":9,"name":"report-c.txt","url":"http://127.0.0.1:8765/download?name=report-c.txt","state":"held"},{"id":8,"name":"report-b.txt","path":"/Users/u/Downloads/report-b.txt","url":"http://127.0.0.1:8765/download?name=report-b.txt","state":"complete"},{"id":7,"name":"report-a.txt","url":"http://127.0.0.1:8765/download?name=report-a.txt","state":"declined"}]},"result":{}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/clipboard.html","title":"LBA m4 clipboard","clipboard":"lba-clip-test"},"result":{"ok":true}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/console.html","title":"LBA m4 console","console":[{"level":"error","source":"console","text":"lba-console-load-error"},{"level":"error","source":"exception","text":"Uncaught Error: lba-console-throw"},{"level":"error","source":"console","text":"lba-console-frame-error","url":"http://localhost:8765/m4/console-frame.html"}]},"result":{"dropped":0}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/network.html","title":"LBA m4 network","requests":[]},"result":{"listening":true}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/steps.html","title":"LBA m4 steps"},"result":{"path":"/Users/u/Library/Application Support/lba/recordings/20261125T100000Z-tab12.gif","frames":5,"skipped":0}}
+{"events":[],"browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"},"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/script.html","title":"LBA m4 script","script":"\"LBA m4 script\""},"result":{}}
+{"events":[],"code":"path_blocked","message":"LBA does not upload files from this folder.","fix":"Choose a file outside the folders of keys, passwords, and LBA.","source":"builtin"}
 ```
 Fixtures: `schema/fixtures/valid/mcp/success_form_fill.json`, `schema/fixtures/valid/mcp/success_file_upload.json`, `schema/fixtures/valid/mcp/success_downloads_list.json`, `schema/fixtures/valid/mcp/success_clipboard_read.json`, `schema/fixtures/valid/mcp/success_console_read.json`, `schema/fixtures/valid/mcp/success_network_read_listening.json`, `schema/fixtures/valid/mcp/success_record_gif_stop.json`, `schema/fixtures/valid/mcp/success_eval_js.json`, `schema/fixtures/valid/mcp/error_path_blocked.json`.
 
