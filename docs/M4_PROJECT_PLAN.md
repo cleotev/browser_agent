@@ -128,6 +128,8 @@ The facts that decide the most (each from the notes, with its source there):
 8. `test/acceptance/m22/rows/cc5.json:55` expects `bad_args` for the copy chord after a `type_secret` (C5). M4 changes it to `secret_visible`.
 9. M3 has barely started: `origin/m3` is `main` plus the M3 plan files, and only #347 has code (m3-handoff).
 
+Base check of 2026-12-03 (#397): the correction list is in `docs/M4_ISSUE_DRAFTS.md`, section Base check (A0).
+
 ## 6. Phase 2 decisions (2026-11-25)
 
 Each row is the choice of the planner, under the authority of 2026-11-25. "INV" marks a default that the investigation (D4) confirms on a scratch Chrome. If a row fails there, the investigation files a defect with the facts, and the fallback of the row applies. Only D33 has a stop rule.
