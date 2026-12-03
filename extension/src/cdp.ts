@@ -50,6 +50,11 @@ const ATTACH_COMMANDS: ReadonlyArray<readonly [string, object | undefined]> = [
   ["Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }],
 ];
 
+// The domains that a P1 tool turns on and off (spec 18.1, the rows of console_read and
+// network_read). A new domain needs a new member, so a tool cannot turn on a domain that
+// no 18.1 row names.
+export type CdpDomain = "Runtime" | "Log" | "Network";
+
 export interface CdpSession {
   // With `sessionId`, the command goes to that frame session of the tab.
   send<R = Record<string, unknown>>(
@@ -61,6 +66,11 @@ export interface CdpSession {
   // Focus emulation on around `fn` (spec 17.3, Click, item 1). `waitOff` false: the off
   // command goes out, and no wait for its reply follows (#333).
   withFocus<T>(tabId: number, fn: () => Promise<T>, waitOff?: () => Promise<boolean>): Promise<T>;
+  // The domain on around `fn` (spec 17.5, CDP; 18.1, rule 2). The enable goes through
+  // send, so it is on the list of the call. The disable goes out once, when `fn` ends or
+  // when the call ends first (the limit, a Stop, a dialog), and after the end it is not on
+  // the list. Only the call that last turned the domain on in the session sends it.
+  withDomain<T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T>;
 }
 
 export type ResetHook = (tabId: number) => void;
@@ -118,6 +128,16 @@ const current = new Map<number, ToolCall>();
 // next call on the tab. A detach ends the emulation, so a reset leaves this map.
 const focusHolders = new Map<number, ToolCall>();
 
+// The call that last turned each domain on, by tab, session, and domain (holderKey). As
+// for focus, only that call turns the domain off. A detach ends each domain with the
+// session, so resetTab drops the keys of the tab: an old call then sends no off on a new
+// link, where send may have turned the domain on for another call.
+const domainHolders = new Map<string, ToolCall>();
+
+function holderKey(tabId: number, domain: CdpDomain, sessionId?: string): string {
+  return `${tabId}|${sessionId ?? ""}|${domain}`;
+}
+
 const resetHooks: ResetHook[] = [];
 const willBeginHooks: WillBeginHook[] = [];
 
@@ -174,11 +194,15 @@ export function isLinked(tabId: number): boolean {
 }
 
 // Every detach path calls this (spec 17.3, Reset): the next attach sends the first
-// commands again, and a command on an old frame session gives stale_ref.
+// commands again, and a command on an old frame session gives stale_ref. The detach
+// ended each domain, so no call holds one.
 export function resetTab(tabId: number): void {
   dropState(tabId);
   resetDialog(tabId);
   current.delete(tabId);
+  for (const key of domainHolders.keys()) {
+    if (key.startsWith(`${tabId}|`)) domainHolders.delete(key);
+  }
   for (const hook of resetHooks) runHook(hook, tabId);
 }
 
@@ -342,6 +366,25 @@ async function focusOff(call: ToolCall, tabId: number): Promise<void> {
   }
 }
 
+// The raw send of a domain off: it goes out also after the call has its answer, and then
+// it is not on the list. Only the holder sends it, so the late off of a call past the
+// limit cannot end the domain of the next call on the tab. The enable leaves the on set
+// before the send, so the next enable goes out also when no reply comes (18.1, rule 3).
+async function domainOffFor(call: ToolCall, tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  const key = holderKey(tabId, domain, sessionId);
+  if (domainHolders.get(key) !== call) return;
+  domainHolders.delete(key);
+  if (!links.has(tabId)) return;
+  enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
+  const method = `${domain}.disable`;
+  listFor(call, method);
+  try {
+    await command(tabId, method, undefined, sessionId);
+  } catch {
+    // The session or the frame ended, and the domain with it.
+  }
+}
+
 // `ready` attaches, and refuses a tab with a mark (spec 17.3, Dialogs, items 7 and 9).
 function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promise<void> } {
   const since = arrivals.get(call) ?? detaches;
@@ -369,7 +412,8 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       await ready(tabId, sessionId);
       // Each pass, in the turn of the push, so a command is listed or not sent.
       refuseEnded();
-      // A domain that is on stays on, and no enable goes twice (18.1, rule 3).
+      // A domain that is on stays on, and no enable goes twice (18.1, rule 3). A disable
+      // that Chrome answered takes its enable out of the set, so the next enable goes out.
       const on = enabledIn(tabId, sessionId);
       const enable = method.endsWith(".enable");
       if (enable && on?.has(method)) return {} as R;
@@ -380,6 +424,7 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       try {
         const reply = await command<R>(tabId, method, params, sessionId);
         if (enable) on?.add(method);
+        else if (method.endsWith(".disable")) on?.delete(`${method.slice(0, -".disable".length)}.enable`);
         return reply;
       } catch (thrown) {
         const failure = mapFailure(thrown, tabId, method);
@@ -416,7 +461,28 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       if (waitOff === undefined || (await waitOff())) await raceDialog(tabId, sent); // At once while a dialog is open.
     }
   };
-  return { send, withFocus, ready };
+  // The domain on around `fn`, with the holder rule of withFocus. An answered call takes
+  // no holder, so a handler past the limit cannot drop the holder of the next call. The
+  // off goes out once: domainOffFor drops the holder at the first send. As for focus, the
+  // extension does not wait for its reply while a dialog is open.
+  const withDomain = async <T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T> => {
+    refuseEnded();
+    const key = holderKey(tabId, domain, sessionId);
+    domainHolders.set(key, call);
+    try {
+      await send(tabId, `${domain}.enable`, undefined, sessionId);
+    } catch (thrown) {
+      if (domainHolders.get(key) === call) domainHolders.delete(key);
+      throw thrown;
+    }
+    onEnd(call, () => void domainOffFor(call, tabId, domain, sessionId));
+    try {
+      return await fn();
+    } finally {
+      await raceDialog(tabId, domainOffFor(call, tabId, domain, sessionId)); // At once while a dialog is open.
+    }
+  };
+  return { send, withFocus, withDomain, ready };
 }
 
 // The list comes from `call.cdp`, because a handler past the limit can overlap
@@ -451,6 +517,24 @@ export async function sendRaw(tabId: number, method: string, params?: object): P
   if (!links.has(tabId)) return;
   listFor(current.get(tabId), method);
   await command(tabId, method, params);
+}
+
+// A domain off with no call, for a domain that stays on across calls: Network of
+// network_read at the ends of D20 that keep the link, a tab that leaves the agent set and
+// client_gone (AM11, #414). As for sendRaw, it goes into the list of the call that last
+// sent on the tab if that call has no answer yet, and a tab with no link gets nothing. It
+// drops the holder, so no late off of a call follows it.
+export async function domainOff(tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  if (!links.has(tabId)) return;
+  domainHolders.delete(holderKey(tabId, domain, sessionId));
+  enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
+  const method = `${domain}.disable`;
+  listFor(current.get(tabId), method);
+  try {
+    await command(tabId, method, undefined, sessionId);
+  } catch {
+    // The session ended, and the domain with it.
+  }
 }
 
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do
