@@ -174,7 +174,7 @@ func resultOf(t *testing.T, names []string) string {
 // with the screenshots on.
 func goodReplies(t *testing.T) (off, on string) {
 	t.Helper()
-	return replyLine(t, resultOf(t, offTools())), replyLine(t, resultOf(t, toolsIn(listKey{shots: true})))
+	return replyLine(t, resultOf(t, offTools())), replyLine(t, resultOf(t, shotTools()))
 }
 
 var (
@@ -250,9 +250,8 @@ func TestToolsizeRealList(t *testing.T) {
 			t.Errorf("unknown line %q", line)
 		}
 	}
-	all := listKeys[len(listKeys)-1]
 	slices.Sort(tools)
-	if want := slices.Sorted(slices.Values(toolsIn(all))); !slices.Equal(tools, want) {
+	if want := slices.Sorted(slices.Values(allTools())); !slices.Equal(tools, want) {
 		t.Errorf("tools = %v, want %v", tools, want)
 	}
 	wantCounts := map[string]string{}
@@ -357,12 +356,12 @@ func TestToolsizeChildCall(t *testing.T) {
 			t.Errorf("run %d: call list = %q", i+1, got)
 		}
 		// eval_js has no flag, so only its config line turns it on.
-		if !k.evalJS && ran(bed.probe, ".config"+run) {
-			t.Errorf("run %d: the root has a config file", i+1)
-		} else if k.evalJS {
+		if k.evalJS {
 			if got := read(".config" + run); got != evalJSLine {
 				t.Errorf("run %d: config file = %q, want %q", i+1, got, evalJSLine)
 			}
+		} else if ran(bed.probe, ".config"+run) {
+			t.Errorf("run %d: the root has a config file", i+1)
 		}
 		// /var and /private/var are one folder on macOS, so a test of the lba path
 		// compares only its form.
@@ -448,7 +447,7 @@ func TestToolsizeBadReply(t *testing.T) {
 		return string(data) + "\n"
 	}
 	goodOff, goodOn := goodReplies(t)
-	off, on := offTools(), toolsIn(listKey{shots: true})
+	off, on := offTools(), shotTools()
 	// One tool of the default list has another object than in the list with the
 	// screenshots on.
 	resized := strings.Replace(resultOf(t, off), `{"name":"tab_list"}`, `{"name":"tab_list","x":1}`, 1)
@@ -540,7 +539,7 @@ func TestReportForm(t *testing.T) {
 	}
 	var want strings.Builder
 	want.WriteString("method bytes/4 rounded up\n")
-	for _, name := range toolsIn(listKeys[len(listKeys)-1]) {
+	for _, name := range allTools() {
 		want.WriteString("tool " + name + " bytes=10 tokens=3\n")
 	}
 	want.WriteString(`measured screenshot=off tools=13 bytes=989 tokens=248
@@ -632,7 +631,7 @@ func TestProjectionOverBudgetExitsZero(t *testing.T) {
 		big := `{"name":"tab_list","x":"` + strings.Repeat("a", 12100) + `"}`
 		return replyLine(t, strings.Replace(resultOf(t, names), `{"name":"tab_list"}`, big, 1))
 	}
-	bed := newFakeBed(t, true, padded(offTools()), padded(toolsIn(listKey{shots: true})), 0)
+	bed := newFakeBed(t, true, padded(offTools()), padded(shotTools()), 0)
 	shortTemp(t)
 	code, stdout, stderr := runMain(bed.args()...)
 	if code != 0 || stderr != "" {
@@ -779,7 +778,7 @@ func TestDraftsValid(t *testing.T) {
 		if !slices.Equal(schema.Required, wantRequired[tool.Name]) {
 			t.Errorf("%s: required = %v, want %v", tool.Name, schema.Required, wantRequired[tool.Name])
 		}
-		if slices.Contains(toolsIn(listKeys[len(listKeys)-1]), tool.Name) {
+		if slices.Contains(allTools(), tool.Name) {
 			t.Errorf("%s is a tool of lba", tool.Name)
 		}
 		if tool.Name == "form_fill" {
@@ -812,7 +811,7 @@ func TestDraftsValid(t *testing.T) {
 	sizes := map[string]int{}
 	for i, f := range d.fields {
 		sizes[f.label()] = f.size
-		if !slices.Contains(toolsIn(listKeys[len(listKeys)-1]), f.tool) {
+		if !slices.Contains(allTools(), f.tool) {
 			t.Errorf("%s: %s is not a tool of lba", f.label(), f.tool)
 		}
 		if schema := file.Fields[i].Schema; f.enum == "" && (schema["description"] == nil || schema["type"] == nil) {

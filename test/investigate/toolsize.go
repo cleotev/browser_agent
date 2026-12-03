@@ -48,11 +48,14 @@ var draftsFile []byte
 // listKey names one tool list of D7 by its three switches.
 type listKey struct{ shots, devTools, evalJS bool }
 
+// allOn is the list with each switch on, the last of listKeys.
+var allOn = listKey{shots: true, devTools: true, evalJS: true}
+
 // listKeys are the eight lists of D7, in the order of the runs and of the report. The
 // first two are the lists of M2.2. The first four run with no config file, so eval_js
 // is on only in the last four.
 var listKeys = []listKey{{}, {shots: true}, {devTools: true}, {shots: true, devTools: true},
-	{evalJS: true}, {shots: true, evalJS: true}, {devTools: true, evalJS: true}, {shots: true, devTools: true, evalJS: true}}
+	{evalJS: true}, {shots: true, evalJS: true}, {devTools: true, evalJS: true}, allOn}
 
 // onOff returns the word of the report for a switch.
 func onOff(on bool) string {
@@ -128,6 +131,12 @@ func toolsIn(k listKey) []string {
 
 // offTools returns the default list, with each switch off.
 func offTools() []string { return toolsIn(listKey{}) }
+
+// shotTools returns the list with the screenshots on and each other switch off.
+func shotTools() []string { return toolsIn(listKey{shots: true}) }
+
+// allTools returns the list with each switch on.
+func allTools() []string { return toolsIn(allOn) }
 
 // toolEntry is one tool of a list, with the byte length of its object.
 type toolEntry struct {
@@ -553,8 +562,9 @@ func project(lists []toolList, d drafts) ([]projection, error) {
 	for i, k := range listKeys {
 		projections = append(projections, projection{k.label(), len(lists[i].tools), lists[i].size})
 	}
+	all := lists[slices.Index(listKeys, allOn)] // It has the tools of each list (checkLists).
 	for _, t := range d.tools {
-		if slices.ContainsFunc(lists, func(l toolList) bool { return l.has(t.name) }) {
+		if all.has(t.name) {
 			return nil, fmt.Errorf("draft %s is also in the measured list", t.name)
 		}
 		for i, k := range listKeys {
@@ -564,7 +574,6 @@ func project(lists []toolList, d drafts) ([]projection, error) {
 			}
 		}
 	}
-	all := lists[len(lists)-1]
 	for _, f := range d.fields {
 		if err := all.checkField(f); err != nil {
 			return nil, err
@@ -590,7 +599,7 @@ func writeReport(w io.Writer, lists []toolList, d drafts) error {
 		return err
 	}
 	fmt.Fprintln(w, "method", tokenMethod)
-	for _, t := range lists[len(lists)-1].tools {
+	for _, t := range lists[slices.Index(listKeys, allOn)].tools {
 		fmt.Fprintf(w, "tool %s bytes=%d tokens=%d\n", t.name, t.size, tokens(t.size))
 	}
 	for i, k := range listKeys {

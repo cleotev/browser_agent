@@ -4,7 +4,7 @@
 import type {
   ActAction,
   Category,
-  DownloadState,
+  DownloadEntry,
   ErrorSource,
   EventHelloDaemon,
   Profile,
@@ -373,12 +373,7 @@ export type HeldDownloads = Record<string, HeldDownload>; // By download id.
 // tab_id and at stay in the store only: #407 writes them (the tab of the source signal, and
 // Date.now() at the hold) and reads them to drop the entries of a gone tab; the page entry
 // (DownloadEntry) has neither.
-export interface DownloadLogEntry {
-  id: number;
-  name: string;
-  path?: string;
-  url: string;
-  state: DownloadState;
+export interface DownloadLogEntry extends DownloadEntry {
   tab_id: number;
   at: number;
 }

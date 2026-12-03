@@ -176,14 +176,14 @@ type failureBlock struct {
 // innerResult is the part of a successful Reply that the block uses. browser_id,
 // the flat browser_status fields, and cdp have no field here, so they cannot pass.
 // image is the PNG that readSuccess took out of a screenshot result, and hits are
-// the pages that the detector marked.
+// the pages with a tab that the detector marked. A marked page with no tab, the page
+// of downloads_list, has its injection_match and no hit (spec 17.5, AM40).
 type innerResult struct {
-	TabID    *int            `json:"tab_id"`
-	Page     *pageBlock      `json:"page"`
-	Result   json.RawMessage `json:"result"`
-	image    []byte
-	hits     []injectionHit
-	noTabHit bool // A detector hit on a page with no tab (downloads_list): injection_suspected, and no tab mode (AM40).
+	TabID  *int            `json:"tab_id"`
+	Page   *pageBlock      `json:"page"`
+	Result json.RawMessage `json:"result"`
+	image  []byte
+	hits   []injectionHit
 }
 
 // composeArgs is what compose needs besides the outcome. Tool selects the hint, the
@@ -299,7 +299,7 @@ func compose(o toolOutcome, events []proto.Envelope, v composeArgs) ([]byte, com
 			Events:             list,
 			Browser:            browserHeaderOf(o.Reply.Browser, v.Host),
 			TabID:              inner.TabID,
-			InjectionSuspected: len(inner.hits) > 0 || inner.noTabHit,
+			InjectionSuspected: len(inner.hits) > 0 || (inner.Page != nil && inner.Page.InjectionMatch != ""),
 			Page:               inner.Page,
 			Result:             inner.Result,
 		}
@@ -428,12 +428,13 @@ type listTab struct {
 // tab_list the page of each tab in fields, which it encodes again. A tab page is a
 // page block, so a key that the schema does not name drops out, as it does for the
 // top page. It clears the injection_match of each page first, so the browser cannot
-// set it, and it keeps one hit for each marked page, with the tab of that page. A
-// marked page with no tab, the page of downloads_list, sets noTabHit and keeps no
-// hit, so no tab gets a mode (AM40). The detector is the last step, so a step of
-// v.Steps, such as the secret step of #258, changes what it scans and what a match
-// can hold (ruling R7 (2)). It reports false if the tabs of a tab_list break the
-// wire contract, so no tab passes unscanned.
+// set it, and it keeps one hit for each marked page with a tab, with that tab. A
+// marked page with no tab, the page of downloads_list, keeps only its
+// injection_match, which sets injection_suspected, and no hit, so no tab gets a mode
+// (spec 17.5, AM40). The detector is the last step, so a step of v.Steps, such as
+// the secret step of #258, changes what it scans and what a match can hold (ruling
+// R7 (2)). It reports false if the tabs of a tab_list break the wire contract, so no
+// tab passes unscanned.
 func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeArgs) bool {
 	var tabs []listTab
 	if raw, ok := fields["tabs"]; ok && v.Tool == "tab_list" {
@@ -453,11 +454,7 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 	for _, tab := range all {
 		tab.Page.InjectionMatch = ""
 		eachPageString(tab.Page, append(slices.Clip(v.Steps), detectStep(tab.Page))...)
-		if m := tab.Page.InjectionMatch; m != "" {
-			if tab.TabID == nil {
-				inner.noTabHit = true
-				continue
-			}
+		if m := tab.Page.InjectionMatch; m != "" && tab.TabID != nil {
 			inner.hits = append(inner.hits, injectionHit{TabID: *tab.TabID, Match: m})
 		}
 	}
@@ -479,10 +476,10 @@ type pageStep func(url bool, s string) string
 // the method, the url, the type, and the error of each request, the name and the
 // value of each request header and then of each response header, script,
 // clipboard, and the name, the path, and the url of each download (spec 17.5, D13,
-// AM40). Each url and each header value goes as a URL. An absent optional string is "", which each step
-// keeps "", so it stays absent. The request id and the enum words are not page
-// text. It gives each string to each step in turn, and each step sees each string,
-// also after a hit of the detector.
+// AM40). Each url and each header value goes as a URL. An absent optional string
+// is "", which each step keeps "", so it stays absent. The request id and the enum
+// words are not page text. It gives each string to each step in turn, and each
+// step sees each string, also after a hit of the detector.
 func eachPageString(p *pageBlock, steps ...pageStep) {
 	visit := func(url bool, s *string) {
 		for _, step := range steps {
