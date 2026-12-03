@@ -1,7 +1,7 @@
 // Envelope types of the inner links, written by hand from
 // schema/messages.schema.json. The tests in test/ compare them with the schema.
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export const ERROR_CODES = [
   "no_browser",
@@ -38,6 +38,9 @@ export const ERROR_CODES = [
   "cdp_error",
   "stopped",
   "declined",
+  "script_off",
+  "not_recording",
+  "clipboard_denied",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -115,6 +118,8 @@ export const PROMPT_RULES = [
   "ask_each",
   "download",
   "tab_add",
+  "file_upload",
+  "clipboard_read",
 ] as const;
 export type PromptRule = (typeof PROMPT_RULES)[number];
 
@@ -169,6 +174,119 @@ export interface Lists {
   paths?: { segment: string; source: ListSource }[];
   block_categories?: { category: Category; source: ListSource }[];
   category_sites?: { category: Category; site: string; source: ListSource }[];
+}
+
+// The state of a download in download_log and in the page of downloads_list (spec 17.5, D29).
+export type DownloadState = "held" | "in_progress" | "complete" | "interrupted" | "declined";
+// One entry of page.console (spec 17.5, D19, AM8).
+export interface ConsoleEntry {
+  level: "error" | "warning" | "info";
+  source: "console" | "exception" | "network" | "other";
+  text: string;
+  url?: string;
+}
+// One entry of page.requests, the page form of a request (spec 17.5, D20, AM39, AM46).
+export interface RequestEntry {
+  id: string;
+  method: string;
+  url: string;
+  status?: number;
+  type: string;
+  error?: string;
+}
+// One header of page.headers (spec 17.5, D20, AM46).
+export interface HeaderPair {
+  name: string;
+  value: string;
+}
+// page.headers: the headers of one request (spec 17.5, D20, AM37).
+export interface RequestHeaders {
+  request: HeaderPair[];
+  response: HeaderPair[];
+}
+// One entry of page.downloads (spec 17.5, D30, AM6).
+export interface DownloadEntry {
+  id: number;
+  name: string;
+  path?: string;
+  url: string;
+  state: DownloadState;
+}
+// One field of the client input of a form_fill, with no secret (spec 17.5, AM41).
+export interface FillInput {
+  ref: string;
+  value?: string;
+  option?: string;
+}
+// The secret of a form_fill field, the shape of the secret of act type_secret (spec 17.5, AM41).
+export interface FillSecret {
+  site: string;
+  value: string;
+}
+// Exactly one of value, option, and secret; field is there exactly with secret (AM41).
+export type FillField = { index: number; ref: string } & (
+  | { value: string; option?: never; field?: never; secret?: never }
+  | { option: string; value?: never; field?: never; secret?: never }
+  | { field: string; secret: FillSecret; value?: never; option?: never }
+);
+// The args of the inner request form_fill (spec 17.5, AM1, AM23, AM41).
+export interface FormFillArgs {
+  tab_id: number;
+  fields: FillField[];
+  form_fill: FillInput[];
+  quiet_ms?: number;
+}
+// The args of the inner request secret_site; form_fill only on a step of a form_fill (spec 17.5, AM21).
+export interface SecretSiteArgs {
+  tab_id: number;
+  ref: string;
+  form_fill?: FillInput[];
+}
+// The args of the inner request file_upload (spec 17.5, AM4).
+export interface FileUploadArgs {
+  tab_id: number;
+  ref: string;
+  path: string;
+  shown: string;
+  size: number;
+  quiet_ms?: number;
+}
+// The args of the inner request downloads_list, with no tab (spec 17.5, AM6, AM41).
+export interface DownloadsListArgs {
+  max?: number;
+}
+// The args of the inner request clipboard (spec 17.5, D31).
+export interface ClipboardArgs {
+  tab_id: number;
+  op: "read" | "write";
+  text?: string;
+}
+// The args of the inner request console_read (spec 17.5, D19, AM41).
+export interface ConsoleReadArgs {
+  tab_id: number;
+  level?: "error" | "warning" | "all";
+  max?: number;
+}
+// The args of the inner request network_read (spec 17.5, D20, AM41).
+export interface NetworkReadArgs {
+  tab_id: number;
+  id?: string;
+  max?: number;
+}
+// The args of the inner request record_gif (spec 17.5, D26).
+export interface RecordGifArgs {
+  tab_id: number;
+  op: "start" | "stop";
+}
+// The args of the inner request eval_js, with no frame (spec 17.5, AM5).
+export interface EvalJsArgs {
+  tab_id: number;
+  script: string;
+}
+// The result field of record_gif with op stop: each frame as base64 JPEG (spec 17.5, D26, D27).
+export interface RecordGifStop {
+  frames: string[];
+  skipped: number;
 }
 
 export interface Request extends Base {
