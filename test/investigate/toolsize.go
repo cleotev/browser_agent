@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,24 +35,108 @@ const (
 	// screenshotTool is in the list only with the flag, by spec section 5 rule 6.
 	screenshotTool  = "screenshot"
 	screenshotsFlag = "--screenshots"
-	maxDetail       = 500 // Bytes of child stderr in a failure line.
+	devToolsFlag    = "--dev-tools"
+	// evalJSLine is the config file of the runs with eval_js on, because the key
+	// eval_js has no flag (D17).
+	evalJSLine = "eval_js = true\n"
+	maxDetail  = 500 // Bytes of child stderr in a failure line.
 )
 
 //go:embed drafts.json
 var draftsFile []byte
 
-// realTools is every tool of M2.2, the full P0 list, with the screenshots on. The
-// table in internal/daemon is not exported. toolsize fails if lba returns any other
-// list, and TestToolsizeRealList runs that check on a real lba.
-var realTools = []string{
-	"act", "browser_launch", "browser_status", "find", "hand_over", "navigate", "page_text",
-	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for",
+// listKey names one tool list of D7 by its three switches.
+type listKey struct{ shots, devTools, evalJS bool }
+
+// allOn is the list with each switch on, the last of listKeys.
+var allOn = listKey{shots: true, devTools: true, evalJS: true}
+
+// listKeys are the eight lists of D7, in the order of the runs and of the report. The
+// first two are the lists of M2.2. The first four run with no config file, so eval_js
+// is on only in the last four.
+var listKeys = []listKey{{}, {shots: true}, {devTools: true}, {shots: true, devTools: true},
+	{evalJS: true}, {shots: true, evalJS: true}, {devTools: true, evalJS: true}, allOn}
+
+// onOff returns the word of the report for a switch.
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
-// offTools returns realTools without the screenshot tool: the default list.
-func offTools() []string {
-	return slices.DeleteFunc(slices.Clone(realTools), func(name string) bool { return name == screenshotTool })
+// label names the list in the report. The two lists with dev_tools and eval_js off
+// keep the form of M2.2, so the row SIZE of M2.2 and the row UC32 of M2.1 read the
+// same lines.
+func (k listKey) label() string {
+	if !k.devTools && !k.evalJS {
+		return "screenshot=" + onOff(k.shots)
+	}
+	return fmt.Sprintf("screenshot=%s dev_tools=%s eval_js=%s", onOff(k.shots), onOff(k.devTools), onOff(k.evalJS))
 }
+
+// has reports whether a tool with the switch sw is in the list. A tool with the
+// switch "" is in each list.
+func (k listKey) has(sw string) bool {
+	switch sw {
+	case "":
+		return true
+	case "screenshots":
+		return k.shots
+	case "dev_tools":
+		return k.devTools
+	case "eval_js":
+		return k.evalJS
+	}
+	return false
+}
+
+// args returns the flags of lba mcp for the list. eval_js has no flag, so measure
+// turns it on through the config file.
+func (k listKey) args() []string {
+	var args []string
+	if k.shots {
+		args = append(args, screenshotsFlag)
+	}
+	if k.devTools {
+		args = append(args, devToolsFlag)
+	}
+	return args
+}
+
+// realTool is one tool of lba with its switch: "" for a tool that is on by default,
+// or the config key that puts it in the list.
+type realTool struct{ name, sw string }
+
+// realTools is every tool of lba, each with its switch. The table in internal/daemon
+// is not exported. toolsize fails if lba returns any other list, and
+// TestToolsizeRealList runs that check on a real lba. Each tool issue of M4 adds its
+// row with its switch and removes its draft from drafts.json (AM42).
+var realTools = []realTool{
+	{"act", ""}, {"browser_launch", ""}, {"browser_status", ""}, {"find", ""}, {"hand_over", ""},
+	{"navigate", ""}, {"page_text", ""}, {"read_page", ""}, {screenshotTool, "screenshots"}, {"tab_add", ""},
+	{"tab_close", ""}, {"tab_list", ""}, {"tab_open", ""}, {"wait_for", ""},
+}
+
+// toolsIn returns the names of the tools of realTools that are in the list k.
+func toolsIn(k listKey) []string {
+	var names []string
+	for _, t := range realTools {
+		if k.has(t.sw) {
+			names = append(names, t.name)
+		}
+	}
+	return names
+}
+
+// offTools returns the default list, with each switch off.
+func offTools() []string { return toolsIn(listKey{}) }
+
+// shotTools returns the list with the screenshots on and each other switch off.
+func shotTools() []string { return toolsIn(listKey{shots: true}) }
+
+// allTools returns the list with each switch on.
+func allTools() []string { return toolsIn(allOn) }
 
 // toolEntry is one tool of a list, with the byte length of its object.
 type toolEntry struct {
@@ -83,9 +168,15 @@ func (f fieldDraft) label() string {
 	return f.tool + "." + f.property
 }
 
+// draftTool is a draft tool with its switch: "", "dev_tools", or "eval_js".
+type draftTool struct {
+	toolEntry
+	sw string
+}
+
 // drafts are the tools and the fields that lba does not have yet.
 type drafts struct {
-	tools  []toolEntry
+	tools  []draftTool
 	fields []fieldDraft
 }
 
@@ -126,49 +217,73 @@ func toolsize(lba, probe string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	on, off, err := measure(lba, probe)
+	lists, err := measure(lba, probe)
 	if err != nil {
 		return err
 	}
-	return writeReport(stdout, on, off, d)
+	return writeReport(stdout, lists, d)
 }
 
-// measure runs one tools/list on lba mcp, then one on lba mcp --screenshots, in
-// one temporary root, and returns the list with the screenshots on and the list
-// with them off. It refuses an untagged lba before it runs it. Both paths become
-// absolute, because a bare name would pass the check on a file here and then run
-// a program from PATH.
-func measure(lba, probe string) (on, off toolList, err error) {
-	if lba, err = filepath.Abs(lba); err != nil {
-		return on, off, err
+// measure runs one tools/list for each list of listKeys, in one temporary root, and
+// returns the lists in that order. screenshots and dev_tools go on as flags of lba
+// mcp. eval_js goes on through the config file of the root, which lba reads at
+// <root>/config/config under LBA_TEST_ROOT (internal/paths). It refuses an untagged
+// lba before it runs it. Both paths become absolute, because a bare name would pass
+// the check on a file here and then run a program from PATH.
+func measure(lba, probe string) ([]toolList, error) {
+	lba, err := filepath.Abs(lba)
+	if err != nil {
+		return nil, err
 	}
 	if probe, err = filepath.Abs(probe); err != nil {
-		return on, off, err
+		return nil, err
 	}
 	data, err := os.ReadFile(lba)
 	if err != nil {
-		return on, off, err
+		return nil, err
 	}
 	if !bytes.Contains(data, []byte(seamName)) {
-		return on, off, fmt.Errorf("%s has no %s: build it with the tag lbatest", lba, seamName)
+		return nil, fmt.Errorf("%s has no %s: build it with the tag lbatest", lba, seamName)
 	}
 
 	root, err := os.MkdirTemp("", "lg") // Short, for the socket path.
 	if err != nil {
-		return on, off, err
+		return nil, err
 	}
 	defer os.RemoveAll(root)
 	calls := filepath.Join(root, "calls.json")
 	if err := os.WriteFile(calls, []byte(callList), 0o600); err != nil {
-		return on, off, err
+		return nil, err
 	}
-	if off, err = probeList(probe, calls, root, lba, "mcp"); err != nil {
-		return on, off, fmt.Errorf("screenshot=off: %w", err)
+	var lists []toolList
+	for _, k := range listKeys {
+		if err := setEvalJS(root, k.evalJS); err != nil {
+			return nil, err
+		}
+		list, err := probeList(probe, calls, root, append([]string{lba, "mcp"}, k.args()...)...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", k.label(), err)
+		}
+		lists = append(lists, list)
 	}
-	if on, err = probeList(probe, calls, root, lba, "mcp", screenshotsFlag); err != nil {
-		return on, off, fmt.Errorf("screenshot=on: %w", err)
+	return lists, nil
+}
+
+// setEvalJS writes the config file of root with the line eval_js = true if on, and
+// else removes it, so the file is there for each run with eval_js on and for no other.
+func setEvalJS(root string, on bool) error {
+	dir := filepath.Join(root, "config")
+	path := filepath.Join(dir, "config")
+	if !on {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
-	return on, off, nil
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(evalJSLine), 0o600)
 }
 
 // probeList runs the probe on one lba command in root and returns the list.
@@ -270,11 +385,15 @@ func compactSize(raw json.RawMessage) (int, error) {
 }
 
 // loadDrafts returns the draft tools and the field drafts, each with its size in
-// compact form.
+// compact form. Each item of tools is {switch, tool}: the size is of tool only, so
+// the switch adds no byte.
 func loadDrafts(data []byte) (drafts, error) {
 	var file struct {
-		Note   string            `json:"note"`
-		Tools  []json.RawMessage `json:"tools"`
+		Note  string `json:"note"`
+		Tools []struct {
+			Switch string          `json:"switch"`
+			Tool   json.RawMessage `json:"tool"`
+		} `json:"tools"`
 		Fields []struct {
 			Tool     string          `json:"tool"`
 			Property string          `json:"property"`
@@ -289,16 +408,23 @@ func loadDrafts(data []byte) (drafts, error) {
 		return drafts{}, errors.New("drafts: no note")
 	}
 	var d drafts
-	for i, raw := range file.Tools {
-		tool, err := parseTool(raw)
+	for i, item := range file.Tools {
+		// A null tool decodes as the text null, which is no tool either.
+		if len(item.Tool) == 0 || string(item.Tool) == "null" {
+			return drafts{}, fmt.Errorf("draft %d: no tool", i+1)
+		}
+		tool, err := parseTool(item.Tool)
 		if err != nil {
 			return drafts{}, fmt.Errorf("draft %d: %w", i+1, err)
 		}
-		size, err := compactSize(raw)
+		if !slices.Contains([]string{"", "dev_tools", "eval_js"}, item.Switch) {
+			return drafts{}, fmt.Errorf(`draft %s: switch %q is not "", "dev_tools", or "eval_js"`, tool.Name, item.Switch)
+		}
+		size, err := compactSize(item.Tool)
 		if err != nil {
 			return drafts{}, fmt.Errorf("draft %s: %w", tool.Name, err)
 		}
-		d.tools = append(d.tools, toolEntry{tool.Name, size})
+		d.tools = append(d.tools, draftTool{toolEntry{tool.Name, size}, item.Switch})
 	}
 	for i, f := range file.Fields {
 		field, err := newFieldDraft(f.Tool, f.Property, f.Enum, f.Schema)
@@ -367,23 +493,34 @@ func (l toolList) checkNames(label string, want []string) error {
 	}
 	slices.Sort(got)
 	if want := slices.Sorted(slices.Values(want)); !slices.Equal(got, want) {
-		return fmt.Errorf("screenshot=%s: %s returned %v, want %v", label, methodToolsList, got, want)
+		return fmt.Errorf("%s: %s returned %v, want %v", label, methodToolsList, got, want)
 	}
 	return nil
 }
 
-// checkLists returns an error unless on has exactly realTools, and off has the
-// same tools but the screenshot tool, each with the same size as in on.
-func checkLists(on, off toolList) error {
-	if err := on.checkNames("on", realTools); err != nil {
-		return err
+// checkLists returns an error unless each list of listKeys has exactly the tools of
+// realTools whose switch is on in it, and each tool has one size in each list.
+func checkLists(lists []toolList) error {
+	if len(lists) != len(listKeys) {
+		return fmt.Errorf("%d lists, want %d", len(lists), len(listKeys))
 	}
-	if err := off.checkNames("off", offTools()); err != nil {
-		return err
+	for i, k := range listKeys {
+		if err := lists[i].checkNames(k.label(), toolsIn(k)); err != nil {
+			return err
+		}
 	}
-	for _, t := range off.tools {
-		if size := on.sizeOf(t.name); size != t.size {
-			return fmt.Errorf("tool %s has %d bytes with screenshot=off and %d bytes with screenshot=on", t.name, t.size, size)
+	first := map[string]int{} // The index of the first list with the tool.
+	for i, l := range lists {
+		for _, t := range l.tools {
+			j, seen := first[t.name]
+			if !seen {
+				first[t.name] = i
+				continue
+			}
+			if size := lists[j].sizeOf(t.name); size != t.size {
+				return fmt.Errorf("tool %s has %d bytes with %s and %d bytes with %s",
+					t.name, size, listKeys[j].label(), t.size, listKeys[i].label())
+			}
 		}
 	}
 	return nil
@@ -415,24 +552,30 @@ func (l toolList) checkField(f fieldDraft) error {
 	return nil
 }
 
-// project returns each measured list with every draft. A draft tool adds its
-// object and one comma. A field draft adds its size to each list that has its tool.
-// A draft tool in the measured list is an error, because that tool would count
-// twice, and so is a field draft that does not fit.
-func project(on, off toolList, d drafts) ([]projection, error) {
-	lists := []toolList{on, off}
-	projections := []projection{{"on", len(on.tools), on.size}, {"off", len(off.tools), off.size}}
+// project returns each measured list, in the order of listKeys, with each draft
+// whose switch is on in it. A draft tool adds its object and one comma. A field
+// draft adds its size to each list that has its tool. A draft tool in a measured
+// list is an error, because that tool would count twice, and so is a field draft
+// that does not fit the list with each switch on.
+func project(lists []toolList, d drafts) ([]projection, error) {
+	var projections []projection
+	for i, k := range listKeys {
+		projections = append(projections, projection{k.label(), len(lists[i].tools), lists[i].size})
+	}
+	all := lists[slices.Index(listKeys, allOn)] // It has the tools of each list (checkLists).
 	for _, t := range d.tools {
-		if on.has(t.name) {
+		if all.has(t.name) {
 			return nil, fmt.Errorf("draft %s is also in the measured list", t.name)
 		}
-		for i := range projections {
-			projections[i].tools++
-			projections[i].size += t.size + 1
+		for i, k := range listKeys {
+			if k.has(t.sw) {
+				projections[i].tools++
+				projections[i].size += t.size + 1
+			}
 		}
 	}
 	for _, f := range d.fields {
-		if err := on.checkField(f); err != nil {
+		if err := all.checkField(f); err != nil {
 			return nil, err
 		}
 		for i, l := range lists {
@@ -445,25 +588,23 @@ func project(on, off toolList, d drafts) ([]projection, error) {
 }
 
 // writeReport checks the lists and the drafts, and writes the report. It writes
-// nothing if a check fails, so a reader never gets a part of a report.
-func writeReport(w io.Writer, on, off toolList, d drafts) error {
-	if err := checkLists(on, off); err != nil {
+// nothing if a check fails, so a reader never gets a part of a report. The tool lines
+// are of the list with each switch on.
+func writeReport(w io.Writer, lists []toolList, d drafts) error {
+	if err := checkLists(lists); err != nil {
 		return err
 	}
-	projections, err := project(on, off, d)
+	projections, err := project(lists, d)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(w, "method", tokenMethod)
-	for _, t := range on.tools {
+	for _, t := range lists[slices.Index(listKeys, allOn)].tools {
 		fmt.Fprintf(w, "tool %s bytes=%d tokens=%d\n", t.name, t.size, tokens(t.size))
 	}
-	for _, m := range []struct {
-		label string
-		list  toolList
-	}{{"off", off}, {"on", on}} {
-		fmt.Fprintf(w, "measured screenshot=%s tools=%d bytes=%d tokens=%d\n",
-			m.label, len(m.list.tools), m.list.size, tokens(m.list.size))
+	for i, k := range listKeys {
+		fmt.Fprintf(w, "measured %s tools=%d bytes=%d tokens=%d\n",
+			k.label(), len(lists[i].tools), lists[i].size, tokens(lists[i].size))
 	}
 	for _, t := range d.tools {
 		fmt.Fprintf(w, "draft %s bytes=%d tokens=%d\n", t.name, t.size, tokens(t.size))
@@ -473,10 +614,10 @@ func writeReport(w io.Writer, on, off toolList, d drafts) error {
 	}
 	var over []string
 	for _, p := range projections {
-		fmt.Fprintf(w, "projection screenshot=%s tools=%d bytes=%d tokens=%d over_budget=%t\n",
+		fmt.Fprintf(w, "projection %s tools=%d bytes=%d tokens=%d over_budget=%t\n",
 			p.label, p.tools, p.size, p.tokens(), p.over())
 		if p.over() {
-			over = append(over, fmt.Sprintf("screenshot=%s tokens=%d", p.label, p.tokens()))
+			over = append(over, fmt.Sprintf("%s tokens=%d", p.label, p.tokens()))
 		}
 	}
 	if len(over) > 0 {

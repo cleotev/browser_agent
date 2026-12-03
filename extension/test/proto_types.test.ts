@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { FIXTURES_DIR, messageForms, readJson, runTsc, walkFixtures } from "./support.ts";
 
 // These break only value rules (minLength, maxLength, minimum) that types cannot
-// express, so tsc accepts them.
+// express, or a rule of the args of a request, which the type keeps as an open record
+// (spec 17.5), so tsc accepts them.
 const VALUE_RULE_FIXTURES = [
   "invalid/hello_daemon_empty_client_name.json",
   "invalid/lists_item_over_100.json",
@@ -15,6 +16,20 @@ const VALUE_RULE_FIXTURES = [
   "invalid/tab_id_none.json",
   "invalid/v1.json",
   "invalid/v2.json",
+  "invalid/v3.json",
+  "invalid/request_clipboard_bad_op.json",
+  "invalid/request_eval_js_frame.json",
+  "invalid/request_eval_js_script_over.json",
+  "invalid/request_file_upload_no_shown.json",
+  "invalid/request_file_upload_no_size.json",
+  "invalid/request_form_fill_21.json",
+  "invalid/request_form_fill_field_no_secret.json",
+  "invalid/request_form_fill_no_index.json",
+  "invalid/request_form_fill_no_list.json",
+  "invalid/request_form_fill_secret_no_field.json",
+  "invalid/request_form_fill_two_kinds.json",
+  "invalid/request_record_gif_bad_op.json",
+  "invalid/request_secret_site_form_fill_secret.json",
 ];
 
 const HEADER = [

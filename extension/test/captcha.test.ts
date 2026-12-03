@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CAPTCHA_FRAMES, CAPTCHA_SIGNS, captchaIn, vendorFrame } from "../dist/captcha.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, node, PAGE_URL, root, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import { bootWorker, CLIENT, commands, type Env, eventsNamed, flush, sayHello } from "./fake_chrome.ts";
 import { own, send, TAB } from "./prompt_kit.ts";
@@ -136,7 +137,7 @@ test("checkCaptcha on a stored tree with a sign starts one handover of kind capt
   const before = commands(env.chrome).length;
 
   await check(env);
-  assert.deepEqual(captchaEvents(env), [{ v: 3, type: "event", name: "captcha_detected", client: CLIENT, tab_id: TAB }]);
+  assert.deepEqual(captchaEvents(env), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: TAB }]);
   assert.equal(recordOf(env).kind, "captcha");
   await check(env);
   assert.equal(captchaEvents(env).length, 1);

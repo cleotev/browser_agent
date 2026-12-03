@@ -281,7 +281,7 @@ func TestMCPForwardQuietMS(t *testing.T) {
 
 // TestMCPM22CallsReachHost is the hop of #247 (spec 17.4, Requests and results),
 // from the SDK client to the socket: hand_over, tab_add, and wait_for with until
-// user_done each reach the host as a request of protocol 3 with the same tool and
+// user_done each reach the host as a request of the current protocol with the same tool and
 // args, and quiet_ms added for wait_for. act type_secret has two steps since #258:
 // TestChainTypeSecretReachesHost.
 func TestMCPM22CallsReachHost(t *testing.T) {

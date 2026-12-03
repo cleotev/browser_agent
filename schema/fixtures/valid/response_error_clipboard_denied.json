@@ -1,0 +1,1 @@
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "clipboard_denied", "message": "Chrome did not give the clipboard to the page.", "fix": "Use hand_over so that the person can copy or paste.", "source": "builtin"}}

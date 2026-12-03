@@ -1,1 +1,1 @@
-{"v": 3, "type": "event", "name": "prompt_result", "prompt": "<prompt id>", "answer": "decline", "error": {"code": "site_not_allowed", "message": "The user did not allow this site.", "fix": "Ask the user before you try this site again.", "source": "user"}, "choice": "once"}
+{"v": 4, "type": "event", "name": "prompt_result", "prompt": "<prompt id>", "answer": "decline", "error": {"code": "site_not_allowed", "message": "The user did not allow this site.", "fix": "Ask the user before you try this site again.", "source": "user"}, "choice": "once"}

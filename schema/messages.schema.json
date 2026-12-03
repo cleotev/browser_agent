@@ -25,9 +25,9 @@
   ],
   "$defs": {
     "version": {
-      "description": "Spec 17.4 (Protocol): 3 on every link. 1 (M1) and 2 (M2.1) fail. A later value passes, so that a message of a later build reaches the version compare.",
+      "description": "Spec 17.5 (New shapes): 4 on every link. 1 (M1), 2 (M2.1), and 3 (M2.2) fail. A later value passes, so that a message of a later build reaches the version compare.",
       "type": "integer",
-      "minimum": 3
+      "minimum": 4
     },
     "id": { "type": "string", "minLength": 1 },
     "client": { "type": "string", "minLength": 1 },
@@ -78,7 +78,10 @@
         "navigate_failed",
         "cdp_error",
         "stopped",
-        "declined"
+        "declined",
+        "script_off",
+        "not_recording",
+        "clipboard_denied"
       ]
     },
     "error_source": { "enum": ["builtin", "user", "organization"] },
@@ -136,6 +139,73 @@
         "default_prompt": { "type": "string" }
       }
     },
+    "capped_string": {
+      "description": "Spec 17.5 (New shapes, AM46): a URL, a path, or a header value of a page entry, at most 2,000 code points. The extension cuts a longer string at 2,000 code points, at a code point border, and a data: URL keeps only its scheme and media type (for example data:image/png). The same cut holds in download_log.",
+      "type": "string",
+      "maxLength": 2000
+    },
+    "page_console": {
+      "description": "Spec 17.5 (D19, AM8): one entry of page.console. The extension maps the Chrome levels log and debug to info.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "source", "text"],
+      "properties": {
+        "level": { "enum": ["error", "warning", "info"] },
+        "source": { "enum": ["console", "exception", "network", "other"] },
+        "text": { "type": "string", "maxLength": 500 },
+        "url": { "$ref": "#/$defs/capped_string" }
+      }
+    },
+    "page_request": {
+      "description": "Spec 17.5 (D20, AM39, AM46): one entry of page.requests, the page form of a request. type is the CDP resource type (Document, XHR, Fetch, and so on). status is absent while no response came. error is the errorText of Network.loadingFailed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "method", "url", "type"],
+      "properties": {
+        "id": { "type": "string" },
+        "method": { "type": "string" },
+        "url": { "$ref": "#/$defs/capped_string" },
+        "status": { "type": "integer", "minimum": 0, "maximum": 999 },
+        "type": { "type": "string" },
+        "error": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "header_pair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "$ref": "#/$defs/capped_string" }
+      }
+    },
+    "page_headers": {
+      "description": "Spec 17.5 (D20, AM37, AM46): the headers of one request, with the names as Chrome gives them, because a header can come two times. The merge of the events, and the rule that a pair with the same name (no case) and value shows one time, belong to the network_read tool (#414). The value of Authorization, Proxy-Authorization, Cookie, and Set-Cookie is the text ***: the schema states this rule and does not check it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "response"],
+      "properties": {
+        "request": { "type": "array", "items": { "$ref": "#/$defs/header_pair" } },
+        "response": { "type": "array", "items": { "$ref": "#/$defs/header_pair" } }
+      }
+    },
+    "download_state": {
+      "description": "Spec 17.5 (D29): the state of a download in download_log and in page.downloads.",
+      "enum": ["held", "in_progress", "complete", "interrupted", "declined"]
+    },
+    "page_download": {
+      "description": "Spec 17.5 (D29, D30, AM46): one entry of page.downloads.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "url", "state"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 0 },
+        "name": { "type": "string" },
+        "path": { "$ref": "#/$defs/capped_string" },
+        "url": { "$ref": "#/$defs/capped_string" },
+        "state": { "$ref": "#/$defs/download_state" }
+      }
+    },
     "page": {
       "type": "object",
       "additionalProperties": false,
@@ -161,6 +231,38 @@
           "items": { "$ref": "#/$defs/page_match" }
         },
         "dialog": { "$ref": "#/$defs/page_dialog" },
+        "console": {
+          "description": "Spec 17.5 (D19, AM37): the console entries of console_read, newest last, cut to max from the newest. The count of dropped entries is result.dropped, not a page key (AM8).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/page_console" },
+          "maxItems": 100
+        },
+        "requests": {
+          "description": "Spec 17.5 (D20, AM37): the requests of network_read, newest last, cut to max from the newest.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/page_request" },
+          "maxItems": 100
+        },
+        "headers": {
+          "description": "Spec 17.5 (D20, AM37): the headers of the request that network_read names with id.",
+          "$ref": "#/$defs/page_headers"
+        },
+        "script": {
+          "description": "Spec 17.5 (D18): the result of eval_js, or the text of its exception.",
+          "type": "string",
+          "maxLength": 20000
+        },
+        "clipboard": {
+          "description": "Spec 17.5 (D32): the text of a clipboard read.",
+          "type": "string",
+          "maxLength": 20000
+        },
+        "downloads": {
+          "description": "Spec 17.5 (D30, AM6, AM37): the downloads of downloads_list, newest first, cut to max from the newest. That page has no tab: url and title are empty strings, and the result has no tab_id.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/page_download" },
+          "maxItems": 50
+        },
         "injection_match": {
           "description": "Spec 17.4 (Injection): only the daemon sets it, in the MCP result, with injection_suspected.",
           "$ref": "#/$defs/match_text"
@@ -240,7 +342,7 @@
     "prompt_id": { "type": "string", "minLength": 1 },
     "prompt_kind": { "enum": ["site", "protected", "download", "tab_add"] },
     "prompt_rule": {
-      "enum": ["site", "pattern", "sticky", "r_form", "r_url", "target_path", "declined_target", "no_focus", "ask_each", "download", "tab_add"]
+      "enum": ["site", "pattern", "sticky", "r_form", "r_url", "target_path", "declined_target", "no_focus", "ask_each", "download", "tab_add", "file_upload", "clipboard_read"]
     },
     "prompt_choice": { "enum": ["once", "session", "always"] },
     "prompt_fields": {
@@ -355,6 +457,182 @@
     "policy_status": { "enum": ["none", "ok", "unsafe", "too_large"] },
     "count": { "type": "integer", "minimum": 0 },
     "download_answer": { "enum": ["allowed", "declined"] },
+    "quiet_ms": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "fill_index": {
+      "description": "Spec 17.5 (AM23): the place of a field in the input of the client, in the request and in the result.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 19
+    },
+    "secret_field": {
+      "description": "Spec 17.5 (AM41): the key name of a secret field, the pattern of the act field field.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9 _-]{1,40}$"
+    },
+    "fill_secret": {
+      "description": "Spec 17.5 (AM41): the secret of a form_fill field, the shape of the secret of act type_secret. Only the daemon adds it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["site", "value"],
+      "properties": {
+        "site": { "type": "string", "minLength": 1 },
+        "value": { "type": "string" }
+      }
+    },
+    "fill_input": {
+      "description": "Spec 17.5 (AM21, AM41): the client input of a form_fill, with no secret, no field, and no index. The form_fill request and each secret_site step of it carry the same list, and the grant hash reads only this list and tab_id.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref"],
+        "properties": {
+          "ref": { "$ref": "#/$defs/ref" },
+          "value": { "type": "string" },
+          "option": { "type": "string" }
+        }
+      }
+    },
+    "fill_field": {
+      "description": "Spec 17.5 (AM23, AM41): one field that the extension fills, with exactly one of value, option, and secret. field is there exactly with secret.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "ref", "value"],
+          "properties": {
+            "index": { "$ref": "#/$defs/fill_index" },
+            "ref": { "$ref": "#/$defs/ref" },
+            "value": { "type": "string", "minLength": 1, "maxLength": 10000 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "ref", "option"],
+          "properties": {
+            "index": { "$ref": "#/$defs/fill_index" },
+            "ref": { "$ref": "#/$defs/ref" },
+            "option": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["index", "ref", "field", "secret"],
+          "properties": {
+            "index": { "$ref": "#/$defs/fill_index" },
+            "ref": { "$ref": "#/$defs/ref" },
+            "field": { "$ref": "#/$defs/secret_field" },
+            "secret": { "$ref": "#/$defs/fill_secret" }
+          }
+        }
+      ]
+    },
+    "args_form_fill": {
+      "description": "Spec 17.5 (AM1, AM23, AM41): the args of the inner request form_fill. fields has 0 items when each field failed in the daemon.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "fields", "form_fill"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/fill_field" },
+          "maxItems": 20
+        },
+        "form_fill": { "$ref": "#/$defs/fill_input" },
+        "quiet_ms": { "$ref": "#/$defs/quiet_ms" }
+      }
+    },
+    "args_secret_site": {
+      "description": "Spec 17.4 (Secrets) and 17.5 (AM21, AM41): the args of the inner request secret_site. form_fill is there only on a step of a form_fill.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "ref"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "ref": { "$ref": "#/$defs/ref" },
+        "form_fill": { "$ref": "#/$defs/fill_input" }
+      }
+    },
+    "args_file_upload": {
+      "description": "Spec 17.5 (AM4, AM41, AM64): the args of the inner request file_upload. path is the path that the daemon checked, shown is the same path with ~ for the home folder, and size is in bytes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "ref", "path", "shown", "size"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "ref": { "$ref": "#/$defs/ref" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "shown": { "type": "string", "minLength": 1 },
+        "size": { "type": "integer", "minimum": 0 },
+        "quiet_ms": { "$ref": "#/$defs/quiet_ms" }
+      }
+    },
+    "args_downloads_list": {
+      "description": "Spec 17.5 (AM6, AM41): the args of the inner request downloads_list. It has no tab_id. The extension applies the default of max.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max": { "type": "integer", "minimum": 1, "maximum": 50 }
+      }
+    },
+    "args_clipboard": {
+      "description": "Spec 17.5 (D31): the args of the inner request clipboard. text is for write only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "op"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "op": { "enum": ["read", "write"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 10000 }
+      }
+    },
+    "args_console_read": {
+      "description": "Spec 17.5 (D19, AM41): the args of the inner request console_read. The extension applies the defaults of level and max.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "level": { "enum": ["error", "warning", "all"] },
+        "max": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "args_network_read": {
+      "description": "Spec 17.5 (D20, AM41): the args of the inner request network_read. The extension applies the default of max.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "max": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "args_record_gif": {
+      "description": "Spec 17.5 (D26): the args of the inner request record_gif.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "op"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "op": { "enum": ["start", "stop"] }
+      }
+    },
+    "args_eval_js": {
+      "description": "Spec 17.5 (D18, AM5): the args of the inner request eval_js. It has no frame: the script runs in the top document only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "script"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "script": { "type": "string", "minLength": 1, "maxLength": 10000 }
+      }
+    },
 
     "request": {
       "type": "object",
@@ -368,7 +646,18 @@
         "tool": { "type": "string", "minLength": 1 },
         "args": { "type": "object" },
         "inner": { "type": "boolean" }
-      }
+      },
+      "allOf": [
+        { "if": { "type": "object", "properties": { "tool": { "const": "form_fill" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_form_fill" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "file_upload" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_file_upload" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "downloads_list" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_downloads_list" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "clipboard" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_clipboard" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "console_read" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_console_read" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "network_read" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_network_read" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "record_gif" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_record_gif" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "eval_js" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_eval_js" } } } },
+        { "if": { "type": "object", "properties": { "tool": { "const": "secret_site" } }, "required": ["tool"] }, "then": { "type": "object", "properties": { "args": { "$ref": "#/$defs/args_secret_site" } } } }
+      ]
     },
     "response_ok": {
       "type": "object",
@@ -842,6 +1131,135 @@
         "frame_site": { "type": "string", "minLength": 1 }
       }
     },
+    "fields_form_fill": {
+      "description": "Spec 17.5 (AM2, AM23, AM28, AM33, AM64): the keys of fields_act and fields, one entry for each field of the request with its index. ok is true also when each field failed. An error that ends the call before the first field gives the failure form with no fields. A dialog during the fill keeps the fields before it, and each field after it gets dialog_open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "page_changed", "generation", "fields"],
+      "properties": {
+        "ok": { "const": true },
+        "page_changed": { "type": "boolean" },
+        "generation": { "$ref": "#/$defs/generation" },
+        "more_cursor": { "$ref": "#/$defs/more_cursor" },
+        "method": { "enum": ["fallback", "keys", "script"] },
+        "new_tab": { "$ref": "#/$defs/tab_id" },
+        "dialog": { "$ref": "#/$defs/dialog_type" },
+        "download": { "$ref": "#/$defs/download_answer" },
+        "fields": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "ref", "ok"],
+            "properties": {
+              "index": { "$ref": "#/$defs/fill_index" },
+              "ref": { "$ref": "#/$defs/ref" },
+              "ok": { "type": "boolean" },
+              "error": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "message"],
+                "properties": {
+                  "code": { "$ref": "#/$defs/error_code" },
+                  "message": { "$ref": "#/$defs/error_text" }
+                }
+              }
+            },
+            "if": { "type": "object", "properties": { "ok": { "const": false } }, "required": ["ok"] },
+            "then": { "type": "object", "properties": { "error": true }, "required": ["error"] },
+            "else": { "type": "object", "properties": { "error": false } }
+          }
+        }
+      }
+    },
+    "fields_file_upload": {
+      "description": "Spec 17.5 (AM4): the keys of fields_act and file, the name and the size in bytes of the file that the page got.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "page_changed", "generation", "file"],
+      "properties": {
+        "ok": { "const": true },
+        "page_changed": { "type": "boolean" },
+        "generation": { "$ref": "#/$defs/generation" },
+        "more_cursor": { "$ref": "#/$defs/more_cursor" },
+        "method": { "enum": ["fallback", "keys", "script"] },
+        "new_tab": { "$ref": "#/$defs/tab_id" },
+        "dialog": { "$ref": "#/$defs/dialog_type" },
+        "download": { "$ref": "#/$defs/download_answer" },
+        "file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "size"],
+          "properties": {
+            "name": { "type": "string" },
+            "size": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "fields_downloads_list": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "fields_clipboard": {
+      "description": "Spec 17.5 (AM64): a read returns ok too. The text of a read is page.clipboard.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": {
+        "ok": { "const": true }
+      }
+    },
+    "fields_console_read": {
+      "description": "Spec 17.5 (AM8): dropped is a count, not page content, so it is here and not in page.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dropped"],
+      "properties": {
+        "dropped": { "$ref": "#/$defs/count" }
+      }
+    },
+    "fields_network_read": {
+      "description": "Spec 17.5 (D20, AM41): listening is there also on the form with id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["listening"],
+      "properties": {
+        "listening": { "type": "boolean" }
+      }
+    },
+    "fields_record_gif": {
+      "description": "Spec 17.5 (D26, D27): recording for start; for stop, each frame as base64 JPEG in the order of the steps, and the count of skipped steps.",
+      "type": "object",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["recording"],
+          "properties": {
+            "recording": { "const": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frames", "skipped"],
+          "properties": {
+            "frames": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "maxItems": 200
+            },
+            "skipped": { "$ref": "#/$defs/count" }
+          }
+        }
+      ]
+    },
+    "fields_eval_js": {
+      "type": "object",
+      "additionalProperties": false
+    },
 
     "result_browser_status": {
       "type": "object",
@@ -996,6 +1414,90 @@
       "properties": {
         "tab_id": { "$ref": "#/$defs/tab_id" },
         "result": { "$ref": "#/$defs/fields_secret_site" }
+      }
+    },
+    "result_form_fill": {
+      "description": "Spec 17.5 (AM1): the inner request form_fill, the form of result_act.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_form_fill" }
+      }
+    },
+    "result_file_upload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_file_upload" }
+      }
+    },
+    "result_downloads_list": {
+      "description": "Spec 17.5 (AM6): downloads_list has no tab, so its result has no tab_id, and its page has url and title as empty strings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "result"],
+      "properties": {
+        "page": { "type": "object", "$ref": "#/$defs/page", "properties": { "url": { "const": "" }, "title": { "const": "" }, "downloads": true }, "required": ["downloads"] },
+        "result": { "$ref": "#/$defs/fields_downloads_list" }
+      }
+    },
+    "result_clipboard": {
+      "description": "Spec 17.5 (D32): a read has page.clipboard.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_clipboard" }
+      }
+    },
+    "result_console_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "type": "object", "$ref": "#/$defs/page", "properties": { "console": true }, "required": ["console"] },
+        "result": { "$ref": "#/$defs/fields_console_read" }
+      }
+    },
+    "result_network_read": {
+      "description": "Spec 17.5 (D20, AM37): page.requests or page.headers, never both. The first call has requests: [].",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "type": "object", "$ref": "#/$defs/page", "properties": { "requests": true, "headers": true }, "oneOf": [{ "type": "object", "properties": { "requests": true }, "required": ["requests"] }, { "type": "object", "properties": { "headers": true }, "required": ["headers"] }] },
+        "result": { "$ref": "#/$defs/fields_network_read" }
+      }
+    },
+    "result_record_gif": {
+      "description": "Spec 17.5 (AM41): the page gives the URL and the title of the header.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "$ref": "#/$defs/page" },
+        "result": { "$ref": "#/$defs/fields_record_gif" }
+      }
+    },
+    "result_eval_js": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tab_id", "page", "result"],
+      "properties": {
+        "tab_id": { "$ref": "#/$defs/tab_id" },
+        "page": { "type": "object", "$ref": "#/$defs/page", "properties": { "script": true }, "required": ["script"] },
+        "result": { "$ref": "#/$defs/fields_eval_js" }
       }
     }
   }

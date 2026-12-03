@@ -13,11 +13,11 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the current value of v and protocol_version (spec 17.4,
-// Protocol). A side with another value refuses each call with protocol_mismatch.
+// ProtocolVersion is the current value of v and protocol_version (spec 17.5, New
+// shapes). A side with another value refuses each call with protocol_mismatch.
 // Keep the line as it is: lifecycle_test.go and m1_lifecycle.sh read it with a
 // regex.
-const ProtocolVersion = 3
+const ProtocolVersion = 4
 
 // Values of Envelope.Type.
 const (
@@ -103,6 +103,8 @@ const (
 	RuleAskEach        = "ask_each"
 	RuleDownload       = "download"
 	RuleTabAdd         = "tab_add"
+	RuleFileUpload     = "file_upload"
+	RuleClipboardRead  = "clipboard_read"
 )
 
 // Values of Envelope.Choice on a prompt_result with the answer allow.
@@ -151,6 +153,9 @@ const (
 	CodeCDPError                ErrorCode = "cdp_error"
 	CodeStopped                 ErrorCode = "stopped"
 	CodeDeclined                ErrorCode = "declined"
+	CodeScriptOff               ErrorCode = "script_off"
+	CodeNotRecording            ErrorCode = "not_recording"
+	CodeClipboardDenied         ErrorCode = "clipboard_denied"
 )
 
 // ErrorSource is a value of Error.Source. It names the origin of a rule.
@@ -198,6 +203,9 @@ var errorCodes = []ErrorCode{
 	CodeCDPError,
 	CodeStopped,
 	CodeDeclined,
+	CodeScriptOff,
+	CodeNotRecording,
+	CodeClipboardDenied,
 }
 
 var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
@@ -208,7 +216,7 @@ var (
 	promptKinds = []string{PromptSite, PromptProtected, PromptDownload, PromptTabAdd}
 	promptRules = []string{
 		RuleSite, RulePattern, RuleSticky, RuleRForm, RuleRURL, RuleTargetPath, RuleDeclinedTarget, RuleNoFocus,
-		RuleAskEach, RuleDownload, RuleTabAdd,
+		RuleAskEach, RuleDownload, RuleTabAdd, RuleFileUpload, RuleClipboardRead,
 	}
 )
 
@@ -404,6 +412,108 @@ type SetTabModeArgs struct {
 	Mode   string `json:"mode"`
 	Reason string `json:"reason"`
 	Match  string `json:"match"`
+}
+
+// FormFillArgs is the args of the inner request form_fill (spec 17.5, AM1, AM41).
+// Fields are the fields that the extension fills. FormFill is the client input, with
+// no secret, no field, and no index, the same on the secret_site steps, so that both
+// requests have one grant hash, also when the daemon leaves a field out (AM41).
+// Fields is required on the wire, also with no field: a nil slice encodes as null,
+// which the schema refuses, so build it with make, not with append on nil.
+type FormFillArgs struct {
+	TabID    int         `json:"tab_id"`
+	Fields   []FillField `json:"fields"`
+	FormFill []FillInput `json:"form_fill"`
+	QuietMS  *int        `json:"quiet_ms,omitempty"`
+}
+
+// FillInput is one field of the client input, with no secret (AM41). A secret field
+// of the client is only its Ref here.
+type FillInput struct {
+	Ref    string  `json:"ref"`
+	Value  *string `json:"value,omitempty"`
+	Option *string `json:"option,omitempty"`
+}
+
+// Index is the place of the field in the input of the client (AM23). The result has
+// the same Index on each field. Fields can be empty: when each field failed in the
+// daemon, the daemon sends the request with no field, for the page header. A field
+// has exactly one of Value, Option, and Secret. Field is the key name of a secret
+// field, and it is there exactly when Secret is there (AM41): the extension needs it
+// for rule (1) of ruling R7 (extension/src/tools/act.ts reads args.field for it).
+type FillField struct {
+	Index  int         `json:"index"`
+	Ref    string      `json:"ref"`
+	Value  *string     `json:"value,omitempty"`
+	Option *string     `json:"option,omitempty"`
+	Field  string      `json:"field,omitempty"`
+	Secret *FillSecret `json:"secret,omitempty"`
+}
+
+// FillSecret has the shape of the secret of act type_secret (spec 17.4, Secrets).
+type FillSecret struct {
+	Site  string `json:"site"`
+	Value string `json:"value"`
+}
+
+// SecretSiteArgs is the args of the inner request secret_site (spec 17.4, Secrets).
+// FormFill is set only for a step of a form_fill (AM21, AM41): the client input, the
+// same list as FormFillArgs.FormFill, so hashInput gives both requests one hash.
+type SecretSiteArgs struct {
+	TabID    int         `json:"tab_id"`
+	Ref      string      `json:"ref"`
+	FormFill []FillInput `json:"form_fill,omitempty"`
+}
+
+// FileUploadArgs is the args of the inner request file_upload (spec 17.5, AM4). Path
+// is the path that the daemon checked and resolved (D22). Shown is the same path with
+// "~" for the home folder, made by the daemon from paths.Home, for prompt Q5. Size is
+// the size in bytes.
+type FileUploadArgs struct {
+	TabID   int    `json:"tab_id"`
+	Ref     string `json:"ref"`
+	Path    string `json:"path"`
+	Shown   string `json:"shown"`
+	Size    int64  `json:"size"`
+	QuietMS *int   `json:"quiet_ms,omitempty"` // forward adds it for a quiet tool (withQuietMS in tools.go).
+}
+
+// The defaults of Level and Max are behavior of the extension (AM41), so both are
+// optional on the wire: the daemon forwards the args of the client as they are.
+type DownloadsListArgs struct {
+	Max *int `json:"max,omitempty"` // Default 10.
+}
+type ClipboardArgs struct {
+	TabID int    `json:"tab_id"`
+	Op    string `json:"op"`             // "read" or "write"
+	Text  string `json:"text,omitempty"` // write only
+}
+type ConsoleReadArgs struct {
+	TabID int    `json:"tab_id"`
+	Level string `json:"level,omitempty"` // "error", "warning", or "all". Default "all".
+	Max   *int   `json:"max,omitempty"`   // Default 20.
+}
+type NetworkReadArgs struct {
+	TabID int    `json:"tab_id"`
+	ID    string `json:"id,omitempty"`
+	Max   *int   `json:"max,omitempty"` // Default 20.
+}
+type RecordGIFArgs struct {
+	TabID int    `json:"tab_id"`
+	Op    string `json:"op"` // "start" or "stop"
+}
+
+// EvalJSArgs has no frame: the script runs in the top document only (AM5).
+type EvalJSArgs struct {
+	TabID  int    `json:"tab_id"`
+	Script string `json:"script"`
+}
+
+// RecordGIFStop is the result field of the inner response to record_gif with op
+// stop: each frame as base64 JPEG, in the order of the steps (D26, D27).
+type RecordGIFStop struct {
+	Frames  []string `json:"frames"`
+	Skipped int      `json:"skipped"`
 }
 
 // BindPromptArgs is the args object of a bind_prompt control message.

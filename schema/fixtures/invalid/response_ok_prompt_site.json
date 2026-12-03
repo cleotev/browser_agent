@@ -1,1 +1,1 @@
-{"v": 3, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "prompt": {"id": "<prompt id>", "kind": "site", "rules": ["download"], "source": "builtin", "site": "example.com"}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "prompt": {"id": "<prompt id>", "kind": "site", "rules": ["download"], "source": "builtin", "site": "example.com"}}

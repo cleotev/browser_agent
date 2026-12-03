@@ -23,9 +23,10 @@ import (
 var allTools = []string{"act", "browser_launch", "browser_status", "find", "hand_over", "navigate", "page_text",
 	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
-// contractOnly are the result_<tool> defs of spec 17.4 that have no tool in the
-// daemon. secret_site is an inner request, not in the tool list.
-var contractOnly = []string{"secret_site"}
+// contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
+// daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
+// which moves it to allTools in the same PR (AM41).
+var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "form_fill", "network_read", "record_gif"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {

@@ -1,0 +1,1 @@
+{"tab_id":12,"page":{"untrusted":true,"url":"http://127.0.0.1:8765/m4/network.html","title":"LBA m4 network","requests":[{"id":"1000.13","method":"GET","url":"http://127.0.0.1:8765/missing","type":"XHR","error":"net::ERR_CONNECTION_REFUSED"}]},"result":{"listening":true}}
