@@ -1,8 +1,8 @@
 # M5 project plan: LBA, packaging for others
 
-Status: Phase 7 (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The sign-off page waits for the approval of the person. The registry, the decisions D1 to D29, the contract, and the design specs are approved, and the person ruled on the findings of the second-pass review (section 11). M3 is in `main` (section 4.1). M4 is not done, so the board starts only after gate step START.
+Status: Approved (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The person approved the sign-off page v1 (https://claude.ai/artifact/Q668tjgfsp8A5i6EnGs1TF) with the merge policy `auto` and the recommendations of its questions Q1 to Q5, and the approval comment is on #516. M4 is not done, so the board starts only after gate step START.
 
-PLAN_STAGE: 7 (filed on 2026-12-02; the sign-off page waits for the approval of the person)
+PLAN_STAGE: done (approved on 2026-12-02; next: gate step START, then `/project-orc 15 --merge-rollup` with the base `m5`)
 
 Board: [P15: LBA M5 packaging (#15)](https://github.com/users/cleotev/projects/15), made on 2026-11-30. Slug: `P15-lba-m5`.
 
@@ -659,7 +659,8 @@ Each amendment below is a ruling of section 11.1 or 11.2 in full. The first text
 3. Done on 2026-12-02: D29 is accepted and applied (AM63): the issue #A18 and the changes of #A1, #A3, #A8, #A14, #B1, #B2, #B3, #CC6, #CC7, #CC8, and the epic. Checks 6, 7, and 11 ran on the change.
 4. Done on 2026-12-02: the person approved state B9 (mockup version 4, https://claude.ai/artifact/5PvzCQMv4JcL9a5DiHa1dy) with the copy of section 8.2.
 5. Given on 2026-12-02: the word of the person for two steps: a branch `m5` from `main` with the four plan documents (a commit and a push, because each issue body links `blob/m5/docs/M5_PROJECT_PLAN.md`), and the filing of the issues. Then Phase 6 (the board and the epic) and Phase 7 (the sign-off page). Done on 2026-12-02: `m5` at ea6f3f3, and the filing of section 13, with AM64, which the person approved before the filing.
-6. The person approves the sign-off page. Then the approval comment on #516, and `/project-orc 15` after gate step START.
+6. Done on 2026-12-02: the person approved the sign-off page v1 with the merge policy `auto` and the recommendations of Q1 to Q5 (Q1: the two store values before START; Q2: the halt rule of K14 stays; Q3: M5 closes with S2; Q4: the ruling on `activeTab` goes in a comment on #513; Q5: the person reads the public tree at PUB). The comment `<!-- plan-approved -->` is on #516.
+7. Next: the steps 1 and 2 of the person in the epic (the developer account and the draft upload, with the two values in the decisions comment). After `m4` is in `main`: gate step START, then `/project-orc 15 --merge-rollup` with the base `m5`.
 
 ## 13. Filed on GitHub (2026-12-02)
 
