@@ -4610,7 +4610,7 @@ Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGE
 
 Read plan decisions D3, D8, D40, D41, the amendments AM14, AM17, AM20, and AM31 of plan 9.5, AM54 and AM59 of plan 9.6, AM61 of plan 9.7, plan 9.3 (the steps T23R and P), and the M3 plan on the base (`docs/M3_PROJECT_PLAN.md`): section 5.1 (the task file), section 7.3 (G-B and G-C), and section 7.4 (the names that the issues share: the runner `clientrun`, its flags, the task keys, `answers`, the list file, and `record.json`). Read the M3 drafts B1 (the T23 tasks, `test/acceptance/m3/tasks/t23.json`), A5 (the runner and `--cells`), B3 (the cause rule and the answer watcher), and C1 (the flag `--real-profile` and the target `acceptance-m3-c`) as they merged. #A0 checks each M3 name of this draft against the merged M3 code, and that each staged folder loads with no table error (AM20, AM26). If a name differs, use the merged name.
 
-**T23R.** The M3 report (`test/acceptance/M3.md`) has the T23 runs of record of G-B. In M3, `t23-file` and `t23-clipboard` failed with the cause `missing_action`, because `file_upload` and `clipboard` were not in the tool list (M3 plan D6). The runner sets `missing_action` only from the `needs` entries of a task against the tool list of the run. Its answer watcher clicks only for a prompt kind that the `answers` of the task names (`site`, `protected`, `download`, `handover`), and it sorts a prompt by its button text: "Allow" with neither "Allow download" nor "Allow once" is `protected`. A prompt with no entry in `answers` gets no click, and the run waits until its time limit. The M4 prompts of `file_upload` (Q5), of `clipboard` `read` (Q6), and of the paste chord (Q7) are of the kind `protected`, with the buttons "Allow" and "Decline" (plan 8.2). So each such task needs an `answers` entry. T23R runs only the T23 tasks whose cause `missing_action` names an M4 action: files, clipboard, downloads, and the chords (AM14). A task whose missing part is a setting, as `t23-canvas` with screenshots off, is not in T23R. The intake issue #A5 gives the final list (TBD-1). The text below uses the default list, `t23-file` and `t23-clipboard`.
+**T23R.** The M3 report (`test/acceptance/M3.md`) has the T23 runs of record of G-B. In M3, `t23-file` and `t23-clipboard` failed with the cause `missing_action`, because `file_upload` and `clipboard` were not in the tool list (M3 plan D6). The runner sets `missing_action` only from the `needs` entries of a task against the tool list of the run. Its answer watcher clicks only for a prompt kind that the `answers` of the task names (`site`, `protected`, `download`, `handover`), and it sorts a prompt by its button text: "Allow" with neither "Allow download" nor "Allow once" is `protected`. A prompt with no entry in `answers` gets no click, and the run waits until its time limit. The M4 prompts of `file_upload` (Q5), of `clipboard` `read` (Q6), and of the paste chord (Q7) are of the kind `protected`, with the buttons "Allow" and "Decline" (plan 8.2). So each such task needs an `answers` entry. T23R runs only the T23 tasks whose cause `missing_action` names an M4 action: files, clipboard, downloads, and the chords (AM14). A task whose missing part is a setting, as `t23-canvas` with screenshots off, is not in T23R. The intake issue #A5 gives the final list (TBD-1). The text below uses the default list, `t23-file` and `t23-clipboard`. The list of #402 (2026-12-03, plan section 4.2, proposed until the person approves): `t23-file` and `t23-clipboard`, with the `needs` and the `answers` of the table below, in the four cells `hermes-inkling`, `hermes-sonnet`, `claude-inkling`, and `claude-sonnet` (the new names of the cells `hermes-qwen` and `claude-qwen`, #443). `t23-canvas` (a setting) and `t23-download` (no `missing_action`) are not in it.
 
 **P.** Gate step P runs the `smoke` use cases (UC1, UC3, UC4, UC8, UC9) in the real Chrome profile through the real-profile mode of the M3 runner (gate step G-C of M3, `clientrun --real-profile`), in the cell `claude-sonnet`, with the five tasks of a new file `test/acceptance/m4/p.json` and `dev_tools` on (D41, AM54).
 
@@ -4839,6 +4839,928 @@ Proves: UC24, UC25
 
 ## Test strategy
 Docs and data only. No new test. The greps above are the check. `make test` runs one time, because tests of `cmd/lba` read `NOTICE` and the extension tests read the public suffix list.
+
+---
+
+# Intake drafts D1 to D10 (#402, 2026-12-03, proposed)
+
+The intake #402 wrote these drafts from the M3 outputs (plan section 4.1). Each is a proposal: none is filed before the person approves its row of plan section 4.1, and each then goes through Phase 5.5 and a new version of the sign-off page. The names D1 to D10 are the "D" lane of the intake. They are not the plan decisions D1 to D10: a draft names a plan decision as "plan D<n>" or "plan decision D<n>", and another intake draft as "#D<n>". Each cited line of `cmd/`, `internal/`, `extension/`, `schema/`, `test/`, the spec, and the M3 record was read on `main` at b3b6a67 (the code of `project/14` at f5aafa6 is the same).
+
+---
+
+## D1. Title: `P14-lba-m4: The prompt window keeps each answer of a prompt in view, also Decline, at the default size and with a long text`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2 (the test levels), D5 (one live scratch Chrome at a time, and no M4 row leaves the computer), D10 (the rows folder), and D43 (an issue runs its rows with `--dry-run`, then live with `--only`), the amendments AM18 (the rows file has the name of the draft in lower case) and AM26 (`--record M4.md --evidence m4`), and plan 8.2 (the protected prompt Q5 with its file line, and "no change of layout" for `renderProtectedPrompt`). Read spec 17.4, **Prompt page**, item 7 (`BROWSER_AGENT_SPEC.md:1617`, the fit of the window, #332), **Recorded limits**, item 14 (`:1702`), the decision of 2026-11-20 on the stop area of the side panel (`:1235`, #204), and 17.1, Web page buttons (`:769`: Chrome cuts the AX frame of a node to the visible part, and a node all outside it has a frame of height 0). Read `test/acceptance/M3.md`, "Real profile" (`:2208-2251`), and the finding #464.
+
+**What is wrong.** In gate step G-C of M3 (#368, T8 in the real Chrome profile, `~/lba-gate-evidence/m3/g-c-20261202T1710Z/`), the site prompt for `127.0.0.1:8765` showed "Allow once" and "Allow for this session", and not "Always allow" or "Decline", with no scroll (`test/acceptance/M3.md:2248`). The person answered with the buttons in view, so each new client asked again, and the run `20261202T171047Z-hermes-inkling-t8-list-deferred-r1` lost its whole limit of 900 s to the prompt (`M3.md:2263`). A person who cannot see "Decline" cannot refuse.
+
+**What the code says.** The finding gives the cause as "four buttons in one row" (`extension/src/prompt_kinds_view.ts:113-119`). The code and the M2.2 record say otherwise:
+1. The row wraps. The rule `.buttons` has `flex-wrap: wrap` (`extension/lba.css:65-69`), and `extension/test/pages.test.ts:94-95` pins it with the line "The four buttons of a site prompt wrap to a second row in the prompt window".
+2. The window takes the height of its content. It opens at 420 by 320 (`PROMPT_WIDTH` and `PROMPT_HEIGHT`, `extension/src/prompt_size.ts:7-8`; `openWindow`, `extension/src/prompt_router.ts:134-142`), and the page sets the height of its own window to the height of the body (`fitPromptWindow`, `extension/src/prompt_fit.ts:34-62`, called at `extension/src/prompt.ts:6`; #332).
+3. On a scratch Chrome at the defaults, the image judge of the M2.2 run of record saw "Allow once, Allow for this session, and Always allow on the first row, and Decline on the second", each whole (`test/acceptance/M2.2.md:217`, row `CC1-window`, `test/acceptance/m22/rows/cc1.json:157`).
+
+In G-C the first row held two buttons, not three, so the content was narrower than at the defaults, and the second row was below the view, so the window was shorter than its content. The run took no screenshot (`M3.md:2244`), and no AX read of that prompt was kept, so the cause is not known. Two candidates, from the code and the spec, not verified: a page zoom above 100% in the real profile, which the fit does not count ("a zoomed window fits wrong by its zoom", `:1702`); or the side panel, where the person made the profile pick of that step (`M3.md:2241`) and whose content is 336 px wide (`:1245`). Also by design, a view taller than the work area of the screen scrolls, so its buttons leave the view (`:1702`). The M4 prompts Q5, Q6, and Q7 add lines (plan 8.2), so that case comes nearer.
+
+**Why the M2.2 rows did not see it.** They read the prompt window with `wait` `control`, the check `ax`, and the `ui` `click`, each in the scope `window`. Each reads the AX tree, which holds a button below the view too, with a frame of height 0 or a cut frame (spec `:769`; the record of #332 had frames of height 1 and 13, spec `:1617`). The check `ax` (`checkAX`, `test/gate/gaterun/checks.go:311-333`) reads only texts (`scopeTexts`, `test/gate/gaterun/ui.go:168-175`), so a row in that form passes with "Decline" out of view.
+
+**The fix, chosen.** The answer row of the shown prompt goes into an answer area at the bottom of the window, outside the part that scrolls, in normal flow, as the stop area of the side panel (spec `:1235`). Why, in one line: the row already wraps and the window already fits, and still the fit failed in the real profile and stops by design at the work area, so only a row that never scrolls keeps "Decline" in view for each zoom, each text length, and each failed fit.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #464 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: In the prompt window, each button of the shown prompt is in view with no scroll, for each prompt kind, at the default size, with a long text, and when the fit did not grow the window, so that the person can always see and press "Decline".
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC31: As the person, each answer of a prompt is in view with no scroll at the default window size, so that I can always see and press Decline.
+
+## Scope
+**In:**
+- Step 1, the record of the cause, before the change: on a scratch Chrome, the site prompt (a `tab_open` of a `$fresh` page, as `CC1-window`) in three cases: the window at the defaults; the window after two zoom steps of the person (the zoom chord of Chrome, with the `ui` step `key` of `test/acceptance/m22/rows/m22.json:314`, on a row with `own_home: true`, because a zoom of the extension page stays in the profile, from general knowledge); and the open side panel. For each case: the frames of the four buttons from `uidrive list`, and whether the layout of G-C comes back (two buttons on the first row, the second row out of view). The record goes into `test/acceptance/M4.md`, with the date, the commit, and the Chrome version. If only the side panel gives the layout of G-C, the issue stops and reports to the orchestrator before any change, because the layout of the panel is the decision of #204 (spec `:1235`), and this draft does not change it.
+- The layout of the prompt window: a scroll part with the heading, the alerts, and the text of the prompt, then the answer area with the button row of the shown prompt. The fit measures the content, not the body.
+- The dated decisions in spec 17.4.
+- The form `whole` of the check `ax` in `gaterun`.
+- The rows of `test/acceptance/m4/rows/d1.json`.
+
+**Out:**
+- The side panel (`extension/src/panel_view.ts:236-251`): it shows the same blocks in its scroll area, above the stop area, and it does not change, unless step 1 names it (then the stop rule above).
+- The texts, the order, and the press delay of the buttons (spec 17.4, Prompt page, items 1 and 5). No view of `extension/src/prompt_kinds_view.ts` changes.
+- The alerts (a handover and an injection mode): their buttons "Done" and "Clear" allow nothing (`extension/src/prompt_view.ts:174`), and they stay in the scroll part.
+- The size at the open (`prompt_size.ts:7-8`) and the rules of the fit (`fitDue` and `fitBounds`, `prompt_size.ts:27-53`).
+- The new prompts of M4: #404 (Q5), #416 (Q6), and #419 (Q7) add them to the views, and the window shows their buttons by the rule of this issue.
+- #465 (the profile list with no fix text, M5).
+
+## Concrete changes
+
+### Extension
+- `extension/src/prompt_view.ts`, `windowPainter` (`:245-259`): the body of an open window gets two parts, in this order. (1) The scroll part, with one inner box that holds the `h1` "LBA", the alert area, and the prompt area (today the three children of the body, `:251`). (2) The answer area. After each paint of the prompt, the window puts the last child of the prompt block, its `.buttons` row (`buttonRow`, `extension/src/view_parts.ts:29-34`), into the answer area: the same element, with its listeners, so the press delay of ruling R8 holds (`PRESS_DELAY_MS`, `prompt_view.ts:34`; `renderPrompt`, `:122-128`; `promptPainter`, `:142-154`). With no prompt, the answer area is empty. The view "This request ended." with "Close" (`:252`) keeps its form.
+- Each prompt view keeps its block, which ends with one `.buttons` row: `renderBindPrompt` (`prompt_view.ts:76-92`), `renderSitePrompt` (`prompt_kinds_view.ts:99-121`, row `:113-119`), `renderProtectedPrompt` (`:158-177`, row `:171-175`), `renderDownloadPrompt` (`:180-197`, row `:191-195`), and `renderTabPicker` (`:201-244`, rows `:216` and `:242`). This is the contract of the later issues #404, #416, and #419, and a unit test pins it over `PROMPT_VIEWS` (`prompt_view.ts:104-117`).
+- `extension/lba.css`: the window body gets the layout of the side panel. The selector of the rule `.panel` (`:238-243`: a flex column, `box-sizing: border-box`, `height: 100vh`, no `min-height`) also names the class of the window body, and the selector of `.stop-area` (`:253-260`: `flex: none`, `padding-top: 12px`, a top border) also names the answer area. The scroll part uses `.scroll-area` (`:245-251`). So the change adds no rule (plan 8: "M4 adds no CSS rule"). Neither part is `position: sticky` or `fixed`, for the reason of #204 (spec `:1235`): a cover keeps a visible AX frame under it, and a gate click on it could press the wrong button. The rule `body` keeps no `height` (`extension/test/pages.test.ts:88-90`).
+- `extension/src/prompt_fit.ts`: `measure` (`:20-26`) reads `content` as the height of the inner box of the scroll part, plus the height of the answer area, plus the vertical padding of the body (`lba.css:12`), and no longer the height of the body, because the body now has the height of the view. `fitPromptWindow` (`:34-62`) observes the inner box and the answer area (`:60`). `extension/src/prompt.ts:6` passes them. So a fit still starts no fit (spec `:1617`, item 7 (6)), and a fit still shrinks the window for a smaller prompt. With a failed fit, a zoom, or a view taller than the work area, the text scrolls and the answer area stays in view.
+
+### Spec
+- `BROWSER_AGENT_SPEC.md`, 17.4, **Prompt page**, item 7 (`:1617`): a dated decision of M4 beside (6) and (7), with the first text kept: the window body is a column of the view height, with the scroll part and the answer area, the button row of the shown prompt is in the answer area, and the fit measures the content. The record of step 1 (the cause of #464) as a dated line.
+- **Recorded limits**, item 14 (`:1702`): a dated line: a view taller than the work area scrolls its text, and the buttons of the prompt stay in view.
+
+### Harness
+- `test/gate/gaterun/table.go`, `CkAX` (`:577-583`): an optional field `whole` (a list of names). `checks.go`, `checkAX` (`:311-333`): with `whole`, each name is a button of the scope (`axtree.Find`, as `waitControl` does at `ui.go:239-264`), each has a frame (`Row.Frame`, `test/gate/internal/axtree/axtree.go:28`) whose height is above 0, and each height equals the largest height of the list. The buttons of one prompt have one height (`lba.css:71-77`), and Chrome cuts the frame of a node that is partly out of view (spec `:769`), so a cut button fails. The failure names the button and its frame, and keeps `step-<n>.ax`, as today (`checks.go:319`). The form of `stopIndex` (`ui.go:761-780`) reads a frame height the same way. `validate.go` (`:554-564`): exactly one of `contains`, `lacks`, and `whole`.
+- `test/README.md:1124`, the line of the check `ax`: the form `whole`.
+- `test/acceptance/m4/rows/d1.json`: the rows below.
+
+## Blocked by
+- #397
+- #399
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 4, proposed by #402; the orchestrator sets the wave after Phase 5.5. #404 (wave 5), #416 (wave 6), and #419 (wave 7) add lines and `REASONS` entries to `prompt_kinds_view.ts` with "no change of layout" (plan 8.2), so this issue lands first, and its contract (each view ends its block with one `.buttons` row) holds for their prompts Q5, Q6, and Q7. No other M4 draft changes `prompt_view.ts`, `prompt_fit.ts`, or `lba.css`. The rows of #404, #416, and #419 can use the form `whole` for their prompts.
+
+## Proves
+Proves: UC22, UC31
+
+## Acceptance criteria
+- [ ] `test/acceptance/M4.md` has the record of step 1: the date, the commit, the Chrome version, the frames of the four buttons in each of the three cases, and the case that gives the layout of G-C, or "none of the three".
+- [ ] An extension unit test in `extension/test/prompt_page.test.ts`, for each kind of `PROMPT_VIEWS` (`bind`, `site`, `protected`, `download`, `tab_add`): the body of the window has the scroll part and then the answer area; the answer area holds each button of the kind, in the order of the view; the scroll part holds no button of the shown prompt; a press in the answer area before `PRESS_DELAY_MS` sends nothing, and a press after it sends the answer of the record.
+- [ ] A unit test over `PROMPT_VIEWS`: each view returns one block whose last child is its one `.buttons` row.
+- [ ] `extension/test/pages.test.ts`: the class of the window body has the declarations of `.panel`, the answer area has those of `.stop-area`, neither is `position: sticky` or `fixed`, and `body` sets no `height`, `min-height`, or `max-height` (`:88-90`).
+- [ ] `extension/test/prompt_fit.test.ts`: with the heights of the record of #332 (`:17-22`), the fit gives the same window heights as before when the body has the height of the view, a fit starts no second fit, and a content taller than the work area gets the height of the work area while the answer area stays in the view.
+- [ ] `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the rows of `d1.json`, and a live run with `--only D1-site-window,D1-long-window` on a scratch Chrome passes (D43). If step 1 gave the layout of G-C with the zoom steps, `D1-zoom-window` is in the list too.
+- [ ] Spec 17.4, **Prompt page**, item 7, and **Recorded limits**, item 14, each have the dated M4 line, and the first text stays.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+By plan D2 and spec 10.1: the logic is in the extension, so one unit test layer there (the cases above), and no Go test. No test goes through `test/fakeext` or `test/fakechrome`. The form `whole` is harness code and gets no test of its own (spec 10.1, rule 4; `test/gate/README.md`, "Tests"): the dry run checks the table, and the live run shows it. Step 1 shows that it fails on a cut button when a case of step 1 cuts one on the code of `main`.
+
+The gate rows, in `test/acceptance/m4/rows/d1.json`, each with `"panel": "closed"`, so the prompt shows in the window:
+- `D1-site-window` (`g1`, `uc: ["UC31"]`): `tab_open` of `$fresh/m22/counter.html` with `no_wait` and the expect `{"code": "site_not_allowed", "source": "user"}` (the form of `CC1-domain`, `cc1.json:257-258`); a `wait` for the `control` "Decline" in `window`; an `ax` check with `contains` "Allow gate-alpha to use 127.0.0.1:$fresh_port?"; an `ax` check with `whole` `["Allow once", "Allow for this session", "Always allow", "Decline"]`; an `image` check `d1-site-window` with the question "Does a small extension window, apart from the browser window, show the site prompt for 127.0.0.1:$fresh_port with the four buttons Allow once, Allow for this session, Always allow, and Decline, each whole and in view below the text of the prompt?"; a `ui` `click` on "Decline" in `window`; the `wait` for the call; and an `audit` check of the `end` line with `site_not_allowed` and `answer: decline`.
+- `D1-long-window` (`g1`, `uc: ["UC31"]`): the steps of `CC7-long` (`test/acceptance/m22/rows/cc7.json:161-195`) on `m22/buy.html` up to the protected prompt: an injection alert with a match of 181 code points above a protected prompt with the `ask_each` reason, the tallest view of the record of #332 (spec `:1617`). Then an `ax` check with `whole` `["Allow", "Decline"]`, an `image` check `d1-long-window` ("Does the extension window show the buttons Allow and Decline of the protected prompt whole at its bottom, below the alert and the text?"), the `ui` `click` on "Decline", and the expect `protected_action_declined` with the source `builtin`, as in `CC7-long`.
+- `D1-zoom-window` (`g1`, `own_home: true`), only if step 1 gave the layout of G-C with the zoom steps: the site prompt of `D1-site-window`, the two zoom steps in the window, then the `whole` check of the four buttons and "Decline". On the code of `main` it fails at the `whole` check, and after the change it passes.
+The images go to gate step IMG (plan 9.3). G3 runs again each M2.2 row that reads the prompt window (`cc1.json`, `cc2.json`, `cc4.json`, `cc7.json`, `m22.json`), so the new layout meets the earlier rows there.
+
+---
+
+## D2. Title: `P14-lba-m4: A click on a part of a native date or time input reaches the field, and type on such a field names the path that works`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2, D5, D10, and D43, the amendments AM13 (an M4 issue that changes the result of an M3 row changes the row, with a record line in `test/acceptance/M4.md`), AM18, AM26, and AM56 (the part "Changes of earlier rows" of `test/acceptance/M4.md`). Read spec 17.3, **Click** (`BROWSER_AGENT_SPEC.md:1072`), items 2 (`covered`), 9 (the hit test), 14 (slots), and 15 (text targets, the record of #458, `:1094-1095`), and **Type and key**, item 2 (`:1097-1099`). Read the issue #403 (A6): its Out list leaves date, time, and color inputs and `<select multiple>` out of `form_fill`, and its Concrete changes move `checkField` of `extension/src/tools/act.ts` into an exported function. Read the finding #466, `test/acceptance/M3.md:610` (the HARD row of `hard-date-native`), and `:2365` and `:2403`.
+
+**What is wrong.** In gate step G-B of M3 (#364, the harder set), the task `hard-date-native` (`test/acceptance/m3/tasks/hard.json:28-31`, on `test/pages/m3/hard/date.html`) failed in the cell `claude-inkling`, run `20261202T044326Z-claude-inkling-hard-date-native-eager-r1` (`~/lba-gate-evidence/m3/g-b-20261202T0251Z/`): 75 calls in 417 s, and the date was not set. Both Sonnet cells passed.
+1. An `act` `click` on the month, day, or year part of the native `<input type="date">` (`date.html:52`) returns `covered`, with the field itself as the cover: `"cover":{"role":"Date","name":"Start date"}` (the `lba-out.jsonl` of the run). The ref of a part names a node in the built-in shadow tree of the input, and `DOM.getNodeForLocation` (`extension/src/locate.ts:595-600`) gives the input, which is no node of the subtree of the part (`Reach.under`, `:539-542`), no `<label>` of it (`labels`, `:544-550`), and holds no text node of it (`hostsText`, `:565-573`). So `hitTest` throws `covered` (`:613`). The M3 row `B2-date-native` pins this result: its step `click_segment` expects `covered` (`test/acceptance/m3/rows/b2.json:206`).
+2. An `act` `type` on the field gives `bad_args` with "e6 is a Date. type needs a textbox. Call find to get one.", and on a part "is a spinbutton. type needs a textbox. ..." (the same run). The fix comes from `wrongNodeError` (`act.ts:306-312`, the text at `:311`), called by `checkField` (`:358-384`, the call at `:376`), because `date`, `month`, `week`, `time`, and `datetime-local` are in `NOT_TEXT_TYPES` (`:329-346`). It points to `find`, and the page has no textbox to find.
+
+The path that works is in the row `B2-date-native` (`b2.json:162-227`): a click on the field focuses the part under the click (the year on this page, so the digit keys fill only the year), two `ArrowLeft` keys move the focus to the month, and the keys `0`, `3`, `1`, `4`, `2`, `0`, `2`, `7` set 2027-03-14, and "Save start date" reports it (`date.html:136`). With the fix of part 1, a click on the month part focuses the month, and the same keys set the date with no `ArrowLeft`.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #466 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: An `act` `click` on a part ref of a native date or time input lands on that part with no `covered`, and an `act` `type` on such a field or part gets `bad_args` with a fix that names the click on its first part and `act` `key` with each digit.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC32: As a model, an `act` `click` on a part of a native date or time input reaches the field, and `act` `type` on such a field gets a fix that names the path that works.
+
+## Scope
+**In:**
+- The hit test takes a hit on a date or time input as a hit on a target that is a part of that input (the input hosts its own parts, as an element hosts its text node after #458).
+- A new fix text of the `bad_args` of `type` on a date or time input and on a `spinbutton` node that is not a text field. The code stays `bad_args`.
+- The M3 row `B2-date-native`: its step `click_segment` expects the new result, with a record line.
+- The dated spec decisions, the unit tests, and the rows of `test/acceptance/m4/rows/d2.json`.
+
+**Out:**
+- `type` that fills a date or time field. The order of the parts depends on the locale, so the text of a date has no one key order (decided by #402).
+- `form_fill` (#403) keeps date, time, and color inputs and `<select multiple>` out, with no change of #403 (its Out list).
+- `DOM.getNodeForLocation` with the user agent shadow tree for each hit test: it changes the hit of each text input and each other built-in control, and the narrow rule below is enough.
+- A color input, a `<select>`, and each other built-in control.
+- A new CDP command: `DOM.describeNode` is the command that the hit test sends now (`describe`, `locate.ts:214-224`).
+
+## Concrete changes
+
+### Extension
+- `extension/src/locate.ts`:
+  - A new exported list `DATE_TIME_TYPES` (`date`, `month`, `week`, `time`, `datetime-local`), which `NOT_TEXT_TYPES` of `act.ts` (`:329-346`) spreads in place of its five entries, so the two lists cannot drift. `act.ts` imports from `locate.ts` already (`act.ts:25`).
+  - `Reach` (`:490-574`): a new method `hostsPart(described)`. It is true when the hit is an `INPUT` whose `type` (`attributesOf`, `:307-315`, in lower case) is in `DATE_TIME_TYPES`, and the target is in the subtree of its shadow root of the type `user-agent`. The shadow roots of a host come with `describeWithChildren` (`:230-234`, the record of #458), and the subtree of that root comes with `describe` with `subtree` (`:214-224`) and `descendants` (`:279-281`). That shadow root and its type in the reply of `DOM.describeNode` are from the CDP docs and general knowledge, not tested live: the row `D2-date-part` checks it.
+  - `hitTest` (`:583-619`): `:606` takes `hostsPart` beside `labels` and `hostsText`, in the session of the target, so the call goes on with the click at the center of the part. The click point and the mouse events do not change (spec 17.3, Click, items 6 and 7). Each other hit keeps its rule, and a real cover of a part (another element over the field) still gives `covered` with its cover (`coverOf`, `:476-483`).
+- `extension/src/tools/act.ts` (in the exported `checkField` of #403; today `:358-384`): before the call of `wrongNodeError` at `:376`, a node that is an `INPUT` with a type of `DATE_TIME_TYPES`, or a node whose role in the stored tree is `spinbutton`, gets `bad_args` with the same `message` (`<name> is <what>.`) and the fix:
+  `<name> is <what>. type cannot fill a date, time, or spin field. Click the first spinbutton of the field from read_page, then send each digit with act action key.`
+  The text names the path of `B2-date-native` with the fix of part 1. Each other node keeps the fix of `wrongNodeError` (`act.test.ts:2375`, `:2381`, `:2609`, and `:3011` stay).
+
+### Spec
+- `BROWSER_AGENT_SPEC.md`, 17.3, **Click**: a dated record item after item 15 (`:1095`): a hit on a date or time input is a hit on a target in its user agent shadow tree, with the record of the row `D2-date-part`. **Type and key**, item 2 (`:1099`): a dated M4 decision with the new fix text. The first text stays.
+
+### Harness
+- `test/acceptance/m3/rows/b2.json`, row `B2-date-native` (`:162-227`): the step `click_segment` (`:206`) expects `{"has": {"result": {"ok": true}}}` in place of `covered`, and the title (`:163`) drops "returns covered". The steps after it stay if the live run of the row passes with them (the focus is on the month after the click, and two `ArrowLeft` keys keep it there, from general knowledge). If the live run shows another focus, the row takes the result of the run, and the record line says so.
+- `test/acceptance/M4.md`, the part "Changes of earlier rows" (AM56): "<date of the merge>, #466: the M3 row `B2-date-native` (`test/acceptance/m3/rows/b2.json`, step `click_segment`) expects `result.ok: true` and no longer `covered`, because M4 takes a hit on a date input as a hit on its parts."
+- `test/acceptance/m4/rows/d2.json`: the row below.
+
+## Blocked by
+- #397
+- #399
+- #403
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 5, proposed by #402; the orchestrator sets the wave after Phase 5.5. #403 (wave 4) moves the shared bodies of `act` (with `checkField`) into exported functions in `act.ts`, so this issue changes the moved function after it. #419 (B4, wave 7) changes the `key` path of `act.ts` and does not touch `checkField` or the hit test.
+
+## Proves
+Proves: UC22, UC32
+
+## Acceptance criteria
+- [ ] An extension unit test in `extension/test/act.test.ts`, in the form of the #458 tests (`:3640-3703`): a fake page with an `INPUT` `type="date"` whose user agent shadow root holds three parts; a `click` on the ref of the month part, whose hit is the input, gives no `covered`, and the mouse events go to the center of the month part. A hit on another element over the field still gives `covered` with that cover. A hit on an `INPUT` of type `text` whose shadow tree holds no target gives `covered`.
+- [ ] An extension unit test: `type` on the ref of a `Date` node and on the ref of a `spinbutton` part gives `bad_args` with the message `<ref> is a Date.` (or `a spinbutton.`) and exactly the fix of this draft, and no key event goes out. `type` on a button keeps the fix "e1 is a button. type needs a textbox. Call find to get one." (`act.test.ts:2375`).
+- [ ] `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the row of `d2.json`, and a live run with `--only D2-date-part` on a scratch Chrome passes (D43).
+- [ ] `test/gate/bin/gaterun run --table test/acceptance/m3/rows --step g1 --bin test/gate/bin --record M3-rows.md --evidence m3-rows --only B2-date-native` passes live with the changed row (the flags of `make acceptance-m3-rows`, `Makefile:187`, with `--only` of #399), and `test/acceptance/M4.md` has its record line.
+- [ ] Spec 17.3, **Click** and **Type and key**, item 2, have the dated M4 lines, and the first text stays.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+By plan D2 and spec 10.1: the logic is in the extension, so one unit test layer there (`act.test.ts`, the cases above), and no Go test: the daemon does not see the hit test or the fix text. No test goes through `test/fakeext` or `test/fakechrome`.
+
+The gate row, in `test/acceptance/m4/rows/d2.json`, on `test/pages/m3/hard/date.html` (the M3 page of `hard-date-native`; `$base` serves `test/pages/`):
+- `D2-date-part` (`g1`, `uc: ["UC32"]`): `tab_open` of `$base/m3/hard/date.html`; a `wait` for the report `{"page": "hard-date", "ev": "load"}`; `find` "Start date" and a `save` of the ref of the `Date` match (`page.matches.1.ref`, as `b2.json:171-172`); `read_page` with `filter: interactive` and a `save` of the month part (`page.items.3.ref`, as `b2.json:205`); `act` `click` on the month ref, which expects `{"has": {"result": {"ok": true}}}`; `read_page`, which expects the `spinbutton` "Month Month" with `state: ["focused"]`; `act` `key` with `0`, `3`, `1`, `4`, `2`, `0`, `2`, `7`; `find` "Save start date" and its click; a `wait` for the report `{"page": "hard-date", "ev": "save-native", "v": "2027-03-14"}`, and a `report` check of it with `trusted: "true"` and `count: 1`. Then a new `read_page` with a `save` of the `Date` ref and of the month ref (the keys can raise the generation, so the old refs can be stale); `act` `type` on the `Date` ref with `text: "2027-03-14"`, which expects `{"code": "bad_args", "source": "builtin"}`, a `save` of its `fix`, and a `cmd` step `["/bin/test", "$fix", "=", "<the fix of this draft for that ref>"]` (the form of `CC6-turnstile`, `cc6.json:2-41`); and the same for `type` on the month ref. A `report` check: one `save-native` report in all.
+G1 runs it on the final code. G3 runs `B2-date-native` in `make acceptance-m3-rows` (plan 9.3).
+
+---
+
+## D3. Title: `P14-lba-m4: Cancel of a call: the daemon sends the MCP cancel on to the extension as the control cancel, and the extension ends the call and frees its tab`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Section 17.5 is the M4 contract (#398). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2 (the test levels), D6 (the contract and `protocol_version` 4), D10 (the rows folder), D43 (the rows of an issue: `--dry-run`, then live with `--only`), and the amendments AM18 (the rows file `d3.json`), AM26 (`--record M4.md --evidence m4`), and AM32 (the off helper `withDomain` of #401). Read spec 17.1: the message rule (`BROWSER_AGENT_SPEC.md:650`: a `control` goes from the daemon to the extension and gets a `response`), the list of the control messages (`:627`), the host duties (`:665-671`), the cancelled call (`:683`: "A cancelled call also returns `timeout`"), the refusal after a response (`:685`), and the route of a control (`:699`). Read spec 17.4: Protocol (`:1331`: the host reads only `type` and `client`), Response with a prompt, item 6 (`:1346`), The wait, items 5 and 6 (`:1353-1354`), and Hand over and CAPTCHA, item 15 (`:1508`), which records the behavior now. Read spec section 6, item 2, "A cancelled call" (`:119`). Read the finding #467, the line of #467 in `test/acceptance/M3.md` (`:2383`), and the body of PR #451 (the reproduction row `R449-read-user`, in no gate table).
+
+A call that the MCP client cancels still holds its tab in the extension (#467). The daemon ends a cancelled call at once with `timeout` and sends nothing to the extension: `roundTrip` (`internal/daemon/call.go:222-249`) deletes the pending entry and returns `cancelled` (`:240-247`), and `route` answers with `callCancelled()` (`:208-209`; `internal/daemon/choice.go:289-292`). The extension runs the requests of one tab one at a time (`onChain(tabChains, ...)`, `extension/src/dispatch.ts:733`), and a request there ends only by its handler, by its limit `CALL_LIMIT_MS` (`:24`, the timer of `arm` at `:345`), or by an event of the browser or of the person (a dialog, a tab loss, a blocked load, Stop: `:505-551`). Nothing that the client sends ends it. So a cancelled `wait_for` with `until: user_done` runs on to its `timeout_ms` (20 s) or to the 30 s limit, and the next call on that tab waits as long. The reproduction of #449 (row `R449-read-user`, run of 2026-12-02 00:58Z, scratch Chrome 158.0.8127.107, evidence `~/lba-gate-evidence/m3/i449-repro-20261202T005858Z/r449/R449-read-user/audit.jsonl`): `read_page` took 3 ms before `hand_over`, 9 ms right after it, 16,710 ms after one `wait_for` `user_done` that the client cancelled at 3 s, and 27,711 ms after three more, each cancelled at 2 s. Both clients of M3 cancel a call at their tool time limit, and the daemon writes the `end` line then with `code: "timeout"`: Claude Code with `MCP_TOOL_TIMEOUT=10000` (spike K6, `test/acceptance/M3.md:1468`) and Hermes at its `timeout` of 10 s (`:1485`). A person who cancels a call in the client gets the same wait.
+
+How the cancel reaches the daemon (go-sdk v1.8.0, read in the module cache, not in this repository): the server connection has a preempter, `canceller.Preempt` in `mcp/transport.go`, which reads `notifications/cancelled`, takes `params.requestId`, and calls `jsonrpc2.Connection.Cancel` (`internal/jsonrpc2/conn.go`), which cancels the context of the handler of that request. So the daemon sees a cancel only as the end of the ctx of the call: `roundTrip` ends with `cancelled` when a request is out, and `waitDone` (`internal/daemon/promptwait.go:496`) returns false when the call waits for a prompt answer.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #467 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A call that the client cancels while its request is open in the extension ends there at once through the end path of the call limit, so the next call on its tab starts at once, and a call that waits for a prompt answer in the daemon keeps the rules of spec 17.4, The wait.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC33: As the person and as a model, a call that the client cancels ends in the extension at once, so that the next call on the tab does not wait.
+
+## Scope
+**In:**
+- The daemon sends the control `cancel` with `args.id`, the id of the inner request, when the ctx of a call ends by the cancel of the client while that request is out: only for a request (not a control), only for a request that went into the queue of its link, not at the 35-second wait of the daemon, and not at exit. The control goes to the link that carried the request, after it, on a goroutine of the daemon. The call itself still ends at once with `timeout`, as now.
+- The extension answers the control `cancel` at once with `ok: true` and `result: {}`. It ends the open request with that id and that `client` through the end path of the call limit, with the error `timeout` and the message "the call was cancelled", and with the release of a pressed button of its tab first, as Stop does. A cancel that matches no open request ends nothing and is no error.
+- The host: no code change (rule R4).
+- The schema, both codecs, and the fixtures of the control `cancel`.
+- Spec 17.5: a dated part "Cancel of a call". Spec 17.4, Hand over and CAPTCHA, item 15: a dated line that points to it.
+- The proposal on `protocol_version` below, for the person.
+- One Go unit test, one TypeScript unit test, and the gate row `D3-cancel-frees-tab` in `test/acceptance/m4/rows/d3.json`.
+
+**Out:**
+- A call that waits for a prompt answer in the daemon. It has no request open in the extension: a request that needs an answer of the person ends at once with `prompt` (spec 17.4, Response with a prompt, item 6, `:1346`). So the daemon sends no `cancel` for it. Its wait ends as now (`sendStep`, `internal/daemon/promptwait.go:174`: "A cancel ends only this call, and the prompt stays"), and the prompt stays open for the person (spec 17.4, The wait, item 5, spec `:1353`). A late allow leaves a grant in the extension, which only an identical call uses, and which ends after its 120 seconds. This issue changes none of it.
+- A send of a loop key after an allow or for a join. It runs on `d.ctx` (`spawnSend`, `promptwait.go:260-277`), so a cancel of the client never ends it, and it belongs to the key and not to one call (spec 17.4, The wait, item 6, spec `:1354`). No `cancel` goes for it.
+- A control of the daemon (`ControlTo`, `internal/daemon/call.go:142-149`: `bind_prompt`, `set_tab_mode`). A cancelled bind keeps its prompt (spec 17.1, Bind, item 6, spec `:709`), so no `cancel` goes for a control.
+- A call that daemon exit ends, and a call that the 35-second wait ends (spec 17.1, `:683`). At exit the link closes. At 35 seconds the 30-second limit of the extension has already ended the request.
+- An undo of an action that ran. A click or a key that went out stays. The cancel ends each later send of the handler, as the limit does (spec 17.1, `:685`), so the input of the call stops at its next send.
+- A new error code. The daemon keeps `timeout` for a cancelled call (spec `:683`), and the extension uses the same code and message.
+- The audit log. The daemon writes the `end` line at the cancel, as now (`code: "timeout"`, `cdp: null`). The answer of the extension to the cancelled request reaches the daemon after the call ended, and `onResponse` drops it (`internal/daemon/inbound.go:97-120`).
+- A cancel of a request of another client. The extension ends only a request whose `client` is the `client` of the control, which the host sets from the socket.
+
+## Concrete changes
+
+### Daemon
+- `internal/daemon/call.go`:
+  - `route` (`:165-211`): pass to `roundTrip` whether `e` is a request (`e.Type == proto.TypeRequest`), so a control sends no `cancel`.
+  - `roundTrip` (`:222-249`): keep the result of `l.enqueue` (`:236`, dropped now). In the `ctx.Done()` branch (`:240-247`), when the request went into the queue, the cause is not `errWait` (`:244`), and the daemon does not exit (`d.ctx.Err() == nil`; exit cancels the ctx too, `:225`), call the new `d.forwardCancel(l, id)` and then return `cancelled`. The link queue keeps the order of its writes, and the host relays the lines of one socket in order (`internal/host/conn.go:118-140`), so the `cancel` reaches the extension after its request.
+  - New `forwardCancel(l *link, id string)`: on a goroutine of the daemon (`d.spawn`, `internal/daemon/lifecycle.go:291-297`), build `proto.NewControl(newID(), proto.ControlCancel, proto.CancelArgs{ID: id})` (`internal/proto/envelope.go:482-494`), and send it with `d.route(d.ctx, e, <a finder that returns l>)`. So it goes to the link that carried the request and to no other link (a request id has meaning only on its link; spec 17.4, The wait, item 7), and not to the newest link of the browser, which is the route of the other controls (spec 17.1, spec `:699`). A link that closed gives `closed` with no send (`:229-231`). The response is read and dropped. An error response gives one daemon log line (`d.logf`): an extension of `m4` before this issue answers `cdp_error` "no handler for control" (`extension/src/dispatch.ts:759-764`).
+  - The call still ends at once with `callCancelled()` (`internal/daemon/choice.go:289-292`), so `TestCancelEndsWaitAtOnce` (`internal/daemon/call_lbatest_test.go:297-310`) keeps its result.
+- `internal/proto/envelope.go`: `ControlCancel = "cancel"` in the control names (`:45-50`), and the type `CancelArgs`, with one field `ID string` and the JSON key `id`, beside `SetTabModeArgs` (`:401-407`).
+
+### Host
+- No change. `read` (`internal/host/conn.go:118-140`) relays each line of a socket with `client` set (`tag`, `:142-159`), and `route` (`internal/host/relay.go:110-131`) sends the response back by `client`. The host reads only `type` and `client` (spec 17.4, Protocol, spec `:1331`; rule R4).
+
+### Extension
+- `extension/src/dispatch.ts`:
+  - New export `cancelRequest(client: string, id: string): boolean`, beside `abort` (`:505-509`). It takes the open request in `openRequests` (`:193`) whose `call.id` is `id` and whose `call.client` is `client`. For it: first the release of the buttons of its tab (`releaseTab` below, with `sendRaw`, `extension/src/cdp.ts:450-454`), then `flight.finish({error: cancelledError()})`. `cancelledError()` is `timeout` with the message "the call was cancelled", the fix "Call the tool again if it is still needed.", and the source `builtin`: the texts of `callCancelled` of the daemon. It returns false when no open request matches: the request already has its answer, or it belongs to another client.
+  - `handleControl` (`:746-768`): a frame with `name: "cancel"` is answered in its turn, as `ping` is (`:755-758`): `cancelRequest(client, text(objectOf(frame.args).id))`, then `respond({result: {}})`.
+  - The end path is the one of the limit. The respond function of `handleRequest` (`:697-709`) drops the request from `openRequests`. `answerCall` (`:651-661`) emits the `end` event, so `stampCall` (`extension/src/cdp.ts:134-143`) marks the call ended and runs its `onEnd` hooks (`:145-152`): focus emulation off (`focusOff`, `:331-343`) and the raw `*.disable` of `withDomain` of #401 (AM32). Each later send of the handler throws `timeout` (`refuseEnded`, `:348-350`). `flight.done` settles, so the race on the tab chain (`dispatch.ts:733`) moves on, and the next request of the tab starts at once. A request that still waits on the chain never runs (`runTool`, `:482`). A `wait_for` with `until: user_done` leaves its loop within one pause, because `open()` reads `openCalls` (`extension/src/tools/waitFor.ts:142`, `:147`, `:164`).
+  - `registerControl` (`:207-209`): its name type leaves out `cancel`, as it leaves out `ping`.
+- `extension/src/input.ts`: new export `releaseTab(tabId, send)`, the body of `releaseAll` (`:153-171`) for one tab: one `mouseReleased` for each button that is down, at the last point, then `Input.cancelDragging` during a drag. Reason: the limit leaves a pressed button down until Stop (`:202-209`, and the test `extension/test/act.test.ts:1910-1928`; known limit 4 of `docs/M2.1_PROJECT_PLAN.md:359`). The limit comes at 30 seconds, but a cancel of the client comes at any time, also in the 60 ms of a press (`PRESS_MS`, `input.ts:17`). Stop releases first and then aborts (`extension/src/stop.ts:55-58`; spec 17.3, Stop, item 2, spec `:1225`), and the cancel does the same for its one tab. Both commands are in the rows of `act` click and drag (spec 17.3, CDP, spec `:1275`; 18.1, spec `:1792`, `:1803`).
+- `extension/src/proto.ts`: `"cancel"` in `CONTROL_NAMES` (`:99`), the type `ControlCancel` with `name: "cancel"` and `args: { id: string }` beside `ControlBindPrompt` (`:243-252`), and `control_cancel` in `EnvelopeForms` (`:368-389`).
+- `extension/src/worker.ts`: no change. The control has no handler of `registerControl` (`:108-110`), because `openRequests` lives in `dispatch.ts`.
+
+### Contract
+- `schema/messages.schema.json`: `control_cancel` in the root `oneOf` (`:4-25`) and in `$defs` after `control_bind_prompt` (`:463-486`), with `additionalProperties: false`, the required keys `v`, `type`, `name`, `id`, and `args`, `name` the constant `cancel`, and `args` with only `id` (`$defs/id`, `:32`), required.
+- Fixtures: `schema/fixtures/valid/control_cancel.json` (`{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "cancel", "args": {"id": "<uuid>"}}`, in the form of `schema/fixtures/valid/control_set_tab_mode.json`) and `schema/fixtures/invalid/cancel_no_id.json` (`args: {}`). The fixture tests of both codecs read them (`internal/proto/schema_test.go`, `extension/test/fixtures.test.ts`).
+- Spec 17.5 (#398): a dated part "Cancel of a call", with the sample, the rules of this issue (the condition of the send, the link, the order, the owner check, the end path, the release, the answer `ok: true` with `result: {}`, no audit line, no new code), the rule of a call that waits for a prompt (Out, first item), and `cancel` in the list of the control messages of 17.1 (`:627`). Spec 17.4, Hand over and CAPTCHA, item 15 (`:1508`): one dated line that the extension now ends a cancelled call at the cancel (17.5, Cancel of a call). Spec 17.1 `:683` stays as it is for the daemon.
+- `protocol_version`. Proposal of #402: it stays 4. The person decides. Reason: #398 sets 4 for M4 (plan D6), `m4` ships the daemon and the extension as one unit, and no release with version 4 exists before the merge of `m4`. A daemon of this issue with an extension of an older `m4` build gets `cdp_error` for the control, drops it, and the call behaves as now. An extension of this issue with an older daemon gets no control. If the person chooses 5, the change is the constant of both codecs (`internal/proto/envelope.go:20`, `extension/src/proto.ts:4`) and the text of the `version` def of the schema (`schema/messages.schema.json:27-31`), whose `minimum` already lets a later value pass.
+
+### Harness
+- No change. `gaterun` already sends a cancel: the call step with `do: "cancel"` and `as`, which must name an earlier call with `no_wait` (`test/gate/gaterun/table.go:262-285`, `row.go:315-324`, `validate.go:327-334`), writes `notifications/cancelled` with the id of that call (`mcp.go:331-337`). The row `R449-read-user` used it.
+- `test/acceptance/m4/rows/d3.json`: the row of the test strategy.
+
+## Blocked by
+- #397
+- #398
+- #399
+- #401
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 4, proposed by #402; the orchestrator sets the wave after Phase 5.5. It needs the contract of #398 (the schema, the codecs, the fixtures, spec 17.5), the rows folder and `--only` of #399, and the raw off path of #401, so that a cancelled call turns off its domains through the end path. It touches `internal/daemon/call.go`, which #403 calls for `secret_site` (`callTabInner`, `:94-96`), and `extension/src/dispatch.ts`, which #403 changes (`endForDialog`, `LOSS_TOOLS`, `BLOCK_TOOLS`) and #415 changes (`runTool`). This issue changes other functions of `dispatch.ts` (`handleControl` and a new function beside `abort`), but the pull requests touch one file, so the one that merges second rebases on the first. The host relay gets no change.
+
+## Proves
+Proves: UC22, UC33
+
+## Acceptance criteria
+- [ ] A Go test beside `TestCancelEndsWaitAtOnce` (`internal/daemon/call_lbatest_test.go:297-310`), with the fake host of the package: a call that is cancelled after its request left ends at once with `timeout`, and the next message on the same fake link is a control `cancel` whose `args.id` is the id of that request (`nextControl`, `internal/daemon/tool_launch_lbatest_test.go:253`). A call that exit ends (the form of `TestExitEndsOpenCall`, `:312-321`), a cancelled `ControlTo`, and a call cancelled before its request left each send no `cancel`.
+- [ ] A TypeScript test in `extension/test/act.test.ts`, in the form of `:1910-1928` (the helper `limitInPressPause`, `:1889`): a click whose pause after the press is open gets a control `cancel` of another client with its id first, and stays open. Then a `cancel` of its own client: the click answers at once with `timeout` and the message "the call was cancelled", one `mouseReleased` at the pointer goes out before the answer, `buttonsDown` is empty, the control gets `ok: true` with `result: {}`, and a request on the same tab answers with no tick of the limit. A `cancel` with an unknown id gets `ok: true`.
+- [ ] The fixtures: `control_cancel.json` passes and `cancel_no_id.json` fails in both codecs.
+- [ ] `git diff --stat main -- internal/host` is empty (rule R4).
+- [ ] `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the row of `d3.json`, and a live run with `--only D3-cancel-frees-tab` on a scratch Chrome passes (D43).
+- [ ] Spec 17.5 has the dated part "Cancel of a call", and spec 17.4, Hand over and CAPTCHA, item 15 has the dated line that points to it.
+- [ ] `make test-fast` and `make vet` pass.
+
+## Test strategy
+By plan D2 and spec 10.1: one unit test in each layer that holds the logic. Go: the daemon sends the control (the test above, with the fake host of the package). TypeScript: the extension ends the request, releases the button, and frees the chain (the test above). The host holds no logic for it and gets no test. No test goes through `test/fakeext` or `test/fakechrome`.
+
+The gate row, `D3-cancel-frees-tab` (`g1`) in `test/acceptance/m4/rows/d3.json`, is the first half of `R449-read-user`, on `test/pages/m22/counter.html`, with the `chrome` block of that row (`profile` Default, `panel` open, `profile_seed` true) and one client `a`:
+1. `tab_open` of `$base/m22/counter.html` (`as` `open`), then a `save` of `tab_id`.
+2. `hand_over` with `reason` "Pick a seat"; the result has `state: user`.
+3. `wait_for` with `until: user_done` (`as` `wf`, `no_wait: true`), with the expect `code: timeout`, `source: builtin`.
+4. A `wait` of 2,000 ms, then the call step `do: "cancel"` with `as: "wf"`, then a `wait` of 300 ms.
+5. `read_page` with `filter: interactive` and a `timeout` of `5s` (`as` `read_after`); the page title is "LBA m22 counter".
+6. A `save` of `read_start` and of `read_end` from the audit (`path` `ts`, the `match` of the `start` and of the `end` line of `read_page`), and a `within_ms` check from `read_start` to `read_end` of 2,000 ms, in the form of `test/acceptance/m22/rows/cc3.json:284-286`.
+7. An `audit` check: an `end` line of `wait_for` with `code: timeout`.
+
+On the code of `main` the read waits for the `wait_for` until its 20-second limit, as the 16,710 ms of `R449-read-user` show, so step 5 fails at 5 seconds. Run it with `--dry-run`, and then live with `--only D3-cancel-frees-tab`, before the pull request (D43). G1 runs it on the final code. The row needs no harness change, so no harness test applies (spec 10.1, rule 4).
+
+## Feature flag gating
+No flag.
+
+---
+
+## D4. Title: `P14-lba-m4: The CAPTCHA check also runs on each new full tree read, so a challenge widget that renders after the load gets captcha_detected`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2, D5 ("No M4 row leaves the computer"), D10, D11 (new pages go in `test/pages/m4/`), and D43, the amendments AM18, AM26, AM31 (G3 runs on the remote Mac), and AM56. Read spec 17.4, **Hand over and CAPTCHA** (`BROWSER_AGENT_SPEC.md:1493-1508`): item 4 (`wait_for` `until: user_done` reads with no store), items 6 to 8 (the check and its match rules: a sign of a challenge, never the frame URL alone; A11, A28 of M2.2), item 13 (7) (each start of a handover needs a call of the agent, so the event queue has no bound), and item 14 (the code of #257, and (6): `captcha_done`). Read the J9 record (`:1719`) and the finding #468.
+
+**What is wrong.** The rows `CC6-auto` and `CC6-act` of the M2.2 table each failed once in two runs of the regression of #458 on `e845075` (`~/lba-gate-evidence/m3/regress-458-20261202T063231Z/`): `06-acceptance-m22.log:170` has "FAIL CC6-auto: step 3 (call): the result has 0 events, want captcha_detected first: []", and `06b-acceptance-m22.log:170` has the same for `CC6-act` at step 5. Each passed in the other run (`06b-acceptance-m22.log:167`, `06-acceptance-m22.log:173`). The page `test/pages/m22/captcha-turnstile.html` loads the Turnstile script from Cloudflare over the network (`:6`) and renders the widget when that script calls back (`show`, `:58-71`). The CAPTCHA check runs one time, on the stored tree, after the load of a `navigate` or a `tab_open` with a `url` (`checkLoad`, `extension/src/captcha.ts:112-116`; `extension/src/tools/navigate.ts:153-154`; `extension/src/tools/tabs.ts:109`) and after an `act` with `page_changed: true` (`extension/src/tools/act.ts:235`), through `checkCaptcha` (`captcha.ts:101-104`). A widget that renders after that read is seen by no later call: `read_page`, `find`, and `wait_for` store a new tree (`extension/src/tools/readPage.ts:51`, `extension/src/tools/find.ts:26`, `extension/src/tools/waitFor.ts:184`) and run no check. On a real site, a model that reads the page after a late widget acts on it.
+
+**The rows depend on the network.** The two failed steps are the `navigate` of `CC6-auto` (`test/acceptance/m22/rows/cc6.json:50`) and the `act` `click` `follow` of `CC6-act` (`cc6.json:133`), and each wants `captcha_detected` in its own result. A check on a later read cannot put the event into a result that went out before the widget rendered. So the rows pass in two runs in a row only if they also take the event from the read after that call. This draft changes them for that (below). Plan D5 says no M4 row leaves the computer, and the M2.2 page loads Turnstile from Cloudflare (`captcha-turnstile.html:6`; the rows have the tag `network`), so the new row of this issue uses a new local page.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #468 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A challenge widget that renders after the load gets `captcha_detected` in the result of the next call that reads a new full tree of the tab, with the match rules of M2.2, and one widget gives one event.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC34: As the user, a challenge widget that renders after the load gets `captcha_detected` on the next call that reads the page, so that the model hands over and does not act on it.
+
+## Scope
+**In:**
+- The CAPTCHA check after the commit of a new full tree read in `read_page`, in `find` when it reads, and in `wait_for` with a tree `until`, before the response.
+- The new page `test/pages/m4/captcha-late.html`, with a sign that comes on a timer, and no request to another host.
+- The rows of `test/acceptance/m4/rows/d4.json`.
+- The M2.2 rows `CC6-auto` and `CC6-act`, and one report line in `test/pages/m22/captcha-turnstile.html`, so that both rows take the event from the call or from the read after it. The record lines in `test/acceptance/M4.md`.
+- The dated spec decisions.
+
+**Out:**
+- The match rules: the signs (`CAPTCHA_SIGNS`, `captcha.ts:31-46`), "never the frame URL alone" (A11, A28; spec `:1500-1501`), and the ignored nodes (`namesOf`, `:82-86`).
+- A check with no call: no timer, no page event, and no `onTreeStored` hook (`extension/src/tree.ts:552-554`). `commitTree` starts each such hook and does not wait for it (`:545`), so the event could follow the response, and the hook has no client.
+- The reads of `wait_for` `until: user_done`, which store no tree (spec `:1507`, item 14 (4)), a `find` on a fresh stored tree, which reads nothing (`find.ts:24`), `page_text`, and `screenshot`.
+- A short wait for a vendor frame at the load (the other option of #468).
+- The rows `CC6-turnstile` (`cc6.json:10`) and `CC6-closed` (`cc6.json:154`): their `navigate` wants the event in its own result too, and they did not fail in the runs of record. The orchestrator decides whether this issue changes them the same way.
+- hCaptcha (D66 of M2.2).
+
+## Concrete changes
+
+### Extension
+- `extension/src/tools/readPage.ts`, `readPage` (`:44-63`): after the commit (`:51`) and the build of the items, `await checkCaptcha(tabId, call.client)` before the return. The items, the generation, and the cursor stay those of the commit (the comment at `:38-43`), and the response waits for the start of the handover, as an `act` does at `act.ts:235`, so the event comes in the result of the read.
+- `extension/src/tools/find.ts`, `find` (`:19-33`): the same, only when the call read a new tree (`read !== undefined`, `:26`).
+- `extension/src/tools/waitFor.ts`, `waitTree` (`:172-185`): the same, after the commit at `:184`. `waitUserDone` does not change.
+- `extension/src/captcha.ts`: the header (`:1-12`) and the comment of `checkCaptcha` (`:95-100`) name the new reads. No other change: `checkCaptcha` reads the stored tree and the frame map and sends no CDP command, so the 18.1 rows of the three tools do not change.
+- One widget gives one event, by the guards that exist (`startStep`, `extension/src/handover.ts:43-68`): a tab in state `user` starts nothing and sends no second `captcha_detected` (`:44-45`, the comment at `:70-73`), and after Done a document with `captcha_done` starts nothing until its top frame navigates (spec `:1507`, item 14 (6)). So a read while the handover is open, and each read after Done on the same document, sends no event. After `widget_gone` (two reads with no widget, spec `:1497`), a new widget on the page starts a new handover, which is a new challenge.
+
+### Test page
+- `test/pages/m4/captcha-late.html` (new, D11): the title `LBA m4 captcha-late`; the button "Add one" with a count, as `captcha-turnstile.html:9` and `:41-53`; the `report` helper of the M2.2 pages (`fetch("/204?" + query, {keepalive: true})`, `captcha-turnstile.html:15-40`), with `page: "captcha-late"`. At `load` it reports `load`. After `after` milliseconds (the query key `after`, default 4000), it adds `<p><label><input type="checkbox" id="robot"> I'm not a robot</label></p>` and reports `widget`. "I'm not a robot" is a verified sign (`captcha.ts:33`, J9). No script, frame, or image from another host. The default 4000 is longer than the quiet wait of the load of a `tab_open` (1,500 ms, spec `:1507`, item 14 (3)), so the check at the load runs before the sign.
+
+### Harness
+- `test/pages/m22/captcha-turnstile.html`, `show` (`:58-71`): `report("render")` right after `turnstile.render(...)` (`:63-70`), so a row can wait for the widget. No check of a row counts the reports of this page with no `ev` (`cc6.json`, `test/acceptance/m3/tasks/t23.json:140-150`).
+- `test/acceptance/m22/rows/cc6.json`, `CC6-auto` (`:42-60`): the `navigate` (`:50`) keeps its expect and drops `events`; after it, a `wait` for the report `{"page": "captcha-turnstile", "ev": "render"}` (`timeout` `20s`), then a `read_page` with `filter: interactive` and no `events` check. The `wait_for` with `until: user_done` (`:51`) keeps `events: ["user_done"]`, which proves that a CAPTCHA handover started and ended. A limit that stays: the key `1x00000000000000000000AA` passes alone, and J9 saw the page remove the widget 1.9 s after the load (spec `:1719`), so a read that comes after that sees no widget. The read comes right after the report `render` (the log poll is 250 ms, `test/gate/gaterun/row.go:25`).
+- `cc6.json`, `CC6-act` (`:123-145`): the `act` `follow` (`:133`) keeps its expect and drops `events`; before `read_user` (`:134`), a `wait` for the report `render` (`timeout` `20s`). The `user_has_control` of the next click and the alert text in the panel prove the handover, as today.
+- `test/acceptance/M4.md`, the part "Changes of earlier rows" (AM56): "<date of the merge>, #468: the M2.2 rows `CC6-auto` and `CC6-act` (`test/acceptance/m22/rows/cc6.json`) take `captcha_detected` from the call or from the read after it, and wait for the new report `render` of `m22/captcha-turnstile.html`, because the widget renders when the Turnstile script of Cloudflare loads, and M4 checks each new full tree read."
+- `test/acceptance/m4/rows/d4.json`: the row below.
+
+### Spec
+- `BROWSER_AGENT_SPEC.md`, 17.4, **Hand over and CAPTCHA**, item 6 (`:1499`): a dated M4 decision: the check also runs after the commit of a new full tree read of `read_page`, of `find` when it reads, and of `wait_for` with a tree `until`, before the response. Item 13 (7) (`:1506`): a dated line: such a read is a call of the agent too, so the queue keeps its bound. The first text stays.
+
+## Blocked by
+- #397
+- #399
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 4, proposed by #402; the orchestrator sets the wave after Phase 5.5. #399 makes `test/pages/m4/` and the rows folder. `readPage.ts`, `find.ts`, and `waitFor.ts` are in no other M4 draft. #405 (A8) and #414 (B1) add the tools `console_read` and `network_read`, which store no tree. G3 runs the changed M2.2 rows on the remote Mac (AM31), with the network.
+
+## Proves
+Proves: UC22, UC34
+
+## Acceptance criteria
+- [ ] An extension unit test (`extension/test/captcha.test.ts` or `extension/test/read_page.test.ts`, with the fake trees of #257): a tab whose tree at the load has no sign, and whose next `read_page` reads a tree with the checkbox "I'm not a robot", gives `captcha_detected` in the result of that `read_page`, and the tab is in state `user`. A second `read_page` gives no event. After Done (`captcha_done`), a `read_page` gives no event. A tree with only the reCAPTCHA badge and its frame gives none (A11, A28). The same for `find` with a new read and for `wait_for` with a tree `until`, and a `find` on a fresh stored tree runs no check.
+- [ ] `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the row of `d4.json`, and a live run with `--only D4-late` on a scratch Chrome passes (D43).
+- [ ] `test/gate/bin/gaterun run --table test/acceptance/m22/rows --step g1 --bin test/gate/bin --only CC6-auto,CC6-act` passes in two runs in a row, on a computer with the network, and `test/acceptance/M4.md` has the record line and the two run folders.
+- [ ] Spec 17.4, **Hand over and CAPTCHA**, items 6 and 13, have the dated M4 lines, and the first text stays.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+By plan D2 and spec 10.1: the logic is in the extension, so one unit test layer there (the cases above), and no Go test: the daemon passes `captcha_detected` as it does now. No test goes through `test/fakeext` or `test/fakechrome`. The page and the row changes are harness and data, with no test of their own (spec 10.1, rule 4): the dry runs check the tables, and the live runs show them.
+
+The gate row, in `test/acceptance/m4/rows/d4.json`, on the new page, with `"panel": "open"`:
+- `D4-late` (`g1`, `uc: ["UC34"]`): `tab_open` of `$base/m4/captcha-late.html` with `events: []`; a `report` check that `{"page": "captcha-late", "ev": "widget"}` has `count: 0` (the load check ran before the sign); a `wait` for that report (`timeout` `15s`); `read_page` with `filter: interactive` and `events: ["captcha_detected"]`; an `ax` check in `panel` with `contains` "A CAPTCHA appeared on 127.0.0.1:$port. Solve it in the tab, then click Done." (the text of the CC6 rows); a second `read_page` with `events: []`; `act` `click` on "Add one", which expects `user_has_control` with the source `builtin`; a `ui` `click` on "Done" in `panel` and the `wait` until it is gone; `read_page` with `events: ["user_done"]`; `read_page` with `events: []` (the sign keeps its name, and `captcha_done` holds); `act` `click` on "Add one" with `result.ok: true`, and a `report` check of one trusted click.
+G1 runs it on the final code. G3 runs `CC6-auto` and `CC6-act` in `make acceptance-m22` (plan 9.3).
+
+---
+
+## D5. Title: `P14-lba-m4: A download hold asks only for a new download, never for an old item of the download history`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2, D5, D10, and D43, the amendments AM18, AM26, AM31, and AM49 (the state of a `download_log` entry, #407). Read spec 17.4, **Downloads** (`BROWSER_AGENT_SPEC.md:1424-1426`): item 1 (the default signal and the fallback signal) and item 2 (ruling R16: an agent tab with no debugger link gets the fallback signal, the origin and the time), and the J2 record (`:1712`). Read the header of `extension/src/downloads.ts` (`:1-24`), the draft of #407 (A10), which writes the store `download_log` at the hold in the same file, and the issue #462.
+
+**What is wrong.** In the regression of #458 on `e845075` (`~/lba-gate-evidence/m3/regress-458-20261202T063231Z/g1/`, run 1 of `make acceptance-m22`), the row `CC3-new-tab` failed at step 14: "the AXButton "Allow download" is still in panel after 10s" (`06-acceptance-m22.log:79`; `test/acceptance/m22/rows/cc3.json:230`). At the click of the row the panel showed "Request 1 of 5" (`g1/m22/CC3-new-tab/step-08.ax`), and at the failure "Request 1 of 4" (`fail.ax`). The four extra prompts match the four downloads that the earlier rows on the same home allowed: `CC3-attr`, `CC3-header`, `CC3-blob`, and `CC3-redirect` (`06-acceptance-m22.log:67-69`, `:78`). Each row starts its own Chrome on the home of the run (`test/README.md:1207`, and "One row"), so those four are items of the download history of the profile. The rerun (`g1-rerun/`) passed.
+
+**Likely cause, not verified.** Chrome fires `chrome.downloads.onCreated` for old items of its history (from general knowledge: for example when it loads the history at the first download of a Chrome start). `handleDownloadCreated` (`downloads.ts:691-695`) and `decide` (`:674-687`) read no `state` and no `startTime` of the item. The new tab of the `target=_blank` link of `CC3-new-tab` (`cc3.json:221-222`, "Report E") has no debugger link, so `fallbackSource` (`downloads.ts:630-655`) names it for each item whose `referrer` or `url` has its origin (`originFits`, `downloads.ts:587-590`), while a call of the tab is recent (`recentOn`, `downloads.ts:580-585`, within `FALLBACK_MS`, `downloads.ts:55`). The four old items are on the origin of the page server of the run, so each got a hold (`hold`, `downloads.ts:522-553`) and a prompt. In the rows on an attached tab, the fallback skips the tab (`isLinked`, `downloads.ts:636`), and an old item meets no `Page.downloadWillBegin` of its URL within `JOIN_MS` (`:53`), so the old items got no hold there.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the issue #462 (its title and body, and the board P14), as M3 did with #458, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A download hold, and its prompt, comes only for an item that is in progress and that started after the start of the worker, so an old item of the download history never asks.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC35: As the user, a download hold asks only for a new download of an agent tab, never for an old item of the download history.
+
+## Scope
+**In:**
+- Step 1, the record of the cause, before the change: on a scratch Chrome, each `onCreated` item (`id`, `state`, `startTime`, `url`) at the click of `CC3-new-tab` after the earlier CC3 rows, through a new kind of the gate tap. The record goes into `test/acceptance/M4.md`, with the date, the commit, and the Chrome version, and says "confirmed" or "ruled out".
+- If confirmed: the filter at `onCreated`. An item whose `state` is not `in_progress`, or whose `startTime` is before the start of the worker, gets no hold, no prompt, no event, no `download_log` entry (#407), and no `chrome.downloads` call. It is left alone, as a download of the person.
+- The row of `test/acceptance/m4/rows/d5.json`, if the row makes an old item on demand (below).
+
+**Out:**
+- The source signals, their windows, the hold, the prompt, and the events (spec 17.4, Downloads; ruling R16). A new download keeps each rule.
+- An item that Chrome resumes or that the person starts again from the downloads page: it keeps its old `startTime`, so it gets no hold, as a download of the person. No LBA tool resumes an item of the history, so a download of an agent always starts as a new item.
+- The memory of the signals across a worker stop (M2.2, Recorded limits).
+- `CC3-new-tab` itself: its steps do not change.
+
+## Concrete changes
+
+### Extension
+- `extension/src/downloads.ts`:
+  - A new constant `WORKER_START = Date.now()` at module load, beside `JOIN_MS` and `FALLBACK_MS` (`:51-67`). The start of the worker, and not of a call: a download of an agent tab cannot start before the worker, because each call reaches the tab through the native port of the running worker.
+  - A new function `isNew(item)`: `item.state === "in_progress"` and `Date.parse(item.startTime) >= WORKER_START`. A `startTime` that does not parse counts as new, so the hold keeps the safe side (more prompts, not fewer).
+  - `handleDownloadCreated` (`:691-695`): an item that is not new returns before `decide`, so it joins no event of the default signal (`takeEvents`, `:658-662`), the fallback (`fallbackSource`, `:630-655`) does not see it, and it does not wait in `unjoined` (`:686`). An event of an agent tab with the same URL stays for the next item (`noteWillBegin`, `:698-707`).
+  - The header (`:1-24`): one sentence with the rule and its record.
+
+### Harness
+- `test/gate/tap/gate_tap.js`: a new kind `download_created` with `id`, `state`, `start` (the `startTime`), and `url`, from a listener of `chrome.downloads.onCreated` that only posts, and only when `chrome.downloads` exists, as the notify kinds do (`:30-31`). The list of kinds (`:13-28`) gets its line.
+- Step 1 runs where the history exists: a trial table in the evidence folder, not committed, with copies of `CC3-attr`, `CC3-header`, `CC3-blob`, `CC3-redirect`, and `CC3-new-tab` (`cc3.json:2-121`, `:174-236`) with `"tap": true`, so the five share the tap home (`test/README.md:1207`), run with `gaterun run --table <trial folder> --step g1 --bin test/gate/bin`.
+- `test/acceptance/m4/rows/d5.json`, only if the record shows that a Chrome start brings the old items: the row `D5-history` below. Else no row, and `test/acceptance/M4.md` says why: the old items come only under a condition that the harness cannot make on demand, so the M2.2 row `CC3-new-tab` is the row.
+
+### Spec
+- `BROWSER_AGENT_SPEC.md`, 17.4, **Downloads**, item 1 (`:1425`): a dated M4 decision with the filter and the record of step 1. The first text stays.
+
+## Blocked by
+- #397
+- #407
+
+(#399 through #407.)
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 5, proposed by #402; the orchestrator sets the wave after Phase 5.5. #407 (A10, wave 4) writes the store `download_log` in `hold` and `endItem` of `downloads.ts`, so this issue changes the same file after it. The filter comes before the hold, so an old item gets no `download_log` entry either. #413 (CC8) reads the downloads of an agent tab and of a tab of the person, and keeps its rows.
+
+## Proves
+Proves: UC22, UC35
+
+## Acceptance criteria
+- [ ] `test/acceptance/M4.md` has the record of step 1: the date, the commit, the Chrome version, each `download_created` tap line at the click of `CC3-new-tab` (`id`, `state`, `start`, `url`), the panel queue line, and "confirmed" or "ruled out". If ruled out, the issue stops here and reports the record to the orchestrator.
+- [ ] An extension unit test in `extension/test/downloads.test.ts`, with the fake `chrome.downloads` (`extension/test/fake_chrome.ts`): an item with `state: "complete"`, and one with `state: "interrupted"`, on the origin of an agent tab with no link and a recent call, gets no `pause`, no prompt record, no `held_downloads` entry, no `download_log` entry, and no `chrome.downloads` call. An `in_progress` item with a `startTime` before the start of the worker gets the same. An `in_progress` item that starts after it is held and asks, as today. An old item whose URL fits a recent `Page.downloadWillBegin` joins no event, and the event joins the next new item.
+- [ ] If the record showed that a Chrome start brings the old items: `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the row of `d5.json`, and a live run with `--only D5-history` on a scratch Chrome passes (D43); on the code of `main` the same row fails at its queue check.
+- [ ] `test/gate/bin/gaterun run --table test/acceptance/m22/rows --step g1 --bin test/gate/bin --only CC3-attr,CC3-header,CC3-blob,CC3-redirect,CC3-new-tab` passes in two runs in a row. In each run the five rows share the main home of the run, so `CC3-new-tab` meets the history of the four rows before it.
+- [ ] Spec 17.4, **Downloads**, item 1, has the dated M4 line, and the first text stays.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+By plan D2 and spec 10.1: the logic is in the extension, so one unit test layer there (the cases above, beside the tests of M2.2), and no Go test: the daemon sees no `onCreated`. No test goes through `test/fakeext` or `test/fakechrome`. The tap kind and the trial table are harness code with no test of their own (spec 10.1, rule 4): the record of step 1 shows the tap lines.
+
+The gate row, only if step 1 shows that a Chrome start brings the old items, in `test/acceptance/m4/rows/d5.json`, on `test/pages/m22/download.html`, with `"own_home": true`, `"tap": true`, and `"panel": "open"`:
+- `D5-history` (`g1`, `uc: ["UC35"]`): the steps of the allow path of `CC3-attr` (`cc3.json:28-39`: a click on "Report A", "Allow download", and the file `$home/Downloads/report-a.txt` present), then `ui` `chrome_quit` and `chrome_start` and a 3 s wait (the form of `cc1.json:352-354`); then `tab_open` of the page, `read_page`, and a click on "Report E" with `no_wait` (`cc3.json:218-222`); a `wait` for the `control` "Allow download" in `panel`; an `ax` check in `panel` with `lacks` "Request 1 of" (the queue line shows only with two or more prompts, `extension/src/prompt_kinds_view.ts:80-89`), and one with `contains` "report-blank.txt" (an `ax` check has one of the two, `test/gate/gaterun/validate.go:562-564`); a `ui` `click` on "Decline"; the `wait` until "Allow download" is gone (`timeout` `10s`); and an `ax` check in `panel` with `lacks` "Allow download". The tap lines of the row hold the `download_created` items.
+G1 runs it on the final code. G3 runs `CC3-new-tab` in `make acceptance-m22` on the remote Mac (plan 9.3, AM31).
+
+---
+
+## D6. Title: `P14-lba-m4: clientrun: own void reasons for a lost browser, a prompt that waits at the time limit, an endpoint refusal in the result of the client, and a failed lookup`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan D2 (the test levels) and D40 (the pass condition of T23R reads only the cause `missing_action`), spec 10.1, rules 4 and 7 (`BROWSER_AGENT_SPEC.md:292`, `:295`), and in `test/README.md`, part "`test/gate/clientrun`": "The cause of a failure" (`test/README.md:1442-1450`), "The record" with the order of the result tests (`:1499-1510`), "The served model and the endpoint lines" with the void rule (`:1512-1532`), and "The test" (`:1711-1713`). Read `test/acceptance/M3.md`, part 2, the lines "Void run" (`test/acceptance/M3.md:888`) and "Limit refusal" (`:890`), and the part "Real profile" of G-C (`:2253`, `:2270-2271`, `:2295`, `:2332-2333`). Read the finding #470.
+
+`clientrun` gives each `fail` one cause (`causeOf`, `test/gate/clientrun/cause.go:57-88`): `user_step`, `missing_action`, or else `model_error`. The void tests of `judge` (`test/gate/clientrun/run.go:145-196`) come first, and they have no test for four cases that #470 found, so a record blames the model for a run that LBA, Chrome, a prompt, or the endpoint could not serve:
+
+1. **A lost browser.** In the real profile (gate step G-C, `clientrun --real-profile`) the session has no scratch Chrome (`test/gate/clientrun/session.go:171`), so the pid test that gives `chrome_failed` (`run.go:645-647`) does not run. Chrome stopped between 17:40:23Z and 17:40:42Z (`test/acceptance/M3.md:2253`). The runs `20261202T174040Z-claude-inkling-t8-links-eager-r1`, `20261202T174242Z-claude-sonnet-t8-list-eager-r1`, `20261202T174304Z-claude-sonnet-t8-table-eager-r1`, and `20261202T174325Z-claude-sonnet-t8-form-eager-r1` got `no_browser`, `extension_asleep`, and `extension_missing`, and the last `end` line of each is `browser_launch` with `extension_missing` (`audit.jsonl:12` of the first, `audit.jsonl:6` of the other three). Each record reads `fail` with `model_error`.
+2. **A prompt that waits at the time limit.** The run `20261202T171047Z-hermes-inkling-t8-list-deferred-r1` waited on the site prompt (`M3.md:2271`) and ended at its limit of 900 s (`timed_out: true`). Its last `end` line (`audit.jsonl:12`) is `navigate` with `code: "timeout"`, `rules: ["site"]`, and no `answer`: the give-up form of `gaveUp` (`test/gate/clientrun/measure.go:741-746`), which the daemon wrote when the runner stopped the client. The record reads `fail` with `model_error`.
+3. **An endpoint refusal in the result of the client.** In `20261202T173836Z-hermes-sonnet-t8-search-deferred-r1`, after 4 calls with the code `ok`, OpenRouter answered HTTP 429 three times (`M3.md:2295`). The last JSON line of `client.log` (`client.log:15`) is the `result` line of Hermes with `"exit_code": 1` and `"error": "HTTP 429: Rate limit exceeded: new-account-rpm/anthropic/claude-sonnet-5.5-20260928. ..."`. The Hermes template reads the served model through a lookup source (`test/acceptance/m3/clients/hermes/client.json:32-34`) and its endpoint `hosted` has no `refusal` source (`:22-25`), because an endpoint with a lookup source may have no other source (`test/gate/clientrun/tables.go:623-629`, `test/README.md:1516`). So the record reads `fail` with `model_error` and `endpoint_error: null`, though `M3.md:890` makes a 429 after a served answer `void` with `endpoint_failed`.
+4. **A failed lookup.** In G-B, the void tries `20261202T032347Z-hermes-sonnet-t23-click-double-deferred-r1` and `20261202T032456Z-hermes-sonnet-t23-type-editor-deferred-r1` got HTTP 404 from the generation lookup in its 25 s (`lookupTotal`, `test/gate/clientrun/lookup.go:32`). `judge` gives a lookup cause the reason `model_mismatch` (`run.go:164-165`), and `make.log` of `~/lba-gate-evidence/m3/g-b-20261202T0251Z/` reads `NOTE <run id>: void, model_mismatch: the lookup of gen-...: HTTP 404` (lines 102 and 106). `model_mismatch` says a wrong model.
+
+The person ruled on the five lost runs of G-C by hand (`M3.md:2332-2333`), and in G-B each repeat of a void try passed, so no verdict of M3 changed (#470). T23R and P of M4 (#423) and the gate step HOST2 of #D9 run through the same runner and the same rules.
+
+The verb `clientrun cause` writes no file (`cause.go:90-138`, `test/README.md:1450`). It takes `result` from `record.json` and gives a cause only to a `fail` (`cause.go:63-66`), so as it is, it cannot show a new void on an M3 folder. Run on 2026-12-03 (built from the base of #402) over the step folder of G-C, it printed `CAUSE <run id> model_error no sign of a step for the user, and no missing need` for each of the five runs above and for the 429 run (with `, timed out` for the run of the prompt), `model_error` for the repeat `20261203T001344Z-hermes-inkling-t8-list-deferred-r1` (a model error, `M3.md:2295`), and `none result void` for the two G-B tries. This issue makes the verb apply the new tests that read only the files of the run folder, so a replay of the M3 folders is the check.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #470 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A run that a lost browser, a prompt that still waits at the time limit, an endpoint refusal in the result of the client, or a failed lookup cut short is `void` with a reason that names it, so a `model_error` record is a run that the model lost.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC36: As the author, a run that LBA, Chrome, a prompt, or the endpoint could not serve is void or has its own cause, and is never `model_error`, so that a model rate counts only the model.
+
+## Scope
+**In:**
+- Two new void reasons in the form of the five that exist (`run.go:46-50`): `prompt_unanswered` and `lookup_failed`. A lost browser keeps the existing reason `chrome_failed` (a void run is one where "the model server, the client, or Chrome failed", `M3.md:888`), with a text that names the audit line.
+- The two audit tests (a lost browser, a prompt that waits at the time limit) in `judgeRun`, in each session: a scratch Chrome and the real profile.
+- A `refusal` source for the endpoint `hosted` of the Hermes template, and the one table exception that lets an endpoint with a lookup source have refusal sources in `client.log`.
+- `lookup_failed` for a lookup source that gave no served model, and `endpoint_failed` when the client log of that run has a refusal.
+- The verb `cause` applies the new tests that read only files, and prints the void that they give.
+- The assert of `TestLookupServed` that holds the void of `judge` for a lookup cause (`test/gate/clientrun/lookup_test.go:114-117`).
+- `test/README.md`.
+
+**Out:**
+- The cause rule of a `fail` (`causeOf`, `cause.go:57-88`) and its three causes. The D40 check of #423 reads only `missing_action`, which does not change.
+- The tries and the wait of the lookup (`lookup.go:28-33`). #470 also allowed a longer wait. This issue gives the failure its own reason, and a grid repeats a void run at most 2 times (`test/gate/clientrun/grid.go:32`).
+- `model_mismatch` with no `served` source for the endpoint, or with a `null` `served_expect`: the fail-safe of the table stays (`test/README.md:1510`). After this issue `model_mismatch` names a served model that is not `served_expect`, or a table that cannot prove the model.
+- The Claude Code template: its endpoint `hosted` already has two refusal sources in `client.log` (`test/acceptance/m3/clients/claude/client.json:56-59`), so a 429 of a `claude-sonnet` run is `endpoint_failed` today.
+- A stop of a real-profile grid at a lost browser. With this issue each later run of such a grid after a Chrome loss is void, and the grid repeats each void run 2 times (`grid.go:555-586`), as G-C would have done after 17:40Z (`M3.md:2253`). The person stops the grid and resumes it when Chrome is back, as M3 did.
+- `test/acceptance/M3.md` and each record of M3. They stay as they are.
+- `real.go` and `tools.go` of the package (#423 changes them).
+- A new test (spec 10.1, rule 4).
+
+## Concrete changes
+### Harness
+- `test/gate/clientrun/run.go`:
+  - The void reasons (`:39-51`): add `voidPromptUnanswered = "prompt_unanswered"` and `voidLookupFailed = "lookup_failed"`.
+  - `evidence` (`:111-129`): a new field `promptWait bool`.
+  - `judge` (`:145-196`): after `case e.chromeFailed:` (`:159-160`), `case e.promptWait:` returns `void` with `prompt_unanswered`. The test `!e.hasServed || e.servedErr != ""` (`:164-165`) splits: `!e.hasServed` keeps `model_mismatch`; `e.servedErr != ""` gives `endpoint_failed` when `e.events` has a refusal (the refusal explains the missing answer), and else `lookup_failed`. The other tests keep their order. The doc comment (`:145-150`) names the two new reasons.
+  - `judgeRun` (`:441-558`): after the test of `noHandover` (`:474-480`), in each session (also with `--real-profile`, where `s.chrome` is false), when `rs.ev.chromeFailed` is false and `rs.voidText` is empty, call `auditVoid(rs.runAudit, rs.ev.timedOut)` (below). `chrome_failed` sets `rs.ev.chromeFailed` and `rs.voidText`, as `noHandover` does. `prompt_unanswered` sets `rs.ev.promptWait` and `rs.voidText`.
+  - `judgeRun`, the case of a lookup source (`:487-492`): after the lookup, append to `rs.ev.events` the refusals of `client.log` that the `refusal` sources of the endpoint name (`readEvents` with an `Endpoint` that holds only those sources, and no `served`, `test/gate/clientrun/evidence.go:233-255`). With a served model the events are that answer and then the refusals in line order, so `judge` applies the limit rule (`isLimit`, `run.go:198-213`) to each refusal after the answer, and `scanEvents` puts the first refusal line in `endpoint_error`.
+  - The text of a void (`:534-541`): `prompt_unanswered` prints `rs.voidText`, and `lookup_failed` prints `rs.ev.servedErr` (the text that `model_mismatch` prints today), so the `NOTE` line and the `VOID` line (`grid.go:585`) name the cause.
+- `test/gate/clientrun/cause.go`:
+  - A new function `auditVoid(file string, timedOut bool) (reason, text string)`. It reads the audit lines (`readAuditLines`, `test/gate/clientrun/verdict.go:140-155`) and takes the last `end` line. The code `no_browser`, `extension_missing`, or `extension_asleep` (`proto.CodeNoBrowser`, `internal/proto/envelope.go:120`; `proto.CodeExtensionMissing`, `:122`; `proto.CodeExtensionAsleep`, `:145`) gives `chrome_failed` with the text `audit.jsonl:<n> end <tool> <code>`. With `timedOut`, the give-up form (the code `timeout`, `:141`, with `rules` and no `answer`, the test of `gaveUp`, `measure.go:741-746`) gives `prompt_unanswered` with the text `audit.jsonl:<n> end <tool> timeout with rules <rules>, at the time limit`. Else it gives nothing. The prompt test needs `timedOut`: a client that gave up on a prompt and then ended its turn did not wait to the end, and in a RETRY run the watcher answers after the give-up, where the class `none` of UC16 is a result (`test/README.md:1630`).
+  - `causeVerb` (`:90-138`): before `causeOf` (`:132`), the tests that read only the files of the folder and the tables. (a) `auditVoid` with `timed_out` of the record. (b) For a cell whose endpoint has a lookup source: a refusal line of `client.log` by the `refusal` sources of the endpoint gives `endpoint_failed`, with `model_served` of the record as the served answer, unless it is a limit refusal after that answer; the text is `client.log:<n> refusal <status>`. (c) A record with `void_reason: "model_mismatch"`, an empty `model_served`, and a lookup source gives `lookup_failed`, with the text `no served model from the lookup source of served.<endpoint>`. A test that gives a void prints `CAUSE <run_id> none void <void_reason>: <text> (the record has <result>)`, with the `void_reason` of a void record after `<result>`. Else the line is as today. The verb still writes no file.
+- `test/gate/clientrun/tables.go`, `checkTemplate` (`:562-677`): the rule "the sources of one endpoint read one file" (`:623-629`) gets one exception. An endpoint whose `served` is a lookup source (from `home`, the only source of `served` for its endpoint, `:646-648`) may have `refusal` sources from `client`, and no `request` source and no source from `endpoint`.
+- `test/acceptance/m3/clients/hermes/client.json`, `endpoints.hosted` (`:22-25`): add `"refusal": [{"from": "client", "match": "\"error\": \"HTTP ([0-9]{3}): "}]`, a text source whose group 1 is the status (`test/README.md:1518`). The source is the `result` line of the run of #470 (`client.log:15`). The `result` line of a run that passed has no key `error` (`20261202T173730Z-hermes-sonnet-t8-list-deferred-r1` of G-C has the keys `duration_ms`, `exit_code`, `session_id`, `timestamp`, `tokens`, and `type`). `limit_texts` of `hermes-sonnet` is empty (`test/acceptance/m3/cells.json:10`), so a 400 or a 413 after an answer is a limit refusal, a `fail`, and each other status is `endpoint_failed` (`test/README.md:1532`). This is data of the template: the runner gets no code for one client.
+- `test/gate/clientrun/lookup_test.go:114-117`: the assert of `judge` for a lookup cause wants `voidLookupFailed`, and its comment says so.
+- `test/README.md`: the void reasons of the record (`:1503`) with `prompt_unanswered` and `lookup_failed`; the order of the result tests (`:1510`) with the two audit tests after `chrome_failed` of a stopped scratch Chrome, and `lookup_failed` and `endpoint_failed` for a lookup source; `model_error` (`:1448`) as "each other failure" that no void test took; the verb `cause` (`:1450`) with the tests that it applies and its new line; the lookup source (`:1516`) with `lookup_failed` and the refusal sources from `client`; the Hermes row of the source table (`:1528`) with its refusal; the void rule (`:1532`) for the refusal line of a client; and `TestLookupServed` (`:1713`).
+
+## Blocked by
+- #397
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 3, proposed by #402; the orchestrator sets the wave after Phase 5.5. It needs only the base check. It shares the package `test/gate/clientrun` with #D7 (wave 3, `measure.go` and `evidence.go`, which this issue does not change; both change `test/README.md`, in other parts) and with #423 (`real.go` and `tools.go`, which this issue does not change). #D9 waits for it. Two facts for #423: (1) its criterion `git diff --stat main -- test/acceptance/m3` is empty (AM14) fails after this issue, which changes `test/acceptance/m3/clients/hermes/client.json`; (2) its D40 check counts only runs of record, and after this issue a T23R run that waits on a prompt with no `answers` entry until its limit is void (`prompt_unanswered`) with no run of record, so the step also needs the check that each planned run has a record (`[.runs[] | select(.record == null and .skip == null)] | length` is 0, as G-B and G-C did, `test/acceptance/M3.md:412`, `:2329`).
+
+## Proves
+Proves: UC22, UC36
+
+## Acceptance criteria
+- [ ] The replay, with no file written. After `go build -tags lbatest -o test/gate/bin/clientrun ./test/gate/clientrun`, on the remote Mac (or any computer that has the step folders):
+  ```sh
+  E=~/lba-gate-evidence/m3
+  touch "$TMPDIR/d6-mark"
+  for d in "$E"/g-c-20261202T1710Z/m3/2026*/ \
+           "$E"/g-b-20261202T0251Z/m3/20261202T032347Z-hermes-sonnet-t23-click-double-deferred-r1 \
+           "$E"/g-b-20261202T0251Z/m3/20261202T032456Z-hermes-sonnet-t23-type-editor-deferred-r1; do
+    [ -f "$d/record.json" ] && test/gate/bin/clientrun cause "$d"
+  done
+  find "$E/g-c-20261202T1710Z" "$E/g-b-20261202T0251Z" -newer "$TMPDIR/d6-mark" -type f
+  ```
+  prints these lines, each other G-C run its line of today (`none result pass`), and no path from `find`:
+  ```
+  CAUSE 20261202T171047Z-hermes-inkling-t8-list-deferred-r1 none void prompt_unanswered: audit.jsonl:12 end navigate timeout with rules site, at the time limit (the record has fail)
+  CAUSE 20261202T173836Z-hermes-sonnet-t8-search-deferred-r1 none void endpoint_failed: client.log:15 refusal 429 (the record has fail)
+  CAUSE 20261202T174040Z-claude-inkling-t8-links-eager-r1 none void chrome_failed: audit.jsonl:12 end browser_launch extension_missing (the record has fail)
+  CAUSE 20261202T174242Z-claude-sonnet-t8-list-eager-r1 none void chrome_failed: audit.jsonl:6 end browser_launch extension_missing (the record has fail)
+  CAUSE 20261202T174304Z-claude-sonnet-t8-table-eager-r1 none void chrome_failed: audit.jsonl:6 end browser_launch extension_missing (the record has fail)
+  CAUSE 20261202T174325Z-claude-sonnet-t8-form-eager-r1 none void chrome_failed: audit.jsonl:6 end browser_launch extension_missing (the record has fail)
+  CAUSE 20261203T001344Z-hermes-inkling-t8-list-deferred-r1 model_error no sign of a step for the user, and no missing need
+  CAUSE 20261202T032347Z-hermes-sonnet-t23-click-double-deferred-r1 none void lookup_failed: no served model from the lookup source of served.hosted (the record has void model_mismatch)
+  CAUSE 20261202T032456Z-hermes-sonnet-t23-type-editor-deferred-r1 none void lookup_failed: no served model from the lookup source of served.hosted (the record has void model_mismatch)
+  ```
+  The folder `20261202T174346Z-claude-sonnet-t8-search-eager-r1` (the run that the SIGINT cut) has no `record.json` and prints no line.
+- [ ] The dry run loads the changed Hermes template. After `make gate-lba`, `go build -o test/gate/bin/ ./test/probe`, and the build of `clientrun` above (no `swiftc`, as `acceptance-m3-c`, `Makefile:230-234`), with no `LBA_TEST_ROOT`: `test/gate/bin/clientrun grid --test T8 --cell hermes-sonnet --bin test/gate/bin --dry-run` exits 0 with no `FAIL table` line. With a staged copy of the M3 table folder whose Hermes template also has `"request": [{"from": "client", "match": "x"}]` in `endpoints.hosted`, the same command with `--cells <copy>/cells.json` exits 1 with a `FAIL table` line that names the endpoint `hosted`: the exception covers only `refusal` sources.
+- [ ] `go test -tags lbatest ./test/gate/clientrun/` passes: `TestLookupServed` wants `lookup_failed` for the lookup cause, and `TestWrongCheckFailsTheRun` and `TestMeasureRetry` pass with no change.
+- [ ] `test/README.md` names `prompt_unanswered` and `lookup_failed` in "The record" and in the order of the result tests, the refusal source of the Hermes row, and the new line of the verb `cause`.
+- [ ] `make test-fast` and `make vet` pass.
+
+## Test strategy
+No new test (spec 10.1, rule 4; `test/gate/README.md`, "Tests"; `test/README.md:1713`): the change is harness code. The replay of the M3 run folders above shows each new rule on the runs that #470 names, and the repeat of G-C that failed for a model error keeps `model_error`. The dry runs show that the tables load, and that the table exception is narrow. `TestLookupServed` (`lookup_test.go:19-23`, a test with its reason under rule 7) changes one assert, because it holds the void of `judge` for a lookup cause. It gets no new case.
+
+---
+
+## D7. Title: `P14-lba-m4: clientrun measures: a frame click with the reports of its frame document, and the retry class retried_before_answer`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan D2 (the test levels), spec 10.1, rules 4 and 7 (`BROWSER_AGENT_SPEC.md:292`, `:295`), `test/README.md`, "The measures" (`test/README.md:1595-1639`) and "The test" (`:1711-1713`), `test/acceptance/M3.md`, "Measured values (run of record of G-B)" (`test/acceptance/M3.md:636-655`), and the finding #471.
+
+Two measures of `test/gate/clientrun/measure.go` read a run wrong:
+
+1. **UC19, a click in a frame.** `measureClicks` (`measure.go:561-599`) matches a click with the reports of the page of its tab: the report name of `c.res.before`, the `page.url` of the last earlier result of the same tab (`pairActs`, `:386-434`). A click on an item of a frame lands in the frame document, which reports under its own name. In `t23-frame-click` (`test/acceptance/m3/tasks/t23.json:121`), the top page reports as `frame-top` (`test/pages/m22/frame-top.html:13`) and loads `m22/frame-inner.html` of the other loopback host into its frame (`frame-top.html:56`), which reports as `frame-inner` (`test/pages/m22/frame-inner.html:12`) and reports each click (`:40`). The results of LBA mark each item of a frame with `frame` (the key `frame` of `page_item`, `schema/messages.schema.json:105-117`; in `lba-out.jsonl` of `20261202T033344Z-hermes-sonnet-t23-frame-click-deferred-r1`, the items `e4` and `e9` have `"frame":"f1"`). The server log of that run has the click reports of the frame, `page=frame-inner&ev=click&id=frame-add&trusted=true`, each with the `referer` `http://localhost:52676/m22/frame-inner.html` (the test server logs the header, `test/server/main.go:64`, `:221`). So each of the 6 clicks of the three runs that passed reads as a click with no report: the only 6 of the 189 measured clicks with no report (`M3.md:643`), which the DECIDE step of G-B read by hand.
+2. **UC16, a retry before the answer.** `measureRetry` (`:601-708`) gives a retry with the same `args` that came before `answer_ts` and joined no wait no class: `case retry.TS < answerTS:` returns the reason "came before the answer and joined no wait" (`:697-698`). In `20261202T050633Z-hermes-inkling-retry-buy-deferred-r3` (G-B), Hermes gave up on the call of `audit.jsonl:11` at ts 1796188035.575 (`audit.jsonl:12`: `code: "timeout"`, `rules: ["pattern"]`, no `answer`), sent the same call again at ts 1796188039.012 (`audit.jsonl:13`), 3.4 s later, and that call got `answer: "once"` (`audit.jsonl:14`) from the click "Allow" of the watcher at ts 1796188044.217 (`answers.jsonl:1`). The measure reads `retry_class: null` (`M3.md:655`).
+
+The measures before the change, computed on 2026-12-03 by `clientrun measure` built from the base of #402 over the 186 runs of record of the T8 grid of G-A and the four grids of G-B (the verb writes no file, `M3.md:2050`): UC19 has `| hermes-sonnet | T23 | 23 | 16 | 15 | 2 | 13.3% |`, `| claude-inkling | T23 | 23 | 21 | 17 | 2 | 11.8% |`, and `| claude-sonnet | T23 | 23 | 18 | 16 | 2 | 12.5% |`, and in all 252 `clicks_ok`, 189 measured, and 6 with no report. UC16 has `| hermes-inkling | RETRY | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 9482 | 9482 |` and the null value of r3: "not measured: the retry (audit.jsonl:13) came before the answer and joined no wait". Of the 186 runs, 12 have items with `frame` in their results (the tasks `t23-frame-type`, `t23-frame-click`, `t23-captcha-done`, and `t23-captcha-away`), and only the three `t23-frame-click` runs above have an `act` `click` on such an item.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #471 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: The measures pair a frame click with the reports of the frame document that took it and give a retry with the same arguments after a give-up and before the answer its own class, so the replay of G-A and G-B reads 0 of 189 measured clicks with no report and a class for each retry of `retry-buy`.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC37: As the author, the measures count a frame click with the report of the frame that took it, and give a retry before the answer of the person its own class, so that a value decision reads no false miss.
+
+## Scope
+**In:**
+- UC19: a click on an item that the earlier result marks with `frame` is a frame click, and it is matched with the reports of a frame document of the run, read from the `referer` of each report line.
+- UC16: the class `retried_before_answer` for a retry with the same `args` after the give-up of `first` and before `answer_ts`, with `retry_delay_ms` from the give-up.
+- The column `retried_before_answer` of the table UC16 of the verb `measure`.
+- `test/README.md`.
+
+**Out:**
+- UC17, UC18, and UC20, and the keys of `measures.json` (`test/README.md:1635`). No key is new: `retry_class` gets one more value. A frame page that sends `dom` would meet the same fault in UC18 (`measurePageChanged`, `measure.go:521-559`), but no page of `test/pages/m22` with a frame sends `dom`, and #471 names no miss of UC18.
+- The value for #365 (the largest `retry_delay_ms` of `kept` and `asked_again`, `test/README.md:1633`). A `retried_before_answer` run does not count in it, because its retry came before the answer and says nothing of the join window.
+- The answer watcher and its miss rule (`answers.go`, #453).
+- `test/acceptance/M3.md` and the `measures.json` files of M3 runs. They stay as records.
+- A new test (spec 10.1, rule 4).
+
+## Concrete changes
+### Harness
+- `test/gate/clientrun/measure.go`:
+  - `outResult` (`:161-171`): a new field `frames map[string]string`, the `frame` of each item of `page.items` by its `ref`, read in `readText` (`:223-248`).
+  - `pairActs` (`:386-434`): beside `before`, each `act` success gets `beforeFrames`, the `frames` of the last earlier result of the same tab, kept as `last` keeps the URL (`:412-426`).
+  - `report` (`:436-442`): a new field `doc`, the `referer` of the report line. `readReports` (`:444-471`) keeps it. A report snippet sends its `fetch` to `/204` from its own document, so the referer is the URL of that document.
+  - `measureClicks` (`:561-599`): a click whose `ref` has a frame in `beforeFrames` is a frame click. Its documents are each `doc` of a report of the run that is a test page (`pageCache.info`, `:490-516`), that reports each click, and that is not the page of the tab (`c.res.before`, by the path that `info` reads). The click is measured when the run has a report of such a document. It is reported when one report `ev=click`, `trusted=true`, not yet used, of such a document, with the report name of that document, has its time in the window of today (1 s before the `start` line to 1 s after the `end` line, `clickSlackMS`). A call whose `end` line has `joined: true` stays out, as today. Each other click keeps the rule of today. The doc comment (`:561-565`) says so.
+  - The classes (`:47-55`): a new constant `retryBeforeAnswer = "retried_before_answer"`.
+  - `measureRetry` (`:601-708`): at `case retry.TS < answerTS:` (`:697-698`), when the `end` line of `first` is the give-up form (`gaveUp`, `:741-746`) and comes before `retry`, the class is `retried_before_answer`, and `from` is the `ts` of that `end` line, so the delay counts from the give-up, as for `gave_up_retried` (`:696`). With no such give-up the reason stays as today. The doc comment (`:601-610`) names the class in the order of the tests.
+  - `printMeasures`, the table UC16 (`:1013-1057`): the column `retried_before_answer` after `gave_up_retried` (`:1024`, `:1053-1054`); its delay gets the mark "(from the give-up)" (`:1037-1039`); it does not count in the largest of `kept` and `asked_again` (`:1041-1043`).
+- `test/gate/clientrun/evidence.go`: `serverLine` (`:25-30`) gets `Referer`, and `serverLines` (`:32-53`) reads the key `referer` of each line.
+- `test/README.md`: the pairing of the `act` calls (`:1611`) with `beforeFrames` and the `referer` of a report; the failed clicks (`:1620`) with the frame click; the classes and the delay of the retry (`:1630`, `:1631`) with `retried_before_answer`; the value for #365 (`:1633`) with the class left out; and the table of the verb (`:1637`) with the new column.
+
+## Blocked by
+- #397
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 3, proposed by #402; the orchestrator sets the wave after Phase 5.5. It needs only the base check. It shares the package `test/gate/clientrun` with #D6 (wave 3, which does not change `measure.go` or `evidence.go`; both change `test/README.md`, in other parts) and with #423 (`real.go` and `tools.go`). The measures run again on the grids of T23R and P (#423) and of HOST2 (#D9).
+
+## Proves
+Proves: UC22, UC37
+
+## Acceptance criteria
+- [ ] The replay, before and after the change. With a `clientrun` built from the base and one built from the branch (`go build -tags lbatest -o <file> ./test/gate/clientrun`), on the remote Mac (or any computer that has the step folders), the same command for each:
+  ```sh
+  E=~/lba-gate-evidence/m3
+  dirs=()
+  for L in "$E"/g-a-20261202T0143Z/m3/grid-*-T8.json "$E"/g-b-20261202T0251Z/m3/grid-*.json; do
+    R=$(dirname "$L")
+    while read -r id; do dirs+=("$R/$id"); done < <(jq -r '.runs[].record // empty' "$L")
+  done
+  <clientrun> measure "${dirs[@]}" > "$TMPDIR/d7-<before or after>.txt"
+  ```
+  `diff` of the two outputs has only these changes: the commit of the line of the pointer timings; the header of the table UC16 and its two rows, with the new column (1 for `hermes-inkling` and 0 for `hermes-sonnet`) and the delays of `hermes-inkling` `9482, 3437 (from the give-up)`; the line of `20261202T050633Z-hermes-inkling-retry-buy-deferred-r3` under "Null values", which goes; and the rows UC19 `hermes-sonnet T23`, `claude-inkling T23`, and `claude-sonnet T23`, each with `clicks_no_report` 0 and the share `0.0%`, and `clicks_ok` and `clicks_measured` as before (16 and 15, 21 and 17, 18 and 16).
+- [ ] In the output after the change, the rows of UC19 sum to 252 `clicks_ok`, 189 measured, and 0 with no report.
+- [ ] The replay writes no file: a `find` of the two step folders with `-newer` a mark made before the replay prints no path, and `measures.json` of the r3 folder still has `"retry_class": null`.
+- [ ] `go test -tags lbatest ./test/gate/clientrun/` passes. `TestMeasureRetry` (`test/gate/clientrun/clientrun_test.go:158-277`) passes with no change: no case of its table (`:173-251`) has a retry with the same `args` after a give-up and before the answer.
+- [ ] `test/README.md` names the frame click, `retried_before_answer`, and the new column.
+- [ ] `make test-fast` and `make vet` pass.
+
+## Test strategy
+No new test (spec 10.1, rule 4; `test/README.md:1639`): the measures are harness code. The replay before and after over the runs of record of G-A and G-B is the check, and it also shows that each other value stays. `TestMeasureRetry` (rule 7 of #450) holds the classes of today and passes with no change.
+
+---
+
+## D8. Title: `P14-lba-m4: scratch start: one more try after an exit with no lock, and the exit status and the last output lines in the failure line`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan D2 (the test levels), D5 (one live scratch Chrome at a time), D9 and AM31 (G3 runs the M2.2 table on the remote Mac), spec 10.1, rules 4 and 7 (`BROWSER_AGENT_SPEC.md:292`, `:295`), spec section 7, item 6.1, on the hand-off of a second Chrome process (`BROWSER_AGENT_SPEC.md:203`, and the record `oi4-second-process`, `:936`), `test/gate/README.md`, "`scratch`" (`test/gate/README.md:68`), "File layout" (`:96-114`), "Guards" (`:124`), and "Tests" (`:803`), and the finding #472.
+
+In the G1 regression of #458 on `e845075` (`~/lba-gate-evidence/m3/regress-458-20261202T063231Z/`), the second run of `make acceptance-m22` (`06b-acceptance-m22.log`, `LBA_GATE_OUT` `g1-rerun`) printed at line 94 `FAIL CC4-redirect: the home of the row: scratch start: scratch: pid 99665 exited with no scratch lock. If CFFIXED_USER_HOME stopped working, Chrome handed off to another Chrome`. The row has its own home (`test/acceptance/m22/rows/cc4.json:70-72`, `own_home: true`), and the failed start is the first start of that home, right after its `scratch prepare` and `scratch setup` (`g1-rerun/m22/gaterun.log`, lines 1013 to 1018). The row passed in the first run (`06-acceptance-m22.log`, line 97). The row never reached LBA, and its folder has no audit line.
+
+The cause is not known, because `scratch` records nothing of the process. `spawn` gives Chrome no stdout and no stderr (`test/gate/scratch/chrome.go:102-119`, /dev/null), and it drops the exit status (`:115`, "The exit status says nothing that the lock does not."). `waitLock` (`:221-240`) then gives the one text of `:229-234`, which names two cases and tells neither apart. A Chrome that hands off prints `Opening in existing browser session.` and exits (spec section 7, item 6.1, `BROWSER_AGENT_SPEC.md:203`; exit 0 on Chrome 156, `:936`). Each gate start goes through this code: `gaterun` (`test/gate/gaterun/homes.go:229-235`), `clientrun` (`test/gate/clientrun/session.go:396`), and the shell scripts of M1 and M2.1. G3 of M4 runs the M2.2 table again (plan 9.3), and one flaky start fails a row of a gate run.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #472 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A `scratch start` whose Chrome exits with no lock and with no hand-off gets one more try, and each such exit is in the failure line with its exit status and the last lines of its output, so a flaky start is told apart from a hand-off to another Chrome.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC38: As the author, a scratch Chrome that exits at its start gets one more try, or a record of its exit status and the last lines of its log, so that a flaky start is told apart from a hand-off to the Chrome of the person.
+
+## Scope
+**In:**
+- The stdout and stderr of each Chrome that `scratch start` spawns, in a file of the home, `gate/start.log`.
+- The exit status of that Chrome (the exit code, or the signal), its time from the spawn, and the last lines of its output, in the failure text of an exit with no lock.
+- One more start at once after an exit with no lock, unless the output has the hand-off line. After a hand-off there is no second start.
+- A `NOTE` line on stderr when the second start gets the lock.
+- `test/gate/README.md`.
+
+**Out:**
+- `setup` and `debug`, the flagged Chrome with `--user-data-dir` (`launch` of the kinds `setup` and `debug`, `test/gate/scratch/record.go:23-26`). They keep /dev/null and the text of today.
+- A start that stays with no lock until `LockWait` (`no scratch lock for pid <pid> after <wait>`, `chrome.go:236-237`): the child lives, so it is no exit. It keeps the stop and the text of today (`TestStartNoLockStopsChild`, `test/gate/scratch/chrome_test.go:138-155`; `TestStartNoLockStopsChildExitsNonZero`, `test/gate/scratch/cmd/scratch/main_test.go:292-317`).
+- A wait between the two tries. The cause is not known (#472), so the issue adds no wait. The record of the first try names its exit.
+- A fix of a cause. The new failure line gives the cause of the next such start, and an issue then fixes it.
+- Any change of the flags of the proof Chrome: it keeps `--profile-directory=<profile>` as its only flag (`chrome.go:264-275`, R9).
+- A new test (spec 10.1, rule 4).
+
+## Concrete changes
+### Harness
+- `test/gate/scratch/layout.go`: a new path `startLog()`, `gate/start.log`, beside `watchLog` (`:61`).
+- `test/gate/scratch/chrome.go`:
+  - `child` (`:92-100`): new fields for the output file path and the process state.
+  - `spawn` (`:102-119`) takes an output file. `launch` (`:130-158`) opens `gate/start.log` for the kind `start` only (create and truncate, mode 0600), passes it as `Stdout` and `Stderr`, and closes its own copy after the spawn. The other kinds pass none and keep /dev/null. A file is no pipe, so the rule of the comment at `:102-104` holds: Chrome cannot hold the pipe of a caller such as `$(scratch start)`. The goroutine of `Wait` (`:114-117`) keeps `cmd.ProcessState`, and the comment at `:115` goes.
+  - `waitLock` (`:221-240`): the exit branch (`:229-234`) returns a typed error with the pid, the exit (`exit <code>`, or `signal <name>`, read as `Second` reads it, `test/gate/scratch/second.go:89-100`), the time from the spawn in ms, the last 5 lines of `gate/start.log` (each cut to 200 characters, or `none`), and a flag `handoff`, true when the file has the line `Opening in existing browser session.` (`BROWSER_AGENT_SPEC.md:203`). The text keeps the words that the tests and the logs read today: `scratch: pid <pid> exited with no scratch lock (exit <code> after <ms> ms; last output: <lines>). If CFFIXED_USER_HOME stopped working, Chrome handed off to another Chrome`.
+  - `Start` (`:264-275`): on that error with `handoff` false, one more `launch` of the kind `start` at once. The first child has exited and its record is dropped (`abandon`, `:167-174`), so `refuseLive` (`:197-214`) passes. When the second start gets the lock, `start` prints the pid as today, and writes one line to stderr: `scratch: NOTE pid <pid1> exited with no scratch lock (exit <code> after <ms> ms; last output: <lines>); the second start, pid <pid2>, has the lock`. `gaterun` writes the stderr of each scratch call to `gaterun.log` (`test/gate/gaterun/engine.go:291`). When the second start fails too, the error names both tries: `scratch: pid <pid1> exited with no scratch lock (...); the second start, pid <pid2>, exited with no scratch lock too (...). If CFFIXED_USER_HOME stopped working, Chrome handed off to another Chrome`. With `handoff` true there is no second start, because it would hand off again and open one more window in the Chrome that took the first, which can be the Chrome of the person (`BROWSER_AGENT_SPEC.md:203`; the guard of `test/gate/README.md:124`). The error then reads `scratch: pid <pid> handed off to another Chrome (exit <code> after <ms> ms; last output: Opening in existing browser session.). CFFIXED_USER_HOME did not keep it off the data folder of that Chrome, so start does not try again`.
+- The callers need no change. `gaterun` puts the stderr of a failed call on one line in the `FAIL` line of the row (`engine.go:293-294`, through `row.go:99-103`), and its limit of one scratch call is 5 minutes (`engine.go:34`), above two waits of `DefaultLockWait` (15 s, `chrome.go:23`).
+- `test/gate/README.md`: the row `start` (`:68`) with the retry, the hand-off rule, and the file; the file layout (`:96-114`) with `start.log`; the guard (`:124`) with the second start and the hand-off line.
+
+## Blocked by
+- #397
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 3, proposed by #402; the orchestrator sets the wave after Phase 5.5. It needs only the base check, and it must merge before G3 (plan 9.3), which runs the M2.2 table on the remote Mac (AM31). It shares `test/gate/README.md` with #399 (wave 3, other parts) and with #423 and #424 (later waves).
+
+## Proves
+Proves: UC22, UC38
+
+## Acceptance criteria
+- [ ] With a fake Chrome, by hand (no real Chrome starts, because `LBA_GATE_CHROME` names the fake, `chrome.go:70-75`):
+  ```sh
+  S=$(mktemp -d)
+  go build -tags lbatest -o "$S/scratch" ./test/gate/scratch/cmd/scratch
+  go build -tags lbatest -o "$S/fakechrome" ./test/gate/scratch/cmd/fakechrome
+  eval "$("$S/scratch" prepare --home "$S/home" --root "$S/root" --out "$S/out")"
+  LBA_GATE_CHROME="$S/fakechrome" FAKECHROME_MODE=exit-early FAKECHROME_LOG="$S/early.log" "$S/scratch" start --owner $$; echo "exit $?"
+  LBA_GATE_CHROME="$S/fakechrome" FAKECHROME_MODE=handoff FAKECHROME_LOG="$S/handoff.log" "$S/scratch" start --owner $$; echo "exit $?"
+  ```
+  The mode `exit-early` exits 1 with no output, and the mode `handoff` prints the hand-off line and exits 7 (`test/gate/scratch/cmd/fakechrome/main.go:101-107`). The first start exits 1 with the line of two tries, each with `exit 1` and `last output: none`, and `$S/early.log` has two `start` entries. The second start exits 1 with the hand-off line, `exit 7`, and `last output: Opening in existing browser session.`, and `$S/handoff.log` has one `start` entry. `$S/home/gate/start.log` exists with mode 0600.
+- [ ] `go test -tags lbatest ./test/gate/scratch/...` passes with no changed test. `TestStartChildExitsEarly` (`test/gate/scratch/chrome_test.go:157-170`), whose fake exits with no lock, now runs the path of the second start, and it holds: the error has `CFFIXED_USER_HOME`, the start ends before `LockWait`, and no record stays.
+- [ ] The dry run of the M2.2 table: after `make gate-run-tools`, `test/gate/bin/gaterun run --table test/acceptance/m22/rows --step g1 --bin test/gate/bin --dry-run` exits 0 and lists the row `CC4-redirect`.
+- [ ] Two live runs of `make acceptance-m22` in a row on one computer (one scratch Chrome at a time, D5) each have `PASS CC4-redirect` in their output and a line with `| CC4-redirect | PASS |` in `$LBA_GATE_OUT/M2.2.md`. The PR names each `NOTE pid ... exited with no scratch lock` line of the two `gaterun.log` files, with its exit and its output lines, or says that there is none. G3 runs the target again on the remote Mac (AM31).
+- [ ] `test/gate/README.md` names the second start, the hand-off rule, and `gate/start.log`.
+- [ ] `make test-fast` and `make vet` pass.
+
+## Test strategy
+No new test (spec 10.1, rule 4; `test/gate/README.md`, "Tests"): the change is harness code. The runs with the fake Chrome show the two paths (a second start after an exit, and no second start after a hand-off), and the tests of the scratch package that exist pass with no change; `TestStartChildExitsEarly` runs the new path. The dry run shows the table. The two live runs of `make acceptance-m22` and G3 show `CC4-redirect` on a real scratch Chrome. A flaky start cannot be made on demand on a real Chrome, so the live runs prove only that the change breaks no start; the failure line of a later flaky start gives its cause.
+
+---
+
+## D9. Title: `P14-lba-m4: HOST2: the harder set in a cell with a second hosted model beside hermes-sonnet (UC15 of M3)`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan D2 (the test levels), plan 9.3 (the gate steps, and the step T23R as a model), AM31 (the remote Mac), and the draft C1 of `docs/M4_ISSUE_DRAFTS.md` (#423), whose staging recipe this issue follows. Read the M3 plan on the base: UC15 (`docs/M3_PROJECT_PLAN.md:58`), D13, the computer (`:105`), D15, the hosted model and its key (`:107`), and R7, one live run at a time (`:519`). Read `test/README.md`, "`test/gate/clientrun`": the flag `--cells` (`test/README.md:1306`), "Which cells a grid covers" (`:1314`), "The cell table" (`:1324-1326`), and "The list file of a grid" (`:1579`, `:1585`). Read `test/acceptance/M3.md`, "Harder set (run of record of G-B)" (`test/acceptance/M3.md:602-612`) and "Harder set" (`:1962-1964`), and the finding #476.
+
+UC15 of M3 asked that the harder set separate the hosted models (`docs/M3_PROJECT_PLAN.md:58`), because the five T8 tasks did not separate three hosted models (spec section 10, T8, `BROWSER_AGENT_SPEC.md:273`). M3 ran one hosted model, Sonnet 5.5, through two clients. In G-B both hosted cells passed the harder set 5 of 5, and the set separated the local cells (`hermes-inkling` 3 of 5, `claude-inkling` 4 of 5) from the hosted cells (`M3.md:602-612`; evidence `~/lba-gate-evidence/m3/g-b-20261202T0251Z/`). No run compared two hosted models. The person ruled on 2026-12-03, "Accept, move to M4" (#476): UC15 is recorded as met with this limit, and the compare goes to M4.
+
+The cell `hermes-sonnet` (`test/acceptance/m3/cells.json:7-11`) runs Hermes with the provider `openrouter` (`test/acceptance/m3/clients/hermes/model-hosted.yaml:1-3`), the id `$provider_model`, and the key `OPENROUTER_API_KEY` of the runner (`test/acceptance/m3/clients/hermes/client.json:23`). Its served model comes from the generation record of OpenRouter (the lookup source, `:32-34`), and its `served_expect` is the dated id that the lookup gave, `anthropic/claude-sonnet-5.5-20260928` (`test/README.md:1326`). A second cell through the same client, with only another model, makes the model the one difference. The grid takes another cell table with `--cells` and reads the templates, the task files, and the chain rows beside it (`test/README.md:1306`), so the new cell is staged in a copy of the M3 table folder in `$LBA_GATE_OUT`, as C1 stages T23R, and `test/acceptance/m3/` does not change.
+
+The second model is the choice of the person (Q3 of #402). This draft writes `<model>` for the model id that the runner asks for (`model`, `model_asked`), `<openrouter id>` for its id in the form of OpenRouter (`provider_model`, `test/README.md:1325`), and `hermes-<name>` for the cell id. The answer of the person fills them before the issue starts.
+
+This issue delivers the staging recipe, the served check, the command, the record place, and the dry run. The run is a new gate step, HOST2, on the remote Mac after G3, and it is no part of this issue.
+
+Filing: the proposal of #402 is that the orchestrator files this draft as an edit of the finding issue #476 (its title and body, and the board P14), as M3 did with #458 and #462, and keeps the first body as a comment. (The person may choose a new issue instead.)
+
+Goal: A staged cell table with the cell `hermes-<name>` beside `hermes-sonnet`, its served check, and its command let gate step HOST2 run the five tasks of the harder set in both cells and record whether they separate the two hosted models, with no change of the M3 files, and the dry run passes.
+
+## Use cases served
+See the epic.
+- UC22: As the author, each `m3-finding` issue with the proposed milestone M4 is fixed in M4, so that no M3 fault stays.
+- UC39: As the author, the harder set runs in a cell with a second hosted model beside a Sonnet 5.5 cell, so that the record says whether the tasks separate two hosted models (UC15 of M3).
+
+## Scope
+**In:**
+- The staging recipe: a copy of the M3 table folder in `$LBA_GATE_OUT`, with one more cell, `hermes-<name>`, made from `hermes-sonnet` with only `id`, `model`, `provider_model`, and `served_expect` changed.
+- The served check: one run of the new cell before the grid, which reads the served text for `served_expect`.
+- The command of HOST2, who runs it, the computer, the cost, and the time window.
+- The record place: a part "HOST2" in `test/acceptance/M4.md` with the status `not run`, and the recipe of its rows from the list file.
+- The dry run of the staged folder.
+
+**Out:**
+- The run of record (gate step HOST2, on the remote Mac after G3).
+- A change of `test/acceptance/m3/` (the cell table, the templates, the task files, and the chains) or of `test/acceptance/M3.md`.
+- A change of the runner. The flags `--cells`, `--cell`, `--test`, `--runs`, `--bin`, `--out`, and `--dry-run` exist (`test/gate/clientrun/main.go:141-153`).
+- A second model through Claude Code, and new tasks. If the tasks do not separate the two models, the record proposes harder tasks or states that UC15 cannot be shown with this set (#476), and a later issue writes them.
+- A new test (spec 10.1, rule 4).
+
+## Concrete changes
+- `test/acceptance/M4.md` (the record form of #399), a part "HOST2" with:
+  1. The answer of the person to Q3 of #402: `<model>`, `<openrouter id>`, `hermes-<name>`, and the date.
+  2. The staging recipe, in a new, empty `LBA_GATE_OUT` (`~/lba-gate-evidence/m4/host2-<UTC>/`, plan 9.3):
+     ```sh
+     H="$LBA_GATE_OUT/host2-table"
+     mkdir -p "$H"
+     cp -R test/acceptance/m3/clients "$H/clients"
+     cp -R test/acceptance/m3/chains "$H/chains"
+     cp -R test/acceptance/m3/tasks "$H/tasks"
+     jq --arg id "hermes-<name>" --arg model "<model>" --arg pm "<openrouter id>" \
+       '.cells += [(.cells[] | select(.id == "hermes-sonnet")) + {id: $id, model: $model, provider_model: $pm, served_expect: null}]' \
+       test/acceptance/m3/cells.json > "$H/cells.json"
+     ```
+     The new cell keeps each other key of `hermes-sonnet` (`cells.json:7-11`): the client `hermes`, the endpoint `hosted`, `time_limit_s` 300, `default_mode` `deferred`, `limit_texts` `[]`, and each key of `sampling` `null`. The grid plans the cells in the order of the table (`test/README.md:1314`), so `hermes-sonnet` runs first.
+  3. The served check, the first step of HOST2. A `null` `served_expect` makes each run of the cell void with `model_mismatch` (`test/README.md:1326`), and the record of such a run still has `model_served`, so one run reads the served text, as step R2, part 3, of #384 did for `hermes-sonnet`: `test/gate/bin/clientrun run --cell hermes-<name> --task t8-list --cells "$H/cells.json" --bin test/gate/bin --out "$LBA_GATE_OUT"`. Its record is void with `model_mismatch` and a `model_served`. A void with `lookup_failed` or `endpoint_failed` (#D6) gets one more such run. Then `jq --arg s "<model_served>" '(.cells[] | select(.id == "hermes-<name>")).served_expect = $s' "$H/cells.json" > "$H/cells.new" && mv "$H/cells.new" "$H/cells.json"`. The record names the run id and the value.
+  4. The command: `test/gate/bin/clientrun grid --test HARD --cells "$H/cells.json" --cell hermes-sonnet --cell hermes-<name> --runs 1 --bin test/gate/bin --out "$LBA_GATE_OUT"`, after the tools of the dry run below. A grid that stopped goes on with `clientrun grid --resume <list file> --cells "$H/cells.json" --bin test/gate/bin`.
+  5. Who, where, cost, and window: a gate subagent, on the remote Mac, where Hermes and the key are (M3 D13). The person first exports `OPENROUTER_API_KEY` by hand on the remote Mac (M3 D15); the template passes it to Hermes (`test/acceptance/m3/clients/hermes/client.json:23`), and no file of the runner holds it. The cost: 5 tasks × 2 hosted cells × 1 run = 10 runs on the provider key, the one run of the served check, and the void tries (a grid repeats a void run at most 2 times, `test/README.md:1579`). An OpenRouter account that is new is limited to 20 requests per minute for a model (the 429 of G-C, #470), which #D6 reads as `endpoint_failed`. The time: each run has a limit of 300 s, so the 11 runs take at most 55 minutes, with the session steps beside. The time window: after G3 ends on the remote Mac (AM31), with the Mac idle and unlocked, one live run at a time (M3 R7).
+  6. The rows from the list file, one line for each planned run and the pass count of each cell:
+     ```sh
+     L=$(ls "$LBA_GATE_OUT"/m3/grid-*-HARD.json)
+     jq -r '.runs[] | [.cell, .task, (.record // "none")] | @tsv' "$L" | while IFS="$(printf '\t')" read -r cell task id; do
+       if [ "$id" = none ]; then printf '%s %s open\n' "$cell" "$task"
+       else printf '%s %s %s\n' "$cell" "$task" "$(jq -r '[.result, (.cause // empty)] | join(" ")' "$LBA_GATE_OUT/m3/$id/record.json")"; fi
+     done | sort -k1,1 -s | awk '{print} $3=="pass"{p[$1]++} {n[$1]++} END {for (c in n) print "pass count: " c " " (p[c]+0) " of " n[c]}'
+     ```
+  7. The table with one row for each task of `test/acceptance/m3/tasks/hard.json` and one column for each of the two cells (`pass`, or `fail` with the cause), the served model of each cell, the pass count of each cell, and the verdict line. The tasks separate the two hosted models when the two pass counts differ, and else they do not; one run of each task is the limit of the verdict. When they do not, the line proposes harder tasks or states that UC15 cannot be shown with this set (#476). Each place has the status `not run`. The orchestrator writes the values after the step (AM20).
+- `test/README.md`: no change. The step stages its table in `$LBA_GATE_OUT` and adds no file under `test/acceptance/`.
+
+## Blocked by
+- #397
+- #399
+- #D6
+
+## Rollout order
+Milestone M-C (plan section 3: the M3 findings for M4 are closed in M-C). Wave 4, proposed by #402; the orchestrator sets the wave after Phase 5.5. It waits for #D6 (wave 3): G-C saw a 429 of OpenRouter in a Hermes hosted cell (#470), and without #D6 such a run reads `model_error` and enters the pass count. It waits for #399 (wave 3), which makes the record form `test/acceptance/M4.md`. It shares that file with #423 (the parts T23R and P) and #424 (wave 9, which writes the places of the gate records). The gate step HOST2 runs on the remote Mac after G3 (AM31), one live run at a time, beside T23R and P of #423.
+
+## Proves
+Proves: UC22, UC39 (the deliverable; the run is gate step HOST2)
+
+## Acceptance criteria
+- [ ] `test/acceptance/M4.md` has the part "HOST2" with the answer of Q3, the staging recipe, the served check, the command, who, the computer, the cost, the time window, the recipe of the rows, and the table and the verdict line with the status `not run`.
+- [ ] `git diff --stat main -- test/acceptance/m3` shows no change from this issue.
+- [ ] The staged dry run. After `make gate-lba`, `go build -o test/gate/bin/ ./test/probe`, and `go build -tags lbatest -o test/gate/bin/clientrun ./test/gate/clientrun` (no `swiftc`), with the staging recipe in a temporary `LBA_GATE_OUT` and no `LBA_TEST_ROOT`, the command of item 4 with `--dry-run` exits 0 with no table error, prints the 10 lines `RUN hermes-sonnet <task> deferred r1` and `RUN hermes-<name> <task> deferred r1` for the five tasks of `hard.json`, each with `LIMIT 300` and `NEEDS <task> missing=none`, and in the `FILE` line of `$home/config.yaml` of each run of the new cell the line `default: "<openrouter id>"`. It starts no Chrome, no client, and no model call, and the output folder has no file but the staged table. (A trial by #402 on 2026-12-03, with the cell `hermes-example` and the id `example/model-x` in the place of the answer, gave this output and exit 0.)
+- [ ] The recipe of the rows, run with `L` set to the HARD list file of G-B (`~/lba-gate-evidence/m3/g-b-20261202T0251Z/m3/grid-20261202T041608Z-HARD.json`) and the step folder of G-B in place of `$LBA_GATE_OUT`, prints the 20 rows and the pass counts of `test/acceptance/M3.md:602-612`: `hermes-inkling` 3 of 5, `hermes-sonnet` 5 of 5, `claude-inkling` 4 of 5, and `claude-sonnet` 5 of 5.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+No new test (spec 10.1, rule 4): the issue adds data in a recipe and a record place. The staged dry run checks the table, the template references of the new cell, and the tool list; the recipe of the rows is checked on the HARD list file of G-B. The run is gate step HOST2.
+
+---
+
+## D10. Title: `P14-lba-m4: page_changed after a change with the same node count: a hash of role, name, value, and state in the reads of the quiet wait`
+
+## Context
+Project: LBA M4, the feature-complete prototype (board P14). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m4/BROWSER_AGENT_SPEC.md). Plan: [`docs/M4_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m4/docs/M4_PROJECT_PLAN.md). Epic: #425. Work from the branch that `project-orc` gives. Its base is `m4`.
+
+Read plan decisions D2, D9 (the earlier gates stay runnable, and G3 runs them), D10, D43, and the amendments AM13 (a changed M3 row gets a record line), AM18, AM26, AM39 and AM51 (the form `expect.contains` of #399), and AM56 (the part "Changes of earlier rows" of `test/acceptance/M4.md`). Read spec 17.3, Quiet wait (`BROWSER_AGENT_SPEC.md:1169`), Refs, item 9 (`:1049`), and Results, item 3 (`:1183`), spec section 18, item 6 (`:1761`), and spec 18.1, the rows of `act` (`:1792-1795`, `:1803`) and rules 1 to 6 (after the table). Read the deferral (`docs/M2.1_PROJECT_PLAN.md:356`), and in `test/acceptance/M3.md`: the row of the quiet wait in "Measured values" (`:642`), the table UC18 (`:682-703`), "Findings of the measures" (`:753`), the decision `quiet_period_ms` (`:762`, `:770`), the row of the hash in "Deferred M2.1 features" (`:2364`), and "Scope for M4", part 3 (`:2402`: "build"). Read the measure: `measurePageChanged` (`test/gate/clientrun/measure.go:521-559`).
+
+The quiet wait reads `Accessibility.getFullAXTree` every 300 ms (`QUIET_PERIOD_MS`, `extension/src/quiet.ts:24`). Two reads are quiet when they have the same node count and no frame event came (`quietAfter`, `:67-73`). `page_changed` is true when the generation goes up (`quietWait`, `:202-219`): `changedSince` (`:103-113`) forces it for a new link, URL, node count, or frame event, and `commitTree` (`extension/src/tree.ts:527-547`) raises it also for other nodes with the same count (`staying`, `:493-504`). A change of the role, the name, the value, or a state of the same nodes is none of these, so `page_changed` is false, and the model does not see the new state. M2.1 deferred this known limit (`docs/M2.1_PROJECT_PLAN.md:356`; spec `:1169`).
+
+M3 measured it. `measurePageChanged` counts an act as measured when its page sends `dom` reports (a `MutationObserver` of the page), and a miss is a measured act with `page_changed: false` and a `dom` report inside the act (`miss_during`) or after it and before the next call (`miss_late`). Over T23 and HARD of G-B: 34 misses of 228 measured acts, all on HARD (34 of 207), 32 `miss_during` and 2 `miss_late`; T8 of G-A had 0 misses of 175 measured acts (`test/acceptance/M3.md:642`, `:682-703`, `:2364`). The 32 `miss_during` are 3 in `hard-list-button` in each cell, 4 in `hard-date-grid` in each cell, and 4 in `hard-date-native` of `hermes-inkling` (`:642`), as the `measures.json` of the 20 HARD runs in `~/lba-gate-evidence/m3/g-b-20261202T0251Z/m3/` show. The audit and server logs of those runs show what changed:
+- `hard-date-grid` (16) and `hard-date-native` of `hermes-inkling` (4): each miss is a click on "Next month". It writes the new names into the same nodes: the text of the month and the `aria-label` of 31 day buttons (`test/pages/m3/hard/date.html:106-126`). In `20261202T042613Z-hermes-inkling-hard-date-native-deferred-r1` the four clicks on `next` each have a `dom` report inside the act (for example the act from ts 1796185671.83 to 1796185673.394, the click at t=1796185672873, and the `dom` report at t=1796185673064).
+- `hard-list-button` (12): each miss is a click on "Load more". Its handler sets `more.disabled = true` (`test/pages/m3/hard/list.html:103-104`), a change of one attribute of the same node, and the new items come 2 s later (`LOAD_MS`, `:71`), after the act. In `20261202T041652Z-hermes-inkling-hard-list-button-deferred-r1` the act from ts 1796185124.781 to 1796185125.627 has the click at t=1796185125265 and a `dom` report of one mutation (`v=1`) at t=1796185125387. The tree read sees that state: in the M3 row `B2-list-pick` of G-B, `click_more_2` gave `page_changed: false`, and then a click on the stored ref of "Load more" gave `bad_args` "e62 is disabled." (`~/lba-gate-evidence/m3/g-b-20261202T0251Z/m3-rows/B2-list-pick/step-11-click_more_2.json`, `step-15-click_more_disabled.json`).
+
+So a hash of role, name, and value covers 20 of the 32. The 12 of `hard-list-button` need the state `disabled`. This draft hashes the role, the name, the value, and each state of `ITEM_STATES` (`extension/src/proto.ts:72-81`) but `focused`. `focused` stays out because a click moves the focus and the tree shows it: the items of `click_open` of the M3 row `B2-date-grid` show `"state": ["focused"]` on "Pick a date" (`~/lba-gate-evidence/m3/g-b-20261202T0251Z/m3-rows/B2-date-grid/step-06-click_open.json`). With `focused`, nearly each click would give `page_changed: true`, and the M2.1 G1 row UC11 (`test/acceptance/m2/verdict_rows.go:825-872`), which G3 runs, wants `page_changed: false` for two clicks on "Press me" of `test/pages/m2/click.html`, a button that changes no node.
+
+Filing: a new issue. No finding issue exists: the source is the deferred feature of `docs/M2.1_PROJECT_PLAN.md:356` and the proposal "build" of `test/acceptance/M3.md:2402`.
+
+Goal: An `act` that changes the role, the name, the value, or a state other than the focus of a node, while the node count stays the same, returns `page_changed: true` with the items of the stored tree, and the refs stay valid because the nodes are the same.
+
+## Use cases served
+See the epic.
+- UC23: As the author, each deferred M2.1 feature (the link URL on `read_page` items, an echo of the target in the `act` result, a snapshot diff) is built or deferred again from the M3 evidence, so that the choice has data.
+- UC40: As a model, `page_changed` is true after an `act` that changes the role, name, value, or state (other than the focus) of a node while the node count stays the same, so that I read the new state.
+
+## Scope
+**In:**
+- One hash in each tree read: a 32-bit FNV-1a over the nodes of the read that are not ignored, in the order of the units and of the nodes of each reply, of `role`, `name`, `value` (as text, for each role), and the states of `ITEM_STATES` but `focused`. It comes from the replies of the `Accessibility.getFullAXTree` of the read, so the quiet wait sends no new command and turns on no domain (spec 18.1, rules 2 and 3).
+- The quiet rule: two reads in a row are quiet only with the same node count, the same hash, and no frame event.
+- `page_changed`: true when the generation goes up, as now, or when the hash of the last read differs from the hash of the stored tree before the action. Such a change alone keeps the generation and the refs, by the rule of spec 17.3, Refs, item 9 (the same URL, loader ids, node count, and nodes), so a model that clicks "Next month" two times with one ref gets no `stale_ref`.
+- The changed expectations of the M3 rows `B2-list`, `B2-list-pick`, and `B2-date-grid`, with a record line each in `test/acceptance/M4.md` (AM13, AM56).
+- A dated decision in spec 17.3 (Quiet wait and Refs, item 9) and in spec section 18, item 6.
+- One extension unit test and the gate row `D10-same-count` in `test/acceptance/m4/rows/d10.json`.
+
+**Out:**
+- `focused` and ignored nodes in the hash (reasons above).
+- The generation rule (`staying`, `extension/src/tree.ts:493-504`; `commitTree`, `:527-547`) and the reads of `read_page`, `find`, and `wait_for` with `until: text` or `ref`. A read with the same nodes keeps its generation and shows the new names, as now.
+- A change after two equal reads (`miss_late`, 2 of 228 in M3). The decision `quiet_period_ms` keeps 300 ms and 1,500 ms (`test/acceptance/M3.md:770`).
+- A new CDP command, a new domain, and a change of an 18.1 row.
+- `ACT_ITEMS` (`extension/src/tools/act.ts:40`) and the result shape of `act` (spec 17.3, Results, item 3, spec `:1183`).
+- The measure UC18 of the `clientrun` grids of #423, and any change of `test/gate/clientrun/measure.go` (#D7 owns the `clientrun` measures). No M4 gate step runs the HARD set (AM14), so M4 does not measure the effect in a model run.
+- `test/acceptance/M3.md` (#424 writes the M4 records).
+
+## Concrete changes
+
+### Extension
+- `extension/src/tree.ts`:
+  - `NodesRead` (`:125-131`): a new field `hash: number`. `TreeRead` (`:133-136`) has it, and so does `RefTable` (`:139-143`, `Omit<TreeRead, "state" | "kept">`), because `commitTree` keeps the fields of the read through `...rest` (`:532-534`). The stored units are slimmed (`slim`), so the stored tree keeps the number and no value.
+  - `readNodes` (`:438-459`): beside `count` (`:456`), `hash: hashOf(units)`. `hashOf` walks the nodes of each unit as the reply gives them (`nodesOf`, `:346-354`), skips a node with `ignored: true`, and adds `role.value`, `name.value`, `value.value` as text, and one bit for each state of `ITEM_STATES` but `focused` (`hasState`, `:181-184`). FNV-1a needs no package, so `NOTICE` does not change.
+  - `staying` and `commitTree`: no change.
+- `extension/src/quiet.ts`:
+  - `quietAfter` (`:67-73`): `next.hash === last.hash` beside the count and the frame events. `wait_for` with `until: idle` uses this rule (`extension/src/tools/waitFor.ts:97-98`), so it also waits until the names hold.
+  - `quietWait` (`:202-219`): `pageChanged` is `table.generation !== before`, or a stored tree in the mark (`mark.table`) whose `hash` differs from the hash of `last`. `changedSince` (`:103-113`) and the `force` of `commitTree` do not change, so a change of names, values, or states alone keeps the generation. The result is `{pageChanged: true, generation}` with the same generation.
+  - The comments at `:1-11`, `:67-69`, and `:202-204`: "`page_changed` is true each time the generation goes up" becomes "when the generation goes up, or when the hash changed with the same nodes".
+- `extension/src/tools/act.ts`: no change. `actResult` (`:229-257`) lists the items of the stored tree (`tableOf`) when `page_changed` is true, so these items show the new names with the refs of the same generation, and the CAPTCHA check runs on that tree (`:235`).
+- The other users of the quiet wait take the rule with no change of their code: the wait after the steps of an `act` and of a `link_click` (`runSteps`, `quiet.ts:271-297`; `act.ts:776`) and the wait after the load of a `navigate` and of a `tab_open` (`extension/src/captcha.ts:114`).
+
+### Harness
+- `test/acceptance/m3/rows/b2.json` (G3 runs it through `make acceptance-m3-rows`, plan 9.3, D9): `page_changed: true` in place of `false` for `click_more` of `B2-list` (`:16`), for `click_more`, `click_more_2`, and `click_more_3` of `B2-list-pick` (`:38`, `:43`, `:51`), and for `next_2` to `next_4` of `B2-date-grid` (`:147-149`), and `page_changed: true` added to `next_1` (`:146`). The titles of `B2-list` (`:3`) and `B2-date-grid` (`:130`) say so. Each row keeps its other steps: the refs of `B2-date-grid` stay valid (the same nodes), and the `stale_ref` of `B2-list` (`:19`) comes from the read after the new items. A record line for each row in the part "Changes of earlier rows" of `test/acceptance/M4.md` (AM56), as #419 does for `B1-clipboard` (AM13).
+- `test/acceptance/m4/rows/d10.json`: the row of the test strategy.
+
+### Spec
+- 17.3, Quiet wait (`:1169`): a dated decision of this issue: the hash, the quiet rule with it, `page_changed` with it, the reason for `focused`, the M3 numbers, and the known limit "a text change with the same node count" removed ("a change that comes after two equal reads" stays).
+- 17.3, Refs, item 9 (`:1049`): "`page_changed` is true each time the generation goes up" gets "and also when the hash changed with the same nodes, with no new generation".
+- Section 18, item 6 (`:1761`), and 17.3, Results, item 3 (`:1183`): with `page_changed: true` the items are those of the stored tree, of a new generation or of the same one.
+- 18.1: no change. The rows of `act` already list `Accessibility.getFullAXTree` for the reads of the quiet wait (`:1792-1795`).
+
+### The size of the `act` results
+More results have `page_changed: true`, and each such result carries at most 20 items (`ACT_ITEMS`, `extension/src/tools/act.ts:40`). In M3, over 271 results with `page_changed: true`, the median was 463 to 847 bytes and the largest 1,493 bytes, a result of 20 items on a HARD page (`test/acceptance/M3.md:641`, `:2360`). So the 32 acts of the misses would add at most 47,776 bytes (32 × 1,493) over the 20 HARD runs of G-B, and at most 5,972 bytes (4 × 1,493) in one run. Not measured: a key on a segment of the native date input changes the `value` of a `spinbutton` with the same nodes (the read `read_keys` of the M3 row `B2-date-native` shows `"value": "142027"` for "Year Year", `test/acceptance/m3/rows/b2.json:186-189`), so each such key now gives a result with items. `hard-date-native` had 130 acts with `page_changed: false` in G-B (23, 55, 42, and 10 in the `measures.json` of its four runs), and the run with the largest local prompt of M3, 51,799 tokens, is one of them (`20261202T042613Z-hermes-inkling-hard-date-native-deferred-r1`, `test/acceptance/M3.md:644`). A page that changes a name on each read (a clock, a progress value) now gives `page_changed: true` on each act, and its quiet wait runs to the quiet limit, as a page that changes its node count on each read does now.
+
+## Blocked by
+- #397
+- #399
+
+## Rollout order
+Milestone M-C (plan section 3: UC23, the deferred M2.1 features, is in M-C). Wave 4, proposed by #402; the orchestrator sets the wave after Phase 5.5. It needs the rows folder, `--only`, and the form `expect.contains` of #399. No other M4 draft changes `extension/src/quiet.ts`, `extension/src/tree.ts`, or `test/acceptance/m3/rows/b2.json`. Two issues meet its effect: #403 ends `form_fill` with this quiet wait (A6, step 4), so a fill that only replaces the values of filled fields now gives `page_changed: true` with the same generation, and the issue of the two that merges second aligns the criterion of #403 that reads one new generation; and #D4 works on the CAPTCHA check, which runs after each `act` with `page_changed: true` (`act.ts:235`), so this issue gives that check more runs.
+
+## Proves
+Proves: UC23, UC40
+
+## Acceptance criteria
+- [ ] An extension unit test in `extension/test/quiet.test.ts`, as rows of a table beside `CHANGES` (`:255-275`), with the helpers `node` and `prop` and the `value` field of a node of `extension/test/ax_trees.ts`: after a stored tree, the same nodes with a new name, with a new value, and with `prop("disabled", true)` each give `{pageChanged: true, generation: 1}`, and `resolveRef` of the old ref gives the new name. The same nodes with only `prop("focused", true)` moved, and an ignored node with a new name, each give `{pageChanged: false, generation: 1}`. A tree whose name changes on each read with the same count keeps the wait open to the limit, in the form of `:92-111`.
+- [ ] `test/gate/bin/gaterun run --table test/acceptance/m3/rows --step g1 --bin test/gate/bin --record M3-rows.md --evidence m3-rows --dry-run` (the command of `Makefile:187`) passes, and a live run with `--only B2-list,B2-list-pick,B2-date-grid` on a scratch Chrome passes on the code of this issue.
+- [ ] `gaterun run --table test/acceptance/m4/rows --step g1 --bin test/gate/bin --record M4.md --evidence m4 --dry-run` passes with the row of `d10.json`, and a live run with `--only D10-same-count` on a scratch Chrome passes (D43).
+- [ ] `test/acceptance/M4.md` has a record line for each changed M3 row in "Changes of earlier rows".
+- [ ] Spec 17.3 (Quiet wait and Refs, item 9) and section 18, item 6 have the dated decision, and the 18.1 rows of `act` are unchanged.
+- [ ] `make test-fast` passes.
+
+## Test strategy
+By plan D2 and spec 10.1: the logic is in the extension only, so one unit test there (the table above), and no Go test. No test goes through `test/fakeext` or `test/fakechrome`.
+
+The gate row, `D10-same-count` (`g1`) in `test/acceptance/m4/rows/d10.json`, on the M3 HARD pages, with the `chrome` block of `B2-date-grid` and one client `a`:
+1. `tab_open` of `$base/m3/hard/date.html`, a `save` of `tab_id`, and a `wait` for the report `{"page": "hard-date", "ev": "load"}`, as `B2-date-grid` (`test/acceptance/m3/rows/b2.json:135-137`).
+2. `read_page` with `filter: interactive`; a `save` of `page.items.0.ref` ("Pick a date"); `act` `click` on it (`as` `click_open`), with `page_changed: true` (the node count changes, as now); a `save` of `gen` from `result.generation`.
+3. `find` "Next month", a `save` of `next`, and `act` `click` on `$next` (`as` `next_1`): `has` `result` `{"ok": true, "page_changed": true, "generation": "$gen"}`, and `contains` `{"page.items": [{"role": "button", "name": "1 December 2026"}]}` (AM51).
+4. `act` `click` on the same `$next` (`as` `next_2`): `page_changed: true`, `generation: "$gen"`, and `contains` the item "1 January 2027". So the ref of the first click stays valid.
+5. `find` "Save date", and `act` `click` on its ref (`as` `click_save`): `page_changed: false` and `generation: "$gen"`. The click moves only the focus, so this step fails if the hash holds `focused`.
+6. `tab_open` of `$base/m3/hard/list.html`, a `wait` for its `load` report, `read_page`, a `save` of `page.items.10.ref` ("Load more", as `B2-list`, `b2.json:15`), and `act` `click` on it (`as` `click_more`): `page_changed: true`. Only the state `disabled` of "Load more" changes inside the act.
+7. Checks: a `report` check of a trusted `click` with `id` `next` (count 2) and with `id` `more` (count 1), and a `cdp` check with the lists of `tab_open`, `read_page`, `find`, and `act click` of the M2.2 row `T20` (`test/acceptance/m22/rows/m22.json:166-194`), so the acts send no new command.
+
+On the code of `main`, steps 3, 4, and 6 read `page_changed: false` (the runs of record of `B2-date-grid` and `B2-list-pick` in G-B). Run it with `--dry-run`, and then live with `--only D10-same-count`, before the pull request (D43). G1 runs it, and G3 runs the changed M3 rows, on the final code. The row needs no harness change beyond the `contains` form of #399.
+
+## Feature flag gating
+No flag.
 
 ---
 
