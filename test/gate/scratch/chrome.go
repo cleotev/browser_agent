@@ -98,12 +98,11 @@ type child struct {
 	exited  chan struct{}
 	record  Record // Set by launch.
 
-	output  string    // gate/start.log of a start Chrome, "" for /dev/null.
-	spawned time.Time // Real time just before the spawn.
-	// Set by the goroutine of Wait before exited closes, so a read after hasExited
-	// needs no lock. Real time: the clock of a test harness is not safe across goroutines.
-	state *os.ProcessState
-	ended time.Time
+	output string // gate/start.log of a start Chrome, "" for /dev/null.
+	// From the spawn to the exit. The goroutine of Wait sets it, and cmd.ProcessState,
+	// before exited closes, so a read after hasExited needs no lock. Real time: the
+	// clock of a test harness is not safe across goroutines.
+	lived time.Duration
 }
 
 // spawn starts Chrome with args. A non-nil out becomes its stdout and stderr. It is a
@@ -114,21 +113,20 @@ func (h *Harness) spawn(args []string, extra []*os.File, out *os.File) (*child, 
 	cmd := exec.Command(h.Chrome, args...)
 	cmd.Env = h.chromeEnv()
 	cmd.ExtraFiles = extra
+	var output string
 	if out != nil { // A nil *os.File in the interface would close fds 1 and 2 of Chrome.
 		cmd.Stdout, cmd.Stderr = out, out
+		output = out.Name()
 	}
 	spawned := time.Now()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("scratch: start Chrome: %w", err)
 	}
-	c := &child{cmd: cmd, pid: cmd.Process.Pid, exited: make(chan struct{}), spawned: spawned}
-	if out != nil {
-		c.output = out.Name()
-	}
+	c := &child{cmd: cmd, pid: cmd.Process.Pid, exited: make(chan struct{}), output: output}
 	c.started, _ = h.procs.Info(c.pid) // Before Wait, so even a zombie has its time.
 	go func() {
 		_ = cmd.Wait() // With an exit, the error only repeats ProcessState.
-		c.state, c.ended = cmd.ProcessState, time.Now()
+		c.lived = time.Since(spawned)
 		close(c.exited)
 	}()
 	return c, nil
@@ -273,7 +271,7 @@ func (h *Harness) waitLock(c *child) error {
 		if !c.hasExited() {
 			return false
 		}
-		err = c.exitError() // Reads state and ended: the receive in hasExited orders them.
+		err = c.exitError()
 		return true
 	})
 	if !settled {
@@ -296,24 +294,19 @@ const (
 
 // exitNoLock is a start Chrome that exited with no scratch lock.
 type exitNoLock struct {
-	pid     int
-	exit    string // "exit <code>", or "signal <name>" as Second reads it.
-	ms      int64  // From the spawn to the exit.
-	lines   string // The last lines of gate/start.log, or "none".
-	handoff bool   // The output has handoffText, or the exit code is 0.
-}
-
-// record is the text in parentheses of each line about this exit.
-func (e *exitNoLock) record() string {
-	return fmt.Sprintf("%s after %d ms; last output: %s", e.exit, e.ms, e.lines)
+	pid int
+	// The text in parentheses of each line about this exit: "exit <code>" or "signal
+	// <name>" as Second reads it, the ms from the spawn, and the last output lines.
+	record  string
+	handoff bool // The output has handoffText, or the exit code is 0.
 }
 
 func (e *exitNoLock) Error() string {
 	if e.handoff {
 		return fmt.Sprintf("scratch: pid %d handed off to another Chrome (%s). CFFIXED_USER_HOME did not keep it "+
-			"off the data folder of that Chrome, so start does not try again", e.pid, e.record())
+			"off the data folder of that Chrome, so start does not try again", e.pid, e.record)
 	}
-	return fmt.Sprintf("scratch: pid %d exited with no scratch lock (%s). %s", e.pid, e.record(), handoffHint)
+	return fmt.Sprintf("scratch: pid %d exited with no scratch lock (%s). %s", e.pid, e.record, handoffHint)
 }
 
 // exitError is the error of a child that exited with no lock. A flagged Chrome has no
@@ -324,34 +317,35 @@ func (c *child) exitError() error {
 	if c.output == "" {
 		return fmt.Errorf("scratch: pid %d exited with no scratch lock. %s", c.pid, handoffHint)
 	}
-	e := &exitNoLock{pid: c.pid, exit: "no exit status", ms: c.ended.Sub(c.spawned).Milliseconds()}
-	if c.state != nil {
-		e.exit = fmt.Sprintf("exit %d", c.state.ExitCode())
-		if status, ok := c.state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-			e.exit = "signal " + status.Signal().String()
+	ps := c.cmd.ProcessState // Nil only when the wait itself failed.
+	exit := "no exit status"
+	if ps != nil {
+		exit = fmt.Sprintf("exit %d", ps.ExitCode())
+		if status, ok := ps.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			exit = "signal " + status.Signal().String()
 		}
-		e.handoff = c.state.ExitCode() == 0 // -1 after a signal, so a signal is never a hand-off.
 	}
-	var seen bool
-	e.lines, seen = outputTail(c.output)
-	e.handoff = e.handoff || seen
-	return e
+	lines, seen := outputTail(c.output)
+	return &exitNoLock{
+		pid:     c.pid,
+		record:  fmt.Sprintf("%s after %d ms; last output: %s", exit, c.lived.Milliseconds(), lines),
+		handoff: seen || ps.ExitCode() == 0, // -1 after a signal or with no state: no hand-off.
+	}
 }
 
 // outputTail returns the last tailLines lines of the file that are not empty, each cut
 // to tailRunes and joined with " / " (a "|" would split a row of a Markdown table), and
-// whether any line has handoffText. A file it cannot read, or one with no such line,
-// gives "none".
+// whether the file has handoffText. A file it cannot read, or one with only empty
+// lines, gives "none".
 func outputTail(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "none", false
 	}
+	handoff := strings.Contains(string(data), handoffText)
 	var lines []string
-	handoff := false
 	for line := range strings.Lines(string(data)) {
 		line = strings.TrimRight(line, "\r\n")
-		handoff = handoff || strings.Contains(line, handoffText)
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
@@ -407,30 +401,19 @@ func (h *Harness) Start(profile string, owner int) (int, error) {
 	}
 	// The first child has exited and abandon dropped its record, so refuseLive passes.
 	c, err = h.launch(kindStart, args, nil, owner)
-	if err != nil {
-		return 0, &secondStart{first: first, err: err}
+	var second *exitNoLock
+	switch {
+	case errors.As(err, &second): // Hand-off or not: the two-try text.
+		return 0, fmt.Errorf("scratch: pid %d exited with no scratch lock (%s); the second start, pid %d, "+
+			"exited with no scratch lock too (%s). %s", first.pid, first.record, second.pid, second.record, handoffHint)
+	case err != nil:
+		return 0, fmt.Errorf("scratch: pid %d exited with no scratch lock (%s); the second start: %s",
+			first.pid, first.record, strings.TrimPrefix(err.Error(), "scratch: "))
 	}
 	h.logf("NOTE pid %d exited with no scratch lock (%s); the second start, pid %d, has the lock",
-		first.pid, first.record(), c.pid)
+		first.pid, first.record, c.pid)
 	return c.pid, nil
 }
-
-// secondStart is a start whose second try failed too. It wraps the error of that try.
-type secondStart struct {
-	first *exitNoLock
-	err   error
-}
-
-func (e *secondStart) Error() string {
-	head := fmt.Sprintf("scratch: pid %d exited with no scratch lock (%s); the second start", e.first.pid, e.first.record())
-	var second *exitNoLock
-	if errors.As(e.err, &second) { // Hand-off or not: the two-try text.
-		return fmt.Sprintf("%s, pid %d, exited with no scratch lock too (%s). %s", head, second.pid, second.record(), handoffHint)
-	}
-	return head + ": " + strings.TrimPrefix(e.err.Error(), "scratch: ")
-}
-
-func (e *secondStart) Unwrap() error { return e.err }
 
 // spawnWatcher starts a detached watcher for owner. It runs in its own session
 // with no inherited stdio, so it outlives this process and any shell pipe.
