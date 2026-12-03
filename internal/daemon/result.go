@@ -479,7 +479,7 @@ type pageStep func(url bool, s string) string
 // the method, the url, the type, and the error of each request, the name and the
 // value of each request header and then of each response header, script,
 // clipboard, and the name, the path, and the url of each download (spec 17.5, D13,
-// AM40). Each url goes as a URL. An absent optional string is "", which each step
+// AM40). Each url and each header value goes as a URL. An absent optional string is "", which each step
 // keeps "", so it stays absent. The request id and the enum words are not page
 // text. It gives each string to each step in turn, and each step sees each string,
 // also after a hit of the detector.
@@ -521,10 +521,13 @@ func eachPageString(p *pageBlock, steps ...pageStep) {
 		visit(false, &r.Error)
 	}
 	if p.Headers != nil {
+		// A header value goes as a URL: Referer, Location, Origin, and the :path of
+		// HTTP/2 hold a URL, and a sent value in their query is escaped there. The URL
+		// form of each step also covers the plain form.
 		for _, list := range [][]headerPair{p.Headers.Request, p.Headers.Response} {
 			for i := range list {
 				visit(false, &list[i].Name)
-				visit(false, &list[i].Value)
+				visit(true, &list[i].Value)
 			}
 		}
 	}

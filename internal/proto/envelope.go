@@ -418,6 +418,8 @@ type SetTabModeArgs struct {
 // Fields are the fields that the extension fills. FormFill is the client input, with
 // no secret, no field, and no index, the same on the secret_site steps, so that both
 // requests have one grant hash, also when the daemon leaves a field out (AM41).
+// Fields is required on the wire, also with no field: a nil slice encodes as null,
+// which the schema refuses, so build it with make, not with append on nil.
 type FormFillArgs struct {
 	TabID    int         `json:"tab_id"`
 	Fields   []FillField `json:"fields"`

@@ -206,8 +206,8 @@ Plan D16 of M3 planned the cell of Claude Code with the local model, `claude-qwe
 | Key | Flag of `lba mcp` | Default | Meaning |
 |---|---|---|---|
 | `screenshots` | `--screenshots` | `false` | `true` adds the tool `screenshot` to the tool list. |
-| `dev_tools` | `--dev-tools` | `false` | `true` adds `console_read`, `network_read`, and `record_gif` to the tool list. |
-| `eval_js` | none | `false` | `true` adds `eval_js` to the tool list. Each call also needs Page scripts on in the side panel. |
+| `dev_tools` | `--dev-tools` | `false` | `true` adds `console_read`, `network_read`, and `record_gif` to the tool list, each from the M4 issue that adds the tool. Until then the key changes no list. |
+| `eval_js` | none | `false` | `true` adds `eval_js` to the tool list, from the M4 issue that adds the tool. Until then the key changes no list. Each call also needs Page scripts on in the side panel. |
 | `quiet_ms` | `--quiet-ms` | `1500` | The limit, in ms, of the wait for a quiet page after `act`, `navigate`, and `wait_for`. 0 to 10,000. A larger value becomes 10,000, with a warning. |
 | `launch` | none | `true` | `false` removes `browser_launch` from the tool list. |
 | `profile` | `--profile` | no choice | A profile folder, such as `Default`. With a choice, only the browser whose pairing record has that folder counts (spec section 17.1, Browser choice). |
