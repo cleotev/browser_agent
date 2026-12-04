@@ -43,7 +43,7 @@
       "cover": ["console_read"]}
    ]},
   {"id": "CC4-mask", "step": "g1", "uc": ["UC3", "UC13"], "proves": ["CC4", "T12", "T7-P1"], "tags": [],
-   "title": "After a type_secret of the Token of the test secrets file into the Note field of m4/console.html, which logs the field value on each input, console_read with level all returns lba-console-typed: *** for the whole value in the page block, and the whole value is in no result and no audit line; act type_secret types one key for each character, so each earlier entry holds a prefix of the value, which no check of this row covers (#546)",
+   "title": "After a type_secret of the Token of the test secrets file into the Note field of m4/console.html, which logs the field value on each input, console_read with level all returns lba-console-typed: *** for the whole value in the page block, and neither the whole value nor its first 6 characters are in any result or audit line: type_secret puts the value in with one Input.insertText, so the page logs no prefix of it (#546)",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": ["--dev-tools"]}},
    "files": [{"path": "$root/config/accounts.md", "mode": "0600", "text": "## 127.0.0.1:$port\n- **Token:** cc4m4-z8x2c6v4\n"}],
@@ -60,6 +60,7 @@
       "expect": {"has": {"tab_id": "$tab_id", "page": {"untrusted": true}},
                  "contains": {"page.console": [{"level": "info", "source": "console", "text": "lba-console-typed: ***"}]}}},
      {"kind": "check", "what": "page_only", "text": "lba-console-typed: ***", "in": "typed"},
-     {"kind": "check", "what": "no_text", "text": "cc4m4-z8x2c6v4", "in": ["results", "audit"]}
+     {"kind": "check", "what": "no_text", "text": "cc4m4-z8x2c6v4", "in": ["results", "audit"]},
+     {"kind": "check", "what": "no_text", "text": "cc4m4-", "in": ["results", "audit"]}
    ]}
 ]
