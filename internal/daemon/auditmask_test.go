@@ -162,6 +162,7 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"form_fill", `{"fields":[{"ref":"e3","value":"Ada"},{"option":"Blue","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`,
 			`{"fields":[{"ref":"e3","value":"***"},{"option":"***","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`},
 		{"form_fill", `{"fields":[],"tab_id":12}`, `{"fields":"***","tab_id":12}`},
+		{"record_gif", `{"op":"stop","tab_id":12}`, `{"op":"stop","tab_id":12}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -256,7 +257,7 @@ func TestLogAllowList(t *testing.T) {
 	slices.Sort(rows)
 	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] " +
 		"find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
-		"screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
+		"record_gif:[tab_id op] screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
