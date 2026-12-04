@@ -228,22 +228,16 @@ export type FieldKind = NonNullable<MaskedNode["field"]>;
 // gets it, and a stored record gets it when it has none or another kind. Both changes of a stored
 // record go in one write, and each other property of it stays. A call with no `field` writes none.
 export function maskNode(tabId: number, key: NodeKey, password = false, field?: FieldKind): Promise<void> {
+  const patch: Pick<MaskedNode, "password" | "field"> = {
+    ...(password ? { password: true } : {}),
+    ...(field === undefined ? {} : { field }),
+  };
   return changeTab(tabId, (entry) => {
     const at = entry.masked.findIndex((stored) => sameKey(stored, key));
-    if (at === -1) {
-      const record: MaskedNode = {
-        ...keyOf(key),
-        ...(password ? { password: true } : {}),
-        ...(field === undefined ? {} : { field }),
-      };
-      return { ...entry, masked: [...entry.masked, record] };
-    }
+    if (at === -1) return { ...entry, masked: [...entry.masked, { ...keyOf(key), ...patch }] };
     const stored = entry.masked[at];
-    const mark = password && stored.password !== true;
-    const kind = field !== undefined && stored.field !== field;
-    if (!mark && !kind) return entry;
-    const record: MaskedNode = { ...stored, ...(mark ? { password: true } : {}), ...(kind ? { field } : {}) };
-    return { ...entry, masked: entry.masked.with(at, record) };
+    if ((!password || stored.password === true) && (field === undefined || stored.field === field)) return entry;
+    return { ...entry, masked: entry.masked.with(at, { ...stored, ...patch }) };
   });
 }
 

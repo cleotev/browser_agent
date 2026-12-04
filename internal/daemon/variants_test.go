@@ -318,20 +318,19 @@ func TestActRefForms(t *testing.T) {
 // that passed before. The extension asks for the paste chord and refuses a copy or a
 // cut of a secret.
 func TestClipboardChordPasses(t *testing.T) {
-	refusedBefore := []string{
+	for _, body := range []string{
+		// Refused before #419 (row 1 of the Field Migration Table).
 		`"action":"key","key":"c","modifiers":["Meta"]`,
 		`"action":"key","key":"x","modifiers":["Meta"]`,
 		`"action":"key","key":"V","modifiers":["Meta"]`,
 		`"action":"key","key":"c","modifiers":["Meta","Shift"]`,
 		`"action":"key","key":"v","modifiers":["Shift","Meta"],"ref":"e1"`,
-	}
-	passedBefore := []string{
+		// Passed before #419.
 		`"action":"key","key":"a","modifiers":["Meta"]`,
 		`"action":"key","key":"c","modifiers":["Control"]`,
 		`"action":"key","key":"v","modifiers":[]`,
 		`"action":"key","key":"x"`,
-	}
-	for _, body := range slices.Concat(refusedBefore, passedBefore) {
+	} {
 		if _, refusal := checkArgs(toolNamed(t, "act"), json.RawMessage(callArgs(body))); refusal != nil {
 			t.Errorf("%s: %v", body, refusal)
 		}

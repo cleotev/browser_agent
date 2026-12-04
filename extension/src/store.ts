@@ -233,9 +233,9 @@ export interface NodeKey {
 // A masked node (#259): its key, and `password` when the node was an <input type="password"> at a
 // type_secret into it (#309). A record with no `password`, as an older worker wrote it, is of a
 // node that was no password field. `field` is the kind of the node at the type_secret (#419,
-// AM45). An INPUT or a TEXTAREA holds its value apart from the document text, and `other` (a
-// contenteditable node) holds it as document text, which a select-all can take. A record with no
-// `field`, as a worker before #419 wrote it, counts as `other`.
+// AM45). An INPUT or a TEXTAREA holds its value apart from the document text. The text of an
+// `other` node, as a contenteditable node, is document text, which a select-all can take. A record
+// with no `field`, as a worker before #419 wrote it, counts as `other`.
 export interface MaskedNode extends NodeKey {
   password?: true;
   field?: "input" | "textarea" | "other";

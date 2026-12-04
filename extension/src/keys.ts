@@ -234,12 +234,14 @@ export function commandsOf(code: string, modifiers: number): string[] {
     .map((command) => command.slice(0, -1));
 }
 
+export type ClipboardOp = "copy" | "cut" | "paste";
+
 // The clipboard command of a chord of act key (#419; spec 17.5, clipboard and the chords, item
 // 4): copy, cut, or paste for Meta alone with c, x, or v in any case, else null, so a chord
 // with another modifier beside Meta is none, as the map has no row for it. It reads the map on
 // every platform, because the copy check and the paste prompt hold also where the keyDown
 // carries no command.
-export function clipboardOp(key: unknown, modifiers: number): "copy" | "cut" | "paste" | null {
+export function clipboardOp(key: unknown, modifiers: number): ClipboardOp | null {
   const [command] = commandsOf(keyOf(typeof key === "string" ? key : "").code, modifiers);
   return command === "copy" || command === "cut" || command === "paste" ? command : null;
 }

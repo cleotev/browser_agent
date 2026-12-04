@@ -12,6 +12,7 @@ import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
 import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
+import type { FieldKind } from "./tab_safety.js";
 import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
 import type { ReadMask, RefTable } from "./tree.js";
@@ -48,12 +49,7 @@ function secretVisibleError(): ProtocolError {
 // The copy or the cut chord of act key on a secret (#419; plan 7.1, D34), as the fixture
 // response_error_secret_visible_chord.json has it.
 function copySecretError(): ProtocolError {
-  return {
-    code: "secret_visible",
-    message: "A secret is visible on this page.",
-    fix: "Do not copy a secret. Use act with action type_secret to enter it.",
-    source: "builtin",
-  };
+  return { ...secretVisibleError(), fix: "Do not copy a secret. Use act with action type_secret to enter it." };
 }
 
 export function passwordKeyError(): ProtocolError {
@@ -175,40 +171,40 @@ export async function checkShot(tabId: number): Promise<void> {
   if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
 }
 
-// The nodes of a copy or a cut chord, and how they were found: `point`, the hit node of a point,
-// whose click can move the focus elsewhere, as a <label> into its field, or the ref of an <iframe>,
-// whose DOM.focus moves it into the frame; `unknown`, a chord with no target whose walk found no
-// focused node.
+// The nodes of a copy or a cut chord, and `focusMayMove`: the focus at the key may be on a node
+// that is not in `nodes`: the hit node of a point, whose click can move the focus, as a <label>
+// into its field; the ref of an <iframe>, whose DOM.focus moves it into the frame; or a chord with
+// no target whose walk found no focused node.
 export interface CopyNodes {
   nodes: readonly NodeRef[];
-  point?: boolean;
-  unknown?: boolean;
+  focusMayMove?: boolean;
 }
+
+// An INPUT or a TEXTAREA, whose copy holds only its own value (store.ts, MaskedNode). A record
+// with no kind counts as `other`.
+const plainField = (kind: FieldKind | undefined): boolean => kind === "input" || kind === "textarea";
 
 // The copy check of a copy or a cut chord, before its first key event and before DOM.focus (#419;
 // spec 17.5, clipboard and the chords, item 4; plan D34, AM45). It throws secret_visible on a tab
 // after a history move (R7 (4)), when a node of the chord has a masked record, and when the tab has
-// a masked node of the kind `other` (a record with no `field` counts as one), unless each node of
-// the chord is a plain INPUT or TEXTAREA (`kindOf`), whose copy holds only its own value: the text
-// of a contenteditable node is document text, which a select-all can take. With `point` each record
-// counts as `other`, and with `unknown` any record refuses. `kindOf` runs only for that last rule,
-// node by node, so a tab with no such record sends no command. It reads the entry of the tab once.
+// a masked node that is no plain field (plainField), unless each node of the chord is a plain field
+// (`kindOf`). With `focusMayMove` each record counts as no plain field, so a chord with no node
+// refuses on any record. `kindOf` runs only for that last rule, node by node, so a tab with no such
+// record sends no command. It reads the entry of the tab once.
 export async function refuseSecretCopy(
   tabId: number,
-  { nodes, point = false, unknown = false }: CopyNodes,
-  kindOf: (node: NodeRef) => Promise<MaskedNode["field"]>,
+  { nodes, focusMayMove = false }: CopyNodes,
+  kindOf: (node: NodeRef) => Promise<FieldKind>,
 ): Promise<void> {
   const entry = await safetyOf(tabId);
-  if (masksAll(entry)) throw new ToolError(copySecretError());
-  const { masked } = entry;
-  if (masked.length === 0) return;
-  const marked = nodes.some((node) => masked.some((key) => isKey(tabId, key, node.sessionId, node.backendNodeId)));
-  if (unknown || marked) throw new ToolError(copySecretError());
-  if (!point && masked.every(({ field }) => field === "input" || field === "textarea")) return;
+  const mask = maskOf(tabId, entry);
+  if (mask.all) throw new ToolError(copySecretError());
+  if (mask === NO_MASK) return;
+  if (nodes.some((node) => mask.node(node.sessionId, node.backendNodeId))) throw new ToolError(copySecretError());
+  if (!focusMayMove && entry.masked.every(({ field }) => plainField(field))) return;
   if (nodes.length === 0) throw new ToolError(copySecretError());
   for (const node of nodes) {
-    const kind = await kindOf(node);
-    if (kind !== "input" && kind !== "textarea") throw new ToolError(copySecretError());
+    if (!plainField(await kindOf(node))) throw new ToolError(copySecretError());
   }
 }
 

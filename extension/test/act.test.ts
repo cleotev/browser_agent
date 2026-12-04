@@ -5525,10 +5525,7 @@ function maskField(run: Run, backend: number, field?: "input" | "textarea" | "ot
 
 const chordDowns = (run: Run) => keyDowns(run).map(({ params }) => params);
 const copies = (run: Run) => chordDowns(run).filter(({ commands }) => commands?.includes("copy") || commands?.includes("cut"));
-const describesFrom = (run: Run, start: number) =>
-  sent(run).slice(start).filter(({ method }) => method === "DOM.describeNode").map(({ params }) => params);
-const copyKey = (extra: object = {}) => ({ action: "key", key: "c", modifiers: ["Meta"], ...extra });
-const pasteKey = (extra: object = {}) => ({ action: "key", key: "v", modifiers: ["Meta"], ...extra });
+const metaKey = (key: string, extra: Record<string, unknown> = {}) => ({ action: "key", key, modifiers: ["Meta"], ...extra });
 
 test("#419 row 2 of the Field Migration Table: commandsOf gives copy, cut, and paste for KeyC, KeyX, and KeyV with Meta, and each other row of MAC_COMMANDS gives what it gave before #419", async (t) => {
   const { keys, input } = (await bootWorker(t)).mods;
@@ -5596,13 +5593,13 @@ test("UC11 key c with Meta on the ref of a plain field sends one keyDown with co
     return sent(run).slice(start).map(({ method }) => method);
   };
 
-  const all = await methodsOf("all", { action: "key", key: "a", modifiers: ["Meta"], ref: "e2" });
-  const copy = await methodsOf("copy", copyKey({ ref: "e2" }));
-  const cut = await methodsOf("cut", { action: "key", key: "x", modifiers: ["Meta"], ref: "e2" });
+  const all = await methodsOf("all", metaKey("a", { ref: "e2" }));
+  const copy = await methodsOf("copy", metaKey("c", { ref: "e2" }));
+  const cut = await methodsOf("cut", metaKey("x", { ref: "e2" }));
   // With no target, a tab with no mask: the path of key a, with no walk.
-  const allFocused = await methodsOf("all-focused", { action: "key", key: "a", modifiers: ["Meta"] });
+  const allFocused = await methodsOf("all-focused", metaKey("a"));
   const start = sent(run).length;
-  const copyFocused = await methodsOf("copy-focused", copyKey());
+  const copyFocused = await methodsOf("copy-focused", metaKey("c"));
 
   assert.deepEqual(copy, all, "the copy sends no new command");
   assert.deepEqual(cut, all, "the cut sends no new command");
@@ -5647,14 +5644,14 @@ test("Chain #419 a paste chord with only {tab_id, action: key, key: v, modifiers
 test("#419 a declined paste chord gives protected_action_declined with the source builtin, keeps no declined target, and sends no key event, and the same chord within 120 s gets the kept decline with no new prompt", async (t) => {
   const run = await bootChord(t);
 
-  const prompt = promptOf(await act(run, "paste-1", pasteKey({ ref: "e3" })));
+  const prompt = promptOf(await act(run, "paste-1", metaKey("v", { ref: "e3" })));
   await answer(run, prompt.id, "decline");
-  const declined = await act(run, "paste-2", pasteKey({ ref: "e3" }));
+  const declined = await act(run, "paste-2", metaKey("v", { ref: "e3" }));
 
   assert.deepEqual(declined.error, PROTECTED_DECLINED);
   assert.deepEqual(declined.grant, CLIP_PROMPT);
   assert.equal(run.chrome.storage.session.data.declined_targets, undefined, "no declined target");
-  const kept = await act(run, "paste-3", pasteKey({ ref: "e3" }));
+  const kept = await act(run, "paste-3", metaKey("v", { ref: "e3" }));
   assert.deepEqual(kept.error, PROTECTED_DECLINED);
   assert.deepEqual(records(run), [], "no new prompt");
   assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
@@ -5670,7 +5667,7 @@ test("UC11 a paste chord with no target asks with the name of the focused node o
       const run = await bootChord(t, focus);
       const start = sent(run).length;
 
-      const prompt = promptOf(await act(run, "paste", pasteKey()));
+      const prompt = promptOf(await act(run, "paste", metaKey("v")));
 
       assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...CLIP_PROMPT });
       assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}:paste`, show }]);
@@ -5690,22 +5687,23 @@ test("AM45 after a type_secret into the contenteditable Notes, a click on Press 
       await maskField(run, 40, field);
 
       const click = await act(run, "click", { action: "click", ref: "e1" });
-      const all = await act(run, "all", { action: "key", key: "a", modifiers: ["Meta"] });
-      const start = sent(run).length;
-      const copy = await act(run, "copy", copyKey());
+      const all = await act(run, "all", metaKey("a"));
+      const start = describes(run).length;
+      const copy = await act(run, "copy", metaKey("c"));
 
       assert.equal(click.ok, true, JSON.stringify(click.error));
       assert.equal(all.ok, true, JSON.stringify(all.error));
       assert.deepEqual(copy.error, COPY_SECRET);
-      assert.deepEqual(describesFrom(run, start), [{ backendNodeId: 10 }, { backendNodeId: 10 }], "the walk, then the kind of the focused button");
+      assert.deepEqual(describes(run).slice(start), [{ backendNodeId: 10 }, { backendNodeId: 10 }], "the walk, then the kind of the focused button");
       assert.deepEqual(copies(run), [], "no key event with copy");
 
       const before = sent(run).length;
-      const byRef = await act(run, "copy-name", copyKey({ ref: "e2" }));
+      const described = describes(run).length;
+      const byRef = await act(run, "copy-name", metaKey("c", { ref: "e2" }));
 
       assert.equal(byRef.ok, true, JSON.stringify(byRef.error));
       const methods = beforeKey(run, before);
-      assert.deepEqual(describesFrom(run, before).slice(0, 1), [{ backendNodeId: 30 }], "the kind of Name");
+      assert.deepEqual(describes(run).slice(described, described + 1), [{ backendNodeId: 30 }], "the kind of Name");
       assert.ok(methods.indexOf("DOM.describeNode") < methods.indexOf(FOCUS_NODE), "the check before the focus");
       assert.deepEqual(copies(run).map(({ key, commands }) => ({ key, commands })), [{ key: "c", commands: ["copy"] }]);
     });
@@ -5715,11 +5713,12 @@ test("AM45 after a type_secret into the contenteditable Notes, a click on Press 
     const run = await bootChord(t, 10);
     await maskField(run, 30, "input");
     const start = sent(run).length;
+    const described = describes(run).length;
 
-    const copy = await act(run, "copy", copyKey());
+    const copy = await act(run, "copy", metaKey("c"));
 
     assert.equal(copy.ok, true, JSON.stringify(copy.error));
-    assert.deepEqual(describesFrom(run, start).slice(0, 1), [{ backendNodeId: 10 }], "the walk only");
+    assert.deepEqual(describes(run).slice(described, described + 1), [{ backendNodeId: 10 }], "the walk only");
     assert.equal(beforeKey(run, start).filter((method) => method === "DOM.describeNode").length, 1, "no DOM.describeNode for the kind");
     assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
   });
@@ -5730,11 +5729,11 @@ test("UC13 c and x with Meta on the ref of the masked Name give secret_visible w
   await maskField(run, 30, "input");
 
   for (const key of ["c", "x"]) {
-    const response = await act(run, `ref-${key}`, { action: "key", key, modifiers: ["Meta"], ref: "e2" });
+    const response = await act(run, `ref-${key}`, metaKey(key, { ref: "e2" }));
     assert.deepEqual(response.error, COPY_SECRET, key);
   }
   const start = sent(run).length;
-  const walked = await act(run, "walk", copyKey());
+  const walked = await act(run, "walk", metaKey("c"));
 
   assert.deepEqual(walked.error, COPY_SECRET);
   assert.deepEqual(COPY_SECRET, {
@@ -5757,7 +5756,7 @@ test("R7 (4) after a history move of a tab that got a type_secret, c with Meta o
     ["notes", { ref: "e3" }],
     ["focus", {}],
   ] as const) {
-    const response = await act(run, id, copyKey(target));
+    const response = await act(run, id, metaKey("c", target));
     assert.deepEqual(response.error, COPY_SECRET, id);
   }
   assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
@@ -5782,9 +5781,9 @@ test("#419 a copy with no target whose walk finds no focused node gives secret_v
   await t.test("no focused node", async (t) => {
     const run = await bootChord(t);
 
-    const plain = await act(run, "plain", copyKey());
+    const plain = await act(run, "plain", metaKey("c"));
     await maskField(run, 30, "input");
-    const masked = await act(run, "masked", copyKey());
+    const masked = await act(run, "masked", metaKey("c"));
 
     assert.equal(plain.ok, true, JSON.stringify(plain.error));
     assert.deepEqual(masked.error, COPY_SECRET);
@@ -5795,7 +5794,7 @@ test("#419 a copy with no target whose walk finds no focused node gives secret_v
     const run = await bootChord(t);
     await maskField(run, 30, "input");
 
-    const response = await act(run, "point", copyKey({ point: { x: 140, y: 120 } }));
+    const response = await act(run, "point", metaKey("c", { point: { x: 140, y: 120 } }));
 
     assert.deepEqual(response.error, COPY_SECRET);
     assert.deepEqual(presses(run), [], "no click");
@@ -5806,12 +5805,47 @@ test("#419 a copy with no target whose walk finds no focused node gives secret_v
     const run = await bootChord(t);
     await maskField(run, 40, "other");
 
-    const response = await act(run, "point", copyKey({ point: { x: 200, y: 315 } }));
+    const response = await act(run, "point", metaKey("c", { point: { x: 200, y: 315 } }));
 
     assert.equal(response.ok, true, JSON.stringify(response.error));
     assert.equal(presses(run).length, 2, "the click");
     assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
   });
+});
+
+// The DOM.focus of the ref of an <iframe> moves the focus into its frame, to a node that the chord
+// does not name, so that ref counts as a point: on a tab with only a masked INPUT, the kind of the
+// <iframe> (`other`) refuses. adPage with the <iframe> "Ad frame" (e2) of example.com, both sites
+// saved, and the plain INPUT "Name" (30).
+test("#419 a copy chord on the ref of an iframe counts as a point: with a masked input on the tab it gives secret_visible and sends no DOM.focus or key event, and with no mask it copies", async (t) => {
+  for (const masked of [true, false]) {
+    await t.test(masked ? "a masked input" : "no mask", async (t) => {
+      stubNavigator(t, { platform: "macOS" });
+      const page = adPage();
+      page.docs.top.nodes.push({ backend: 30, box: [100, 300, 200, 30], name: "INPUT", attrs: {} });
+      page.trees.top = root(
+        node("button", { name: "Press me", backend: 10 }),
+        node("Iframe", { name: "Ad frame", backend: 55 }),
+        node("textbox", { name: "Name", backend: 30, value: "lba-name" }),
+      );
+      const run = await bootType(t, page, [], { sites: [TOP_SITE, AD_SITE] });
+      await attachFrame(run, "s2", AD_URL);
+      assert.equal((await read(run)).result.page.items[1].name, "Ad frame");
+      if (masked) await maskField(run, 30, "input");
+
+      const response = await act(run, "copy", metaKey("c", { ref: "e2" }));
+
+      if (masked) {
+        assert.deepEqual(response.error, COPY_SECRET);
+        assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
+        assert.deepEqual(sent(run, KEY), [], "no key event");
+      } else {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 55 }], "the focus moved into the frame");
+        assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
+      }
+    });
+  }
 });
 
 // --- The CAPTCHA check after an act (#257; spec 17.4, Hand over and CAPTCHA, item 6; D62).
