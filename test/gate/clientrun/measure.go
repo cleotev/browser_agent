@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/url"
 	"os"
@@ -170,7 +171,7 @@ type outResult struct {
 	items        int               // The count of page.items.
 	cut          bool              // result.more_cursor: the cap cut the item list.
 	before       string            // The page of the tab before this result (pairActs).
-	frames       map[string]string // The frame of each entry of page.items and page.matches that has one, by ref; nil when the result lists no entry.
+	frames       map[string]string // The frame of each entry of page.items and page.matches, by ref, "" for an entry of the top document; nil when the result lists no entry.
 	beforeFrames map[string]string // The frames of the tab before this result (pairActs).
 }
 
@@ -253,7 +254,7 @@ func (r *outResult) readText(text string) {
 					Ref   string `json:"ref"`
 					Frame string `json:"frame"`
 				}
-				if json.Unmarshal(raw, &entry) == nil && entry.Frame != "" {
+				if json.Unmarshal(raw, &entry) == nil && entry.Ref != "" {
 					r.frames[entry.Ref] = entry.Frame
 				}
 			}
@@ -409,10 +410,13 @@ func (a actCall) args() actArgs {
 // calls of the audit file whose end line has code ok, in the order of the end lines.
 // An error result names no tool, so the pairing uses the successes only. It gives the
 // page of each act: the page.url of the last earlier result of the same tab, else its
-// own; and its frames: the frames of the last earlier result of the same tab that
-// lists an entry of page.items or page.matches, else none (#471). A result that lists
-// no entry keeps the frames before it, as a result with no URL keeps the page. The
-// reason is not empty when the pairing fails; the counts must be equal.
+// own; and its frames: the frame of each ref that an earlier result of the same tab
+// lists in page.items or page.matches, the last listing of a ref winning (#471). The
+// extension numbers each ref of a tab once while its worker runs (extension/src/tree.ts,
+// lastRefs), so a later list, as a find or the next part of a cursor, adds to the frames
+// before it and does not drop them; a ref that comes again, after a worker restart,
+// takes its last listing. The reason is not empty when the pairing fails; the counts
+// must be equal.
 func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 	open := map[string]*auditRec{}
 	var ok []actCall // In the order of the end lines.
@@ -445,7 +449,7 @@ func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 				r.before = last[*r.tab]
 			}
 			if r.tab != nil {
-				r.beforeFrames = lastFrames[*r.tab]
+				r.beforeFrames = maps.Clone(lastFrames[*r.tab])
 			}
 			succ = append(succ, r)
 		}
@@ -453,7 +457,10 @@ func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 			last[*r.tab] = r.url
 		}
 		if r.tab != nil && r.frames != nil {
-			lastFrames[*r.tab] = r.frames
+			if lastFrames[*r.tab] == nil {
+				lastFrames[*r.tab] = map[string]string{}
+			}
+			maps.Copy(lastFrames[*r.tab], r.frames)
 		}
 	}
 	if len(ok) != len(succ) {
@@ -646,7 +653,7 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 // when the click is not measured (#471).
 func clickReports(c actCall, reports []report, pc *pageCache) func(report) bool {
 	top := pc.info(c.res.before)
-	if _, inFrame := c.res.beforeFrames[c.args().Ref]; !inFrame {
+	if c.res.beforeFrames[c.args().Ref] == "" {
 		if top == nil || !top.clicks {
 			return nil
 		}
