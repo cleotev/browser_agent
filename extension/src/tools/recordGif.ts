@@ -31,13 +31,17 @@ type Started = { tab_id: number; page: PageHeader; result: { recording: true } }
 type Stopped = { tab_id: number; page: PageHeader; result: { frames: string[]; skipped: number } };
 
 // The key goes before the first command (beginRecording, AM47). A throw after it, as from the rule
-// for the site where the call landed (landedPage), ends the recording that this call began.
+// for the site where the call landed (landedPage), ends the recording that this call began. So
+// does a start whose call already has its answer, as the limit or a dialog during its capture:
+// the client did not get recording: true, and nothing is written after the end of a call (AM47).
 async function start(call: ToolCall, tabId: number): Promise<Started> {
   const rec = await beginRecording(call, tabId);
   if (rec === null) return { tab_id: tabId, page: await landedPage(call, tabId), result: { recording: true } };
   try {
     await takeFrame(call, tabId);
-    return { tab_id: tabId, page: await landedPage(call, tabId), result: { recording: true } };
+    const page = await landedPage(call, tabId);
+    if (!callOpen(call)) throw new ToolError(timeoutError("tool", call.tool));
+    return { tab_id: tabId, page, result: { recording: true } };
   } catch (thrown) {
     endRecording(tabId, rec);
     throw thrown;

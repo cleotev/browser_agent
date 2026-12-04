@@ -170,10 +170,13 @@ func palettedFrames(frames [][]byte) ([]*image.Paletted, error) {
 func encodePaletted(images []*image.Paletted) ([]byte, error) {
 	// An empty Config takes the size of the first frame, and a larger later frame then
 	// fails. A Config palette that is the palette of the frames gives one global color
-	// table.
-	g := &gif.GIF{Image: images, Delay: make([]int, len(images)), LoopCount: -1, Config: image.Config{ColorModel: color.Palette(palette.Plan9)}}
+	// table. Each frame clears its area when the next one comes, so a frame smaller than
+	// the one before it, after a resize of the view, shows no part of the frame before.
+	g := &gif.GIF{Image: images, Delay: make([]int, len(images)), Disposal: make([]byte, len(images)), LoopCount: -1,
+		Config: image.Config{ColorModel: color.Palette(palette.Plan9)}}
 	for i, p := range images {
 		g.Delay[i] = gifDelay
+		g.Disposal[i] = gif.DisposalBackground
 		g.Config.Width, g.Config.Height = max(g.Config.Width, p.Rect.Dx()), max(g.Config.Height, p.Rect.Dy())
 	}
 	var buf bytes.Buffer
