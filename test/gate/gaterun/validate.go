@@ -625,8 +625,18 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if err := oneOf("in", k.In, axScopes...); err != nil {
 			return err
 		}
-		if (k.Contains == "") == (k.Lacks == "") {
-			return errors.New("ax needs contains or lacks, and not both")
+		forms := 0
+		for _, set := range []bool{k.Contains != "", k.Lacks != "", k.Absent} {
+			if set {
+				forms++
+			}
+		}
+		switch {
+		case forms != 1:
+			return errors.New("ax needs one of contains, lacks, and absent: true, and only one")
+		case k.Absent && k.In == "chrome":
+			// The first row of each read, the application, is in the scope chrome.
+			return errors.New("ax absent: true takes no in: chrome, which each read has")
 		}
 	case ckNoText:
 		k := c.NoText
