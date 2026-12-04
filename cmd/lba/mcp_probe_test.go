@@ -762,12 +762,12 @@ func TestProbeSuccessClearsCounts(t *testing.T) {
 }
 
 // TestProbeInitializeAndList proves UC21 through the real flag and the real file:
-// the list has 16 tools, screenshot only when a setting turns it on, record_gif,
+// the list has 17 tools, screenshot only when a setting turns it on, record_gif,
 // network_read, and console_read only with --dev-tools or the config key dev_tools (D8),
 // and eval_js only with the config key eval_js (D17).
 func TestProbeInitializeAndList(t *testing.T) {
-	tools := []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "find", "form_fill", "hand_over",
-		"navigate", "page_text", "read_page", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
+	tools := []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "file_upload", "find", "form_fill",
+		"hand_over", "navigate", "page_text", "read_page", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 	withShot := slices.Sorted(slices.Values(append(slices.Clone(tools), "screenshot")))
 	withDev := slices.Sorted(slices.Values(append(slices.Clone(tools), "record_gif", "network_read", "console_read")))
 	withEval := slices.Sorted(slices.Values(append(slices.Clone(tools), "eval_js")))

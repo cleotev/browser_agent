@@ -159,7 +159,7 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 21 tools with every setting on, and 16 with screenshots,
+// TestMCPInitializeAndList: 22 tools with every setting on, and 17 with screenshots,
 // dev_tools, and eval_js off (spec 17.3, Screenshots, spec 17.4, Requests and results,
 // and D8, D17).
 // Each daemon runs in its own subtest, because each needs its own root.

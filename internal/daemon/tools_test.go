@@ -20,14 +20,14 @@ import (
 
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "console_read", "downloads_list", "eval_js", "find",
-	"form_fill", "hand_over", "navigate", "network_read", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close",
-	"tab_list", "tab_open", "wait_for"}
+var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload",
+	"find", "form_fill", "hand_over", "navigate", "network_read", "page_text", "read_page", "record_gif", "screenshot", "tab_add",
+	"tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
-// daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
-// which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "file_upload"}
+// daemon: secret_site is an inner request. Each P1 tool has its issue now, and each
+// moved its name to allTools in its PR (AM41).
+var contractOnly = []string{"secret_site"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -82,10 +82,12 @@ func TestToolNames(t *testing.T) {
 // TestTypeSecretBlockedTab proves it. The form_fill override uses callTabInner for
 // each secret_site step and callTab for its request: TestFormFillBlockedTab proves it.
 // The record_gif override uses forward for both ops: TestRecordGIFBlockedTab proves it.
+// The file_upload override uses forward after its path check: TestFileUploadBlockedTab
+// proves it.
 func TestTabToolsUseForward(t *testing.T) {
 	for _, def := range toolTable {
 		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
-		if hasTab && toolOverrides[def.name] != nil && def.name != "act" && def.name != toolFormFill && def.name != toolRecordGIF {
+		if hasTab && toolOverrides[def.name] != nil && !slices.Contains([]string{"act", toolFormFill, toolRecordGIF, toolFileUpload}, def.name) {
 			t.Errorf("%s has a tab_id and an override: the override must use callTab, and this test must then change", def.name)
 		}
 	}
@@ -179,6 +181,8 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 		bad = p["type"] != "string" || len(p) != 2
 	case kindFormFields: // TestFormFillEqualsDraft holds the whole schema.
 		bad = p["type"] != "array" || p["minItems"] != float64(f.low) || p["maxItems"] != float64(f.high)
+	case kindFilePath: // No pattern (spec 17.5, file_upload, item 1).
+		bad = p["type"] != "string" || p["minLength"] != float64(f.low) || p["maxLength"] != float64(f.high) || len(p) != 4
 	}
 	if bad {
 		t.Errorf("field %s has schema %v", f.name, p)
@@ -186,9 +190,9 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, dev_tools
-// (D8), and eval_js (D17): 21 tools with the four on, 20 with screenshots, launch, or
-// eval_js off, 19 with screenshots and launch off, 18 with dev_tools off or with
-// screenshots, launch, and eval_js off, and 15 with the four off. dev_tools alone adds no
+// (D8), and eval_js (D17): 22 tools with the four on, 21 with screenshots, launch, or
+// eval_js off, 20 with screenshots and launch off, 19 with dev_tools off or with
+// screenshots, launch, and eval_js off, and 16 with the four off. dev_tools alone adds no
 // eval_js.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
@@ -228,8 +232,9 @@ func TestToolListUnder3000Tokens(t *testing.T) {
 	}
 }
 
-// TestQuietTools is spec 17.3, field rule 7: act, form_fill, navigate, and wait_for
-// send quiet_ms, and only act takes it in a call (form_fill: AM59).
+// TestQuietTools is spec 17.3, field rule 7: act, file_upload, form_fill, navigate, and
+// wait_for send quiet_ms, and only act takes it in a call (form_fill: AM59; file_upload:
+// spec 17.5, file_upload, item 2).
 func TestQuietTools(t *testing.T) {
 	var quiet, takes []string
 	for _, def := range toolTable {
@@ -241,7 +246,7 @@ func TestQuietTools(t *testing.T) {
 		}
 	}
 	slices.Sort(quiet)
-	if !slices.Equal(quiet, []string{"act", "form_fill", "navigate", "wait_for"}) {
+	if !slices.Equal(quiet, []string{"act", "file_upload", "form_fill", "navigate", "wait_for"}) {
 		t.Errorf("quiet tools = %v", quiet)
 	}
 	if !slices.Equal(takes, []string{"act"}) {
@@ -273,8 +278,9 @@ func TestWithQuietMS(t *testing.T) {
 // check refuses, apart from what a schema cannot say: the key of act, the integer
 // forms -0 and 1e2, and the fields of form_fill, whose rule "exactly one of value,
 // option, or secret" is in the check and the desc, not in a oneOf
-// (TestFormFieldsSchemaAgrees has those samples). A key name of type_secret has its
-// pattern, so it is exact.
+// (TestFormFieldsSchemaAgrees has those samples), and the NUL rule of a path of
+// file_upload, which is in the check only (spec 17.5, file_upload, item 1; AM64). A key
+// name of type_secret has its pattern, so it is exact.
 func TestSchemaAgreesWithCheck(t *testing.T) {
 	for _, def := range buildTools(allOn) {
 		for _, f := range def.fields {
@@ -298,7 +304,8 @@ func TestSchemaAgreesWithCheck(t *testing.T) {
 				schemaOK := rs.Validate(v) == nil
 				checkOK := checkField(f, []byte(value), new(checkedArgs)) == nil
 				integer := f.kind == kindTabID || f.kind == kindInteger
-				exact := f.kind != kindKey && f.kind != kindFormFields && !(integer && (value == "-0" || value == "1e2"))
+				nul := f.kind == kindFilePath && strings.Contains(value, `\u0000`)
+				exact := f.kind != kindKey && f.kind != kindFormFields && !(integer && (value == "-0" || value == "1e2")) && !nul
 				if checkOK && !schemaOK || exact && checkOK != schemaOK {
 					t.Errorf("%s.%s %s: check %v, schema %v", def.name, f.name, value, checkOK, schemaOK)
 				}
@@ -456,4 +463,19 @@ func TestConsoleReadEqualsDraft(t *testing.T) {
 		t.Fatal("the list with dev_tools has no console_read")
 	}
 	wantDraft(t, def, draftConsoleRead)
+}
+
+// draftFileUpload is the tool object of the draft file_upload of #398, word for word as
+// test/investigate/drafts.json had it before #404 removed it (AM42, AM64).
+const draftFileUpload = `{"description":"Give a file to a file input or to its button. The user must allow each file.","inputSchema":{"additionalProperties":false,"properties":{"path":{"description":"Absolute path, or a path that starts with ~/.","maxLength":1024,"minLength":1,"type":"string"},"ref":{"description":"The file input or its button.","pattern":"^e[1-9][0-9]{0,5}$","type":"string"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id","ref","path"],"type":"object"},"name":"file_upload"}`
+
+// TestFileUploadEqualsDraft: the default list has file_upload, and its name, description,
+// and input schema equal the draft, with path of 1 to 1,024 characters and no pattern
+// (D8, AM42, AM64).
+func TestFileUploadEqualsDraft(t *testing.T) {
+	def, ok := buildTools(config.Settings{})[toolFileUpload]
+	if !ok {
+		t.Fatal("the default list has no file_upload")
+	}
+	wantDraft(t, def, draftFileUpload)
 }

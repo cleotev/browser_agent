@@ -114,8 +114,8 @@ type realTool struct{ name, sw string }
 // row with its switch and removes its draft from drafts.json (AM42).
 var realTools = []realTool{
 	{"act", ""}, {"browser_launch", ""}, {"browser_status", ""}, {"clipboard", ""}, {"console_read", "dev_tools"},
-	{"downloads_list", ""}, {"eval_js", "eval_js"}, {"find", ""}, {"form_fill", ""}, {"hand_over", ""}, {"navigate", ""},
-	{"network_read", "dev_tools"}, {"page_text", ""}, {"read_page", ""}, {"record_gif", "dev_tools"},
+	{"downloads_list", ""}, {"eval_js", "eval_js"}, {"file_upload", ""}, {"find", ""}, {"form_fill", ""}, {"hand_over", ""},
+	{"navigate", ""}, {"network_read", "dev_tools"}, {"page_text", ""}, {"read_page", ""}, {"record_gif", "dev_tools"},
 	{screenshotTool, "screenshots"}, {"tab_add", ""}, {"tab_close", ""}, {"tab_list", ""}, {"tab_open", ""}, {"wait_for", ""},
 }
 
