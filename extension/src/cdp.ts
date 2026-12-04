@@ -869,9 +869,12 @@ export function handleEvent(
       for (const hook of networkHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
       return;
     // The events of the replay of console_read (#405; INV J1, J5). They come only while a call has
-    // Runtime or Log on in the session, and the hook of the call drops the event of another tab.
+    // Runtime or Log on in the session, and the hook of the call drops the event of another tab. An
+    // exceptionRevoked takes back an exceptionThrown, as for a rejected promise that the page handles
+    // later.
     case "Runtime.consoleAPICalled":
     case "Runtime.exceptionThrown":
+    case "Runtime.exceptionRevoked":
     case "Log.entryAdded":
       for (const hook of consoleHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
       return;

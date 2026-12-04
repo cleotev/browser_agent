@@ -27,10 +27,12 @@ const REPLAY_MARGIN_MS = 1_000;
 
 type Answer = { tab_id: number; page: PageHeader & { console: ConsoleEntry[] }; result: { dropped: number } };
 
-// One entry with the timestamp of its event, for the order across the sessions.
+// One entry with the timestamp of its event, for the order across the sessions. An exception keeps
+// the key of its session and exceptionId, so an exceptionRevoked can take it back.
 interface Timed {
   at: number;
   entry: ConsoleEntry;
+  key?: string;
 }
 
 type Params = Record<string, unknown>;
@@ -65,11 +67,18 @@ function timeOf(value: unknown): number {
   return typeof value === "number" ? value : 0;
 }
 
+// The key of an exception: its session and its exceptionId, which Chrome gives again in the
+// exceptionRevoked of a rejected promise that the page handled later (from general knowledge of the
+// V8 inspector, not verified live). The replay sends the revoke after its exception.
+function exceptionKey(sessionId: string | undefined, id: unknown): string | undefined {
+  return typeof id === "number" ? `${sessionId ?? ""}|${id}` : undefined;
+}
+
 // The entry of one event, at the hook, so no raw params stay. A console call joins its args with
 // one space and takes the url of its first stack frame. An exception takes the description of the
 // exception (an Error, with its stack), else the text of exceptionDetails. A Log entry keeps the
 // source network, and each other source is other.
-function timed({ method, params }: DomainEvent): Timed | undefined {
+function timed({ method, params, sessionId }: DomainEvent): Timed | undefined {
   switch (method) {
     case "Runtime.consoleAPICalled": {
       const args = Array.isArray(params.args) ? params.args : [];
@@ -80,7 +89,9 @@ function timed({ method, params }: DomainEvent): Timed | undefined {
     case "Runtime.exceptionThrown": {
       const details = objectOf(params.exceptionDetails);
       const described = text(objectOf(details.exception).description) || text(details.text);
-      return { at: timeOf(params.timestamp), entry: entryOf("error", "exception", described, text(details.url)) };
+      const key = exceptionKey(sessionId, details.exceptionId);
+      const entry = entryOf("error", "exception", described, text(details.url));
+      return { at: timeOf(params.timestamp), entry, ...(key === undefined ? {} : { key }) };
     }
     case "Log.entryAdded": {
       const entry = objectOf(params.entry);
@@ -152,7 +163,14 @@ export const consoleRead: ToolHandler = (call) =>
     const open = (): boolean => callOpen(call) && Date.now() < until;
     const kept: Timed[] = [];
     const remove = onConsoleEvent((event) => {
-      const one = event.tabId === tabId ? timed(event) : undefined;
+      if (event.tabId !== tabId) return;
+      if (event.method === "Runtime.exceptionRevoked") {
+        const key = exceptionKey(event.sessionId, event.params.exceptionId);
+        const at = key === undefined ? -1 : kept.findIndex((one) => one.key === key);
+        if (at !== -1) kept.splice(at, 1);
+        return;
+      }
+      const one = timed(event);
       if (one !== undefined) kept.push(one);
     });
     try {

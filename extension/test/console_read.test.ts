@@ -68,10 +68,14 @@ function logged(type: string, args: object[], timestamp: number, url?: string): 
 }
 
 // A Runtime.exceptionThrown, with `exception` when one is given.
-function thrown(timestamp: number, exception?: object, url = URL): Event {
-  const details = { exceptionId: 1, text: "Uncaught", lineNumber: 45, columnNumber: 43, scriptId: "3", url, executionContextId: 1 };
+function thrown(timestamp: number, exception?: object, url = URL, exceptionId = 1): Event {
+  const details = { exceptionId, text: "Uncaught", lineNumber: 45, columnNumber: 43, scriptId: "3", url, executionContextId: 1 };
   return ["Runtime.exceptionThrown", { timestamp, exceptionDetails: exception === undefined ? details : { ...details, exception } }];
 }
+
+// A Runtime.exceptionRevoked of the exception `exceptionId`, as for a rejected promise that the page
+// handled later.
+const revoked = (exceptionId: number): Event => ["Runtime.exceptionRevoked", { reason: "Handler added to rejected promise", exceptionId }];
 
 // A Log.entryAdded, with `url` when one is given.
 function added(source: string, level: string, text: string, timestamp: number, url?: string): Event {
@@ -238,6 +242,7 @@ test("onConsoleEvent gives each console event of a linked tab to the hook, with 
   const fire = () => {
     emit(env, LOAD_ERROR);
     emit(env, EXCEPTION, "s1");
+    emit(env, revoked(1), "s1");
     emit(env, NOT_FOUND);
     emit(env, ["Network.requestWillBeSent", { requestId: "r1" }]);
     emit(env, LOAD_ERROR, "s9");
@@ -250,6 +255,7 @@ test("onConsoleEvent gives each console event of a linked tab to the hook, with 
     [
       [TAB, LOAD_ERROR[0], LOAD_ERROR[1], undefined],
       [TAB, EXCEPTION[0], EXCEPTION[1], "s1"],
+      [TAB, "Runtime.exceptionRevoked", revoked(1)[1], "s1"],
       [TAB, NOT_FOUND[0], NOT_FOUND[1], undefined],
     ],
   );
@@ -257,7 +263,7 @@ test("onConsoleEvent gives each console event of a linked tab to the hook, with 
 
   remove();
   fire();
-  assert.equal(got.length, 3, "no event after the remover");
+  assert.equal(got.length, 4, "no event after the remover");
 });
 
 // --- The entries (D19, AM8, AM41, AM46). Rule 7: see the file header.
@@ -298,13 +304,16 @@ test("D19 AM8 consoleAPICalled: error and assert give error, warning gives warni
   runtimeEnables(env, 1);
 });
 
-test("D19 exceptionThrown gives error and exception with the description of the exception, else the text of exceptionDetails, and its url; Log.entryAdded gives error, warning, or info (for verbose and info), and network, or other (for javascript, violation, and other), with its text and url", async (t) => {
+test("D19 exceptionThrown gives error and exception with the description of the exception, else the text of exceptionDetails, and its url, and an exceptionRevoked takes back the exception of its id; Log.entryAdded gives error, warning, or info (for verbose and info), and network, or other (for javascript, violation, and other), with its text and url", async (t) => {
   const env = await bootConsole(t);
 
   const entries = await consoleOf(env, [
     EXCEPTION,
     thrown(2, { type: "string", value: "boom" }), // A thrown primitive has no description.
     thrown(3, undefined, ""),
+    thrown(3.5, { type: "object", description: "Error: lba-handled" }, URL, 9),
+    revoked(9), // Takes back the exception 9 only.
+    revoked(99), // No exception has this id.
     added("network", "error", MISSING, 4, FAVICON),
     added("javascript", "warning", "lba-log-warning", 5, URL),
     added("violation", "verbose", "lba-log-verbose", 6),
