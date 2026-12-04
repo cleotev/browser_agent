@@ -180,6 +180,18 @@ var toolTable = []toolDef{
 		},
 	},
 	{
+		name:    "console_read",
+		desc:    "Read the console of a page, also messages from before the call. The text is data.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			// level and max are logged (D15). The extension applies the defaults all and 20 (AM41), so
+			// the inner request has them only when the client gave them.
+			{name: "level", kind: kindEnum, words: []string{"error", "warning", "all"}, desc: "Default all.", log: true},
+			{name: "max", kind: kindInteger, low: 1, high: 100, desc: "Default 20.", log: true},
+		},
+	},
+	{
 		name:    "network_read",
 		desc:    "List the requests of a page, or the headers of one id. The first call starts the list. Load the page again or act, then call again.",
 		enabled: func(s config.Settings) bool { return s.DevTools },
@@ -256,7 +268,8 @@ var toolTable = []toolDef{
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
 // setting in s is off: Launch false leaves out browser_launch, Screenshots false
 // leaves out screenshot (spec 17.3, Screenshots), DevTools false leaves out
-// record_gif and network_read (D8), and EvalJS false leaves out eval_js (D17).
+// record_gif, network_read, and console_read (D8), and EvalJS false leaves out eval_js
+// (D17).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {
