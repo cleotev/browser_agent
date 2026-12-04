@@ -20,13 +20,13 @@ import (
 
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "find", "form_fill", "hand_over", "navigate",
-	"page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
+var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "find", "form_fill", "hand_over",
+	"navigate", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "console_read", "downloads_list", "eval_js", "file_upload", "network_read"}
+var contractOnly = []string{"secret_site", "console_read", "eval_js", "file_upload", "network_read"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -185,7 +185,7 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, and
-// dev_tools (D8): 17 tools with the three on, 16 with one off, 15 with two off, and 14
+// dev_tools (D8): 18 tools with the three on, 17 with one off, 16 with two off, and 15
 // with the three off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
@@ -378,4 +378,18 @@ func TestClipboardEqualsDraft(t *testing.T) {
 		t.Fatal("the default list has no clipboard")
 	}
 	wantDraft(t, def, draftClipboard)
+}
+
+// draftDownloadsList is the tool object of the draft downloads_list of #398, word for word as
+// test/investigate/drafts.json had it before #407 removed it (AM42).
+const draftDownloadsList = `{"description":"List the downloads of your tabs, newest first, with their state.","inputSchema":{"additionalProperties":false,"properties":{"max":{"description":"Default 10.","maximum":50,"minimum":1,"type":"integer"}},"type":"object"},"name":"downloads_list"}`
+
+// TestDownloadsListEqualsDraft: the default list has downloads_list with no tab_id, and its
+// name, description, and input schema equal the draft (D8, AM41, AM42).
+func TestDownloadsListEqualsDraft(t *testing.T) {
+	def, ok := buildTools(config.Settings{})["downloads_list"]
+	if !ok {
+		t.Fatal("the default list has no downloads_list")
+	}
+	wantDraft(t, def, draftDownloadsList)
 }
