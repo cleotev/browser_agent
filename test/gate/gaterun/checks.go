@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/audit"
 )
 
-// This file holds the 14 check forms. A check reads only the lines of its row, but
+// This file holds the 15 check forms. A check reads only the lines of its row, but
 // audit with pairs: "run" reads the audit logs of the whole run.
 
 // cdpAccepted are the commands that each tool may send: the two of each attach, and
@@ -54,6 +55,8 @@ func (rr *rowRun) check(n int, c *CheckStep) error {
 		return expanded(rr, c.CDP, rr.checkCDP)
 	case ckImage:
 		return expanded(rr, c.Image, rr.checkImage)
+	case ckWindows:
+		return expanded(rr, c.Windows, rr.checkWindows)
 	}
 	return fmt.Errorf("unknown check form %q", c.What)
 }
@@ -168,7 +171,8 @@ func (rr *rowRun) checkReport(k *CkReport) error {
 	return nil
 }
 
-// checkFile wants a file at a path or a glob, or no file there.
+// checkFile wants a file at a path or a glob, or no file there. With a mode, each
+// file there, or folder, has exactly those permission bits.
 func checkFile(k *CkFile) error {
 	found, err := filepath.Glob(k.Path)
 	if err != nil {
@@ -179,6 +183,18 @@ func checkFile(k *CkFile) error {
 		return fmt.Errorf("no file %s", k.Path)
 	case k.State == "absent" && len(found) > 0:
 		return fmt.Errorf("the file %s is there", found[0])
+	case k.Mode == "": // The validator takes a mode only with state present.
+		return nil
+	}
+	want := modeBits(k.Mode)
+	for _, path := range found {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if got := info.Mode().Perm(); got != want {
+			return fmt.Errorf("%s has mode %04o, want %s", path, got, k.Mode)
+		}
 	}
 	return nil
 }
@@ -491,8 +507,10 @@ func (rr *rowRun) checkInitialize(k *CkInitialize) error {
 // checkCDP is the check of t20Reasons of M2.1, with the lists as data. For each end
 // line of the row, the key is the tool, or for act the action from the start line
 // with the same id. Each command of the line is in the list of that key or is one of
-// the three accepted commands. Any other .enable fails. Each entry of cover has an
-// end line.
+// the three accepted commands. Any other .enable fails, unless enables names it for
+// that key (D14). For a key of paired, each X.enable of the line has an X.disable
+// after it, and for a key of require, the line has each of its commands (AM39). Each
+// entry of cover has an end line.
 func (rr *rowRun) checkCDP(k *CkCDP) error {
 	lines, err := rr.auditLines()
 	if err != nil {
@@ -524,14 +542,25 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 			continue
 		}
 		commands, _ := line.obj["cdp"].([]any)
+		var sent []string
 		for _, v := range commands {
 			cmd, _ := v.(string)
+			sent = append(sent, cmd)
 			switch {
 			case slices.Contains(cdpAccepted, cmd):
+			case slices.Contains(k.Enables[key], cmd): // The validator takes only .enable commands there.
 			case strings.HasSuffix(cmd, ".enable"):
 				faults = append(faults, fmt.Sprintf("%s sent %s", key, cmd))
 			case !slices.Contains(allowed, cmd):
 				faults = append(faults, fmt.Sprintf("%s sent %s, which is not in its list", key, cmd))
+			}
+		}
+		if slices.Contains(k.Paired, key) {
+			faults = append(faults, unpaired(key, sent)...)
+		}
+		for _, want := range k.Require[key] {
+			if !slices.Contains(sent, want) {
+				faults = append(faults, fmt.Sprintf("%s has no %s", key, want))
 			}
 		}
 	}
@@ -542,6 +571,46 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 	}
 	if len(faults) > 0 {
 		return errors.New(clip(strings.Join(faults, "; "), 400))
+	}
+	return nil
+}
+
+// unpaired returns one fault for each domain X of an end line whose X.enable, other
+// than the accepted commands, has no X.disable after it in the same list (D14). Each
+// disable closes one open enable.
+func unpaired(key string, sent []string) []string {
+	open := map[string]int{}
+	for _, cmd := range sent {
+		if slices.Contains(cdpAccepted, cmd) {
+			continue
+		}
+		if d, ok := strings.CutSuffix(cmd, ".enable"); ok {
+			open[d]++
+		} else if d, ok := strings.CutSuffix(cmd, ".disable"); ok && open[d] > 0 {
+			open[d]--
+		}
+	}
+	var faults []string
+	for _, d := range slices.Sorted(maps.Keys(open)) {
+		if open[d] > 0 {
+			faults = append(faults, fmt.Sprintf("%s sent %s.enable with no %s.disable", key, d, d))
+		}
+	}
+	return faults
+}
+
+// checkWindows counts the windows of the scratch Chrome on the screen (AM39).
+func (rr *rowRun) checkWindows(k *CkWindows) error {
+	u, err := rr.needUI()
+	if err != nil {
+		return err
+	}
+	n, err := u.windowCount()
+	if err != nil {
+		return err
+	}
+	if n != *k.Count {
+		return fmt.Errorf("the scratch Chrome has %d windows on the screen, want %d", n, *k.Count)
 	}
 	return nil
 }

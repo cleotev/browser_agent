@@ -18,8 +18,8 @@ import (
 )
 
 // This file runs one row: the start of its Chrome and its clients, the dispatcher of
-// its steps, and the step kinds call, wait, save, and cmd. checks.go has the checks,
-// and ui.go has the routes of a ui step.
+// its steps and its cleanup steps, and the step kinds call, wait, save, and cmd.
+// checks.go has the checks, and ui.go has the routes of a ui step.
 
 const (
 	logPoll    = 250 * time.Millisecond // The time between two reads of a log.
@@ -44,6 +44,8 @@ type rowRun struct {
 	cmds    map[string]map[string]any // The result of each cmd step with an as.
 	fresh   *exec.Cmd                 // The second server of a row with a $fresh host.
 	scratch bool                      // The row started a scratch Chrome.
+
+	inCleanup bool // The cleanup steps run: their files are named cleanup-<nn>.
 }
 
 func newRowRun(e *engine, r *Row) *rowRun {
@@ -55,7 +57,9 @@ func newRowRun(e *engine, r *Row) *rowRun {
 
 func (rr *rowRun) serverLog() string { return rr.e.serverLog() }
 
-// run runs the row and returns the reason of its failure, or "".
+// run runs the row and returns the reason of its failure, or "". The order: the start,
+// the steps up to the first failure, the evidence of a failure, the cleanup steps, and
+// the end of the row.
 func (rr *rowRun) run() string {
 	reason := ""
 	if err := os.RemoveAll(rr.dir); err != nil {
@@ -64,22 +68,66 @@ func (rr *rowRun) run() string {
 	if err := os.MkdirAll(rr.dir, 0o700); err != nil {
 		return err.Error()
 	}
-	err := rr.start()
-	if err == nil {
+	if err := rr.start(); err != nil {
+		reason = err.Error()
+	} else {
 		for i := range rr.row.Steps {
 			s := &rr.row.Steps[i]
 			if err := rr.step(i+1, s); err != nil {
-				reason = fmt.Sprintf("step %d (%s): %v", i+1, s.Kind, err)
+				reason = stepError(i, s, err).Error()
 				break
 			}
 		}
-	} else {
-		reason = err.Error()
 	}
-	if err := rr.finish(reason != ""); err != nil && reason == "" {
+	// fail.ax and fail.png show the failed state, before a cleanup step changes it.
+	if reason != "" {
+		rr.keepFailure()
+	}
+	if why := rr.runCleanup(); why != "" {
+		if reason == "" {
+			rr.keepFailure()
+			reason = why
+		} else {
+			reason += "; " + why
+		}
+	}
+	if err := rr.finish(); err != nil && reason == "" {
 		reason = err.Error()
 	}
 	return oneLine(reason)
+}
+
+// runCleanup runs the cleanup steps of the row (AM12) after its steps, pass or fail,
+// while its daemons and its Chrome still run. A step that names a reference with no
+// value is skipped with a NOTE line. A failed step does not stop the others. It
+// returns the faults, or "".
+func (rr *rowRun) runCleanup() string {
+	if len(rr.row.Cleanup) == 0 {
+		return ""
+	}
+	if rr.sc == nil {
+		rr.note("cleanup skipped, the row stopped before its references had values")
+		return ""
+	}
+	rr.inCleanup = true
+	var faults []string
+	for i := range rr.row.Cleanup {
+		s := &rr.row.Cleanup[i]
+		if name := rr.sc.missing(s.inner()); name != "" {
+			rr.note(fmt.Sprintf("cleanup step %d skipped, no value for $%s", i+1, name))
+			continue
+		}
+		if err := rr.step(i+1, s); err != nil {
+			faults = append(faults, cleanupError(i, s, err).Error())
+		}
+	}
+	return strings.Join(faults, "; ")
+}
+
+// note prints one NOTE line of the row and puts it in gaterun.log.
+func (rr *rowRun) note(text string) {
+	fmt.Fprintf(rr.e.stdout, "NOTE %s: %s\n", rr.row.ID, text)
+	rr.e.logf("NOTE %s: %s", rr.row.ID, text)
 }
 
 // start makes the row ready for its first step: the home, the marks, the second
@@ -145,7 +193,7 @@ func (rr *rowRun) start() error {
 		}
 		rr.fresh, freshPort = server, port
 	}
-	rr.sc = liveScope(e.port, freshPort, rr.h.home, rr.h.root)
+	rr.sc = liveScope(e.port, freshPort, rr.h.home, rr.h.root, e.repo, e.bin)
 
 	for i := range r.Files {
 		if err := rr.writeFile(&r.Files[i]); err != nil {
@@ -200,13 +248,16 @@ func (rr *rowRun) startChrome() error {
 	return e.acts.waitReady(h, []string{"--profile", profile}, filepath.Join(rr.dir, "ready.err"))
 }
 
-// startClient starts the daemon of one client and keeps its initialize result.
+// startClient starts the daemon of one client and keeps its initialize result. Its
+// pid is the value of $client_<key>, the client tag of the host (AM49), so a do start
+// gives the name a new value.
 func (rr *rowRun) startClient(key string) error {
 	d, err := rr.e.launch.start(key, rr.row.Clients[key], rr.e.envOf(rr.h), filepath.Join(rr.dir, key+".err"))
 	if err != nil {
 		return fmt.Errorf("client %s: %w", key, err)
 	}
 	rr.daemons[key] = d
+	rr.sc.set(clientRef(key), float64(d.cmd.Process.Pid))
 	rr.inits = append(rr.inits, d.initResult)
 	rr.keep("initialize-"+key+".json", append([]byte(d.initResult), '\n'))
 	return nil
@@ -231,13 +282,11 @@ func (rr *rowRun) writeFile(spec *FileSpec) error {
 	return os.Chmod(path, spec.perm()) // WriteFile keeps the mode of a file that exists.
 }
 
-// finish runs after the steps, pass or fail: the evidence, the end of the daemons, of
-// the second server, and of the Chrome, and for a home of its own the pass.
-func (rr *rowRun) finish(failed bool) error {
+// finish runs after the steps and the cleanup steps, pass or fail: the replies, the
+// end of the daemons, of the second server, and of the Chrome, the logs, and for a
+// home of its own the pass. run keeps the evidence of a failure before it.
+func (rr *rowRun) finish() error {
 	e := rr.e
-	if failed {
-		rr.keepFailure()
-	}
 	rr.keepReplies()
 	for _, d := range rr.daemons {
 		e.launch.stop(d)
@@ -367,7 +416,7 @@ func (rr *rowRun) send(n int, d *daemon, st *CallStep) (*call, error) {
 		token = st.Progress.Token
 	}
 	c, err := d.send(st.Tool, args, token)
-	c.as, c.stepN, c.step = st.As, n, st
+	c.as, c.stepN, c.step, c.cleanup = st.As, n, st, rr.inCleanup
 	rr.sent = append(rr.sent, c)
 	if st.As != "" {
 		rr.calls[st.As] = c
@@ -440,6 +489,11 @@ func judge(c *call, st *CallStep) error {
 				return fmt.Errorf("the result has %s, which it must lack", path)
 			}
 		}
+		if len(ex.Contains) > 0 {
+			if err := containsAll(ex.Contains, c.block); err != nil {
+				return err
+			}
+		}
 	}
 	if st.Events != nil {
 		got, _ := pick(c.block, "events")
@@ -459,6 +513,32 @@ func judge(c *call, st *CallStep) error {
 	}
 	if st.Progress != nil && c.progress < st.Progress.Min {
 		return fmt.Errorf("%d progress notifications before the result, want %d or more", c.progress, st.Progress.Min)
+	}
+	return nil
+}
+
+// containsAll is the expect form contains (AM51): for each path, each item equals at
+// least one item of the list at that path, by the compare of has, in any order and
+// with other items there. A path that is no list fails.
+func containsAll(raw json.RawMessage, block any) error {
+	var want map[string][]any
+	if err := json.Unmarshal(raw, &want); err != nil {
+		return fmt.Errorf("contains: %w", err)
+	}
+	for _, path := range slices.Sorted(maps.Keys(want)) {
+		got, ok := pick(block, path)
+		if !ok {
+			return fmt.Errorf("the result has no %s", path)
+		}
+		list, isList := got.([]any)
+		if !isList {
+			return fmt.Errorf("the result has no list at %s: %s", path, clip(textOf(got), 300))
+		}
+		for _, item := range want[path] {
+			if !slices.ContainsFunc(list, func(g any) bool { return subset(item, g) }) {
+				return fmt.Errorf("the list at %s has no item %s: %s", path, textOf(item), clip(textOf(got), 300))
+			}
+		}
 	}
 	return nil
 }
@@ -712,7 +792,8 @@ func (rr *rowRun) saveStep(s *SaveStep) error {
 }
 
 // cmdStep runs one command with no shell, from the repository root, and judges its
-// exit code and its output.
+// exit code and its output. The output goes to cmd-<nn>.out, or for a cleanup step to
+// cleanup-<nn>.out.
 func (rr *rowRun) cmdStep(n int, c *CmdStep) error {
 	limit := c.timeout()
 	ctx, cancel := context.WithTimeout(rr.e.ctx, limit)
@@ -722,7 +803,11 @@ func (rr *rowRun) cmdStep(n int, c *CmdStep) error {
 	cmd.Env = rr.e.envOf(rr.h)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
-	rr.keep(fmt.Sprintf("cmd-%02d.out", n), out)
+	file := fmt.Sprintf("cmd-%02d.out", n)
+	if rr.inCleanup {
+		file = fmt.Sprintf("cleanup-%02d.out", n)
+	}
+	rr.keep(file, out)
 	code := 0
 	var exit *exec.ExitError
 	switch {
@@ -741,16 +826,16 @@ func (rr *rowRun) cmdStep(n int, c *CmdStep) error {
 	}
 	want := c.expect()
 	if code != want.Exit {
-		return fmt.Errorf("%s exited with %d, want %d, see cmd-%02d.out", c.Argv[0], code, want.Exit, n)
+		return fmt.Errorf("%s exited with %d, want %d, see %s", c.Argv[0], code, want.Exit, file)
 	}
 	for _, part := range want.Out {
 		if !strings.Contains(text, part) {
-			return fmt.Errorf("the output has no %q, see cmd-%02d.out", part, n)
+			return fmt.Errorf("the output has no %q, see %s", part, file)
 		}
 	}
 	for _, part := range want.NotOut {
 		if strings.Contains(text, part) {
-			return fmt.Errorf("the output has %q, see cmd-%02d.out", part, n)
+			return fmt.Errorf("the output has %q, see %s", part, file)
 		}
 	}
 	return nil
@@ -799,6 +884,8 @@ func (rr *rowRun) uiStep(s *UIStep) error {
 		return rr.startChrome()
 	case "ungroup":
 		return u.ungroup(s.Name)
+	case "host_term":
+		return u.hostTerm()
 	}
 	return fmt.Errorf("unknown do value %q", s.Do)
 }

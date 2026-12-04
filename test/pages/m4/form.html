@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 form</title>
+</head>
+<body>
+<form id="form">
+<p><label for="name">Name</label> <input id="name" name="name" type="text"></p>
+<p><label for="color">Color</label> <select id="color" name="color"><option value="Red">Red</option><option value="Blue">Blue</option></select></p>
+<p><label for="password">Password</label> <input id="password" name="password" type="password"></p>
+<p><button id="submit" type="submit">Submit</button></p>
+</form>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "form", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var form = document.getElementById("form");
+window.addEventListener("load", function () { report("load"); });
+form.addEventListener("submit", function (e) {
+  e.preventDefault();
+  fetch("/204?page=form&ev=submit", {method: "POST", body: new URLSearchParams(new FormData(form)), keepalive: true});
+});
+</script>
+</body>
+</html>

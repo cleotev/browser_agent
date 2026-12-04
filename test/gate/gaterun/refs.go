@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -13,8 +14,16 @@ import (
 )
 
 // The built-in reference names. The four URL names have the scheme and no slash at
-// the end. A row can not save a value under one of these names.
-var builtinNames = []string{"base", "local", "fresh", "fresh_local", "port", "fresh_port", "home", "root"}
+// the end. $repo is the repository root and $bin the folder of --bin, both absolute
+// paths (AM35). A row can not save a value under one of these names.
+var builtinNames = []string{"base", "local", "fresh", "fresh_local", "port", "fresh_port", "home", "root", "repo", "bin"}
+
+// clientPrefix starts the name of the client id of a row client: $client_<key> is the
+// pid of the lba mcp of that client (AM49). No saved name starts with it.
+const clientPrefix = "client_"
+
+// clientRef returns the reference name of the client id of one client key.
+func clientRef(key string) string { return clientPrefix + key }
 
 // freshNames are the names that make the runner start a second server for the row.
 var freshNames = []string{"fresh", "fresh_local", "fresh_port"}
@@ -35,9 +44,9 @@ type scope struct {
 	used map[string]bool
 }
 
-// dryScope returns the scope of a dry run. The four URL names, $home, and $root are
-// texts. $port, $fresh_port, and each saved name have no value, so they print as
-// <name>.
+// dryScope returns the scope of a dry run. The four URL names, $home, $root, $repo,
+// and $bin are texts, the same on each computer. $port, $fresh_port, each
+// $client_<key>, and each saved name have no value, so they print as <name>.
 func dryScope() *scope {
 	return &scope{dry: true, vals: map[string]any{
 		"base":        "http://127.0.0.1:<port>",
@@ -46,16 +55,20 @@ func dryScope() *scope {
 		"fresh_local": "http://localhost:<fresh_port>",
 		"home":        "<home>",
 		"root":        "<root>",
+		"repo":        "<repo>",
+		"bin":         "<bin>",
 	}}
 }
 
 // liveScope returns the scope of a row of a live run. A port of 0 leaves its names
 // with no value: freshPort is 0 for a row that names no $fresh host, and port is 0 in
-// a run with no server.
-func liveScope(port, freshPort int, home, root string) *scope {
+// a run with no server. An empty home, repo, or bin leaves its name with no value.
+func liveScope(port, freshPort int, home, root, repo, bin string) *scope {
 	sc := &scope{vals: map[string]any{"root": root}}
-	if home != "" {
-		sc.vals["home"] = home
+	for name, v := range map[string]string{"home": home, "repo": repo, "bin": bin} {
+		if v != "" {
+			sc.vals[name] = v
+		}
 	}
 	if port != 0 {
 		sc.vals["base"] = "http://127.0.0.1:" + strconv.Itoa(port)
@@ -288,19 +301,33 @@ func expanded[T any](rr *rowRun, form *T, run func(*T) error) error {
 	return run(k)
 }
 
-// usedNames returns each reference name that the files and the steps of a row hold.
+// usedNames returns each reference name that the files, the steps, and the cleanup
+// steps of a row hold.
 func usedNames(r *Row) map[string]bool {
 	sc := dryScope()
 	sc.used = map[string]bool{}
 	for i := range r.Files {
 		_, _ = structTree(reflect.ValueOf(&r.Files[i]).Elem(), sc)
 	}
-	for i := range r.Steps {
-		if in := r.Steps[i].inner(); in != nil {
+	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
+		if in := s.inner(); in != nil {
 			_, _ = structTree(reflect.ValueOf(in).Elem(), sc)
 		}
 	}
 	return sc.used
+}
+
+// missing returns the first name, in byte order, that one table struct names and that
+// has no value in the scope, or "". The cleanup of a row reads it.
+func (sc *scope) missing(inner any) string {
+	probe := &scope{vals: sc.vals, dry: true, used: map[string]bool{}}
+	_, _ = structTree(reflect.ValueOf(inner).Elem(), probe)
+	for _, name := range slices.Sorted(maps.Keys(probe.used)) {
+		if _, ok := sc.vals[name]; !ok {
+			return name
+		}
+	}
+	return ""
 }
 
 // usesFresh reports whether the row names a $fresh host, so that it needs a second

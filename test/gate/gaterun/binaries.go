@@ -31,10 +31,12 @@ func anyChrome(rows []*Row) bool {
 	return slices.ContainsFunc(rows, func(r *Row) bool { return !r.Chrome.Off })
 }
 
-// anyCall reports whether one of the rows has a call step, so the run starts lba mcp.
+// anyCall reports whether one of the rows has a call step, or a cleanup step of kind
+// call, so the run starts lba mcp.
 func anyCall(rows []*Row) bool {
+	isCall := func(s Step) bool { return s.Kind == kindCall }
 	return slices.ContainsFunc(rows, func(r *Row) bool {
-		return slices.ContainsFunc(r.Steps, func(s Step) bool { return s.Kind == kindCall })
+		return slices.ContainsFunc(r.Steps, isCall) || slices.ContainsFunc(r.Cleanup, isCall)
 	})
 }
 
