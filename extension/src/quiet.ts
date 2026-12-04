@@ -1,6 +1,7 @@
 // The quiet wait after an action (spec 17.3, Quiet wait, D17): read the tree every
-// 300 ms until two reads in a row have the same node count and no frame event came
-// since the first of them, or until the quiet limit. The last tree becomes the stored
+// 300 ms until two reads in a row have the same node count and the same hash of the
+// names, values, and states (readNodes, #521), and no frame event came since the first
+// of them, or until the quiet limit. The last tree becomes the stored
 // tree, so the act items and the next find need no other read. The limit is a
 // setTimeout deadline, so read time counts against it. wait_for polls the tree with
 // the same loop and its own check (spec 17.3, Results, item 5). runSteps puts focus
@@ -64,12 +65,12 @@ export function quietMark(tabId: number): QuietMark {
   return { state, table: state?.tree, events: state?.frameEvents ?? 0 };
 }
 
-// The quiet rule: the same node count as the read before, and no frame event since
-// the read before began. The event count of `last` is from before its read, so this
-// covers events during both reads and between them.
+// The quiet rule: the same node count and the same hash as the read before (#521), and no
+// frame event since the read before began. The event count of `last` is from before its read,
+// so this covers events during both reads and between them.
 export function quietAfter(tabId: number): TreeCheck {
   return (next, last) =>
-    last !== undefined && next.count === last.count && frameEventCount(tabId) === last.events;
+    last !== undefined && next.count === last.count && next.hash === last.hash && frameEventCount(tabId) === last.events;
 }
 
 // A dialog ends the wait at once, and nothing is stored (spec 17.3, Dialogs, item 3).
@@ -199,9 +200,10 @@ export async function pollTree(
   }
 }
 
-// The poll with the quiet rule. `page_changed` is true each time the generation goes
-// up. A poll that `cut` ended with no read stores nothing, so the stored tree and its
-// generation stay, and `page_changed` is false.
+// The poll with the quiet rule. `page_changed` is true when the generation goes up, or when the
+// hash of the last read differs from the hash of the stored tree of the mark (#521): a change of
+// names, values, or states alone keeps the generation and the refs. A poll that `cut` ended with
+// no read stores nothing, so the stored tree and its generation stay, and `page_changed` is false.
 export async function quietWait(
   session: CdpSession,
   tabId: number,
@@ -215,7 +217,8 @@ export async function quietWait(
   const { last } = polled;
   const before = generationOf(tabId);
   const table = commitTree(tabId, keptOf(last), changedSince(tabId, mark, last));
-  return { pageChanged: table.generation !== before, generation: table.generation };
+  const pageChanged = table.generation !== before || (mark.table !== undefined && mark.table.hash !== last.hash);
+  return { pageChanged, generation: table.generation };
 }
 
 // The quiet limit of a call: its quiet_ms (spec 17.3, field rule 7).
