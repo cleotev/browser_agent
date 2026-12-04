@@ -625,8 +625,14 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if err := oneOf("in", k.In, axScopes...); err != nil {
 			return err
 		}
-		if (k.Contains == "") == (k.Lacks == "") {
-			return errors.New("ax needs contains or lacks, and not both")
+		forms := 0
+		for _, set := range []bool{k.Contains != "", k.Lacks != "", k.Absent} {
+			if set {
+				forms++
+			}
+		}
+		if forms != 1 {
+			return errors.New("ax needs one of contains, lacks, and absent: true, and only one")
 		}
 	case ckNoText:
 		k := c.NoText

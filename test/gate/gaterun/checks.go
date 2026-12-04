@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 )
 
 // This file holds the 15 check forms. A check reads only the lines of its row, but
@@ -336,10 +337,21 @@ func (rr *rowRun) checkAX(n int, k *CkAX) error {
 	if err != nil {
 		return err
 	}
+	return axVerdict(rows, k, file)
+}
+
+// axVerdict judges one read of the window for the check ax. A scope with no row in
+// the read is no evidence, so contains and lacks fail on it, and absent wants just
+// that (#559). file names the read in the message.
+func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 	texts, ok := scopeTexts(rows, k.In)
 	switch {
-	case k.Contains != "" && !ok:
-		return fmt.Errorf("the window has no %s, see %s", k.In, file)
+	case k.Absent && ok:
+		return fmt.Errorf("the read has the scope %s, see %s", k.In, file)
+	case k.Absent:
+		return nil
+	case !ok:
+		return fmt.Errorf("the read has no scope %s, so the check read nothing, see %s", k.In, file)
 	case k.Contains != "" && !hasText(texts, k.Contains):
 		return fmt.Errorf("no text %q in %s, see %s", k.Contains, k.In, file)
 	case k.Lacks != "" && hasText(texts, k.Lacks):
