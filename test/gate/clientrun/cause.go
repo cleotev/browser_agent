@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
@@ -17,9 +18,9 @@ import (
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
-// This file holds the cause of a failed run (plan 5.2, rule 2; CC4; #360) and the
-// verb cause, which computes it again from a run folder. run and grid use the same
-// function.
+// This file holds the cause of a failed run (plan 5.2, rule 2; CC4; #360), the void
+// tests that read only the files of a run folder (#470), and the verb cause, which
+// computes them again from a run folder. run and grid use the same functions.
 
 // The causes of a record with result fail (plan 5.1).
 const (
@@ -87,9 +88,76 @@ func causeOf(rec *Record, task *Task, dir string) (cause, reason string, err err
 	return causeModelError, reason, nil
 }
 
+// auditVoid is the void test of the last end line of an audit file (#470). A Chrome
+// code (no_browser, extension_missing, extension_asleep) gives chrome_failed: the
+// browser was lost, and the real profile has no pid test of a scratch Chrome. With
+// timedOut, the give-up form of gaveUp gives prompt_unanswered: the call waited on a
+// prompt until the runner stopped the client at its limit. The prompt test needs
+// timedOut: a client that gave up on a prompt and then ended its turn did not wait to
+// the end, and in a RETRY run the watcher answers after the give-up, where the class
+// none of the measure is a result. A missing file, or no end line, gives nothing.
+func auditVoid(file string, timedOut bool) (reason, text string) {
+	lines, _ := readAuditLines(file)
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		if l.Event != audit.EventEnd {
+			continue
+		}
+		at := fmt.Sprintf("%s:%d end %s %s", filepath.Base(file), l.n, l.Tool, l.Code)
+		switch {
+		case slices.Contains(browserLost, proto.ErrorCode(l.Code)):
+			return voidChromeFailed, at
+		case timedOut && gaveUp(&auditRec{End: l.End}):
+			return voidPromptUnanswered, fmt.Sprintf("%s with rules %s, at the time limit", at, strings.Join(l.Rules, ","))
+		}
+		return "", ""
+	}
+	return "", ""
+}
+
+// browserLost are the codes of an end line for a browser that LBA cannot reach.
+var browserLost = []proto.ErrorCode{proto.CodeNoBrowser, proto.CodeExtensionMissing, proto.CodeExtensionAsleep}
+
+// fileVoid gives the void tests of the verb cause that read only the files of a run
+// folder and the tables (#470), in this order: (a) auditVoid with timed_out of the
+// record; (b) for a cell whose endpoint has a lookup source, a refusal line of
+// client.log by the refusal sources of the endpoint gives endpoint_failed, unless it
+// is a limit refusal after the served answer (model_served of the record); (c) a
+// record that is void with model_mismatch and has no served model, of such a cell,
+// gives lookup_failed: the verb makes no lookup, so it reads the record. It cannot see
+// the live tests that leave no file (a scratch Chrome that stopped, an answer that
+// failed). reason is "" when no test gives a void.
+func fileVoid(rec *Record, t *tables, dir string) (reason, text string) {
+	if reason, text := auditVoid(filepath.Join(dir, "audit.jsonl"), rec.TimedOut); reason != "" {
+		return reason, text
+	}
+	cell := t.cells[rec.Cell]
+	if cell == nil {
+		return "", ""
+	}
+	tpl, err := t.template(cell.Client)
+	if err != nil || !isLookup(tpl.Served[cell.Endpoint]) {
+		return "", ""
+	}
+	ep := tpl.Endpoints[cell.Endpoint]
+	for i, line := range readLines(filepath.Join(dir, "client.log")) {
+		ev, ok := refusalOf(&ep, line, jsonObject(line))
+		if !ok || (rec.ModelServed != "" && isLimit(ev, cell.LimitTexts)) {
+			continue
+		}
+		return voidEndpointFailed, fmt.Sprintf("client.log:%d refusal %d", i+1, ev.status)
+	}
+	if rec.Result == resultVoid && rec.VoidReason != nil && *rec.VoidReason == voidModelMismatch && rec.ModelServed == "" {
+		return voidLookupFailed, "no served model from the lookup source of served." + cell.Endpoint
+	}
+	return "", ""
+}
+
 // causeVerb is clientrun cause <run folder> [--cells <file>]: it reads record.json,
-// audit.jsonl, tools.json, and the task of the record, prints one line CAUSE <run_id>
-// <cause or none> <reason>, and changes no file.
+// audit.jsonl, client.log, tools.json, the task, the cell, and the template of the
+// record, and prints one line. A void test of fileVoid gives CAUSE <run_id> none void
+// <void_reason>: <text> (the record has <result>), else the line is CAUSE <run_id>
+// <cause or none> <reason>. It changes no file.
 func causeVerb(args []string, stdout, stderr io.Writer) int {
 	f := flag.NewFlagSet("cause", flag.ContinueOnError)
 	f.SetOutput(stderr)
@@ -128,6 +196,14 @@ func causeVerb(args []string, stdout, stderr io.Writer) int {
 	task := t.tasks[rec.Task]
 	if task == nil {
 		return fail("the task %q of the record is in no task file of %s", rec.Task, filepath.Dir(file))
+	}
+	if reason, text := fileVoid(&rec, t, dir); reason != "" {
+		had := rec.Result
+		if rec.Result == resultVoid && rec.VoidReason != nil {
+			had += " " + *rec.VoidReason
+		}
+		fmt.Fprintln(stdout, causeText(rec.RunID, "", fmt.Sprintf("void %s: %s (the record has %s)", reason, text, had)))
+		return exitOK
 	}
 	cause, reason, err := causeOf(&rec, task, dir)
 	if err != nil {
