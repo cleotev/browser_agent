@@ -1,15 +1,15 @@
 // The step `protected` of the pipeline (spec 17.4, Order of the checks, step 9; A13), and the
 // protected check of a handler, after the aim and before the first press (spec 17.4, Protected
 // actions, items 14 and 15; plan D27 to D33, D35, A2, A4, A5, A25, R19). The pipeline step runs
-// for navigate, tab_open, each act, and the inner secret_site, and it asks for a declined target
-// of the `url` of a navigate or a tab_open (#256). The handler steps are a click, a double or
-// right click, a drag, the link_click of navigate, a key with a point, and Enter, Space, or a
-// type with a newline (submitsByKey). For them the pipeline step lets the call pass, and the
-// handler asks after the aim, so no call asks two times. The rule ask_each of a tab mode (#262;
-// spec 17.4, Injection, modes, categories, item 5; A13) joins the rules of the handler steps in
-// their one ask, and the pipeline step asks it for each other act call (type, scroll, select,
-// hover, dialog, other keys) and for secret_site, before the handler and so before the ref
-// check. hasHandlerStep says which path a call takes.
+// for navigate, tab_open, each act, the inner secret_site, and form_fill, and it asks for a
+// declined target of the `url` of a navigate or a tab_open (#256). The handler steps are a
+// click, a double or right click, a drag, the link_click of navigate, a key with a point, and
+// Enter, Space, or a type with a newline (submitsByKey). For them the pipeline step lets the
+// call pass, and the handler asks after the aim, so no call asks two times. The rule ask_each of
+// a tab mode (#262; spec 17.4, Injection, modes, categories, item 5; A13) joins the rules of the
+// handler steps in their one ask, and the pipeline step asks it for each other act call (type,
+// scroll, select, hover, dialog, other keys), for secret_site, and for form_fill (AM22), before
+// the handler and so before the ref check. hasHandlerStep says which path a call takes.
 //
 // The check of a handler is protectedVerdict or noFocusVerdict here, and protectedStep of
 // pipeline.ts or `need` turns it into a throw, as frameSite of site.ts does, so this module
@@ -109,9 +109,11 @@ function withReason(show: Record<string, unknown>, mode: ModeReason | null): Rec
 }
 
 // The action of a prompt: the `action` of an act, type_secret for secret_site, whose act runs on
-// the same grant (A2), else the tool, as `navigate` for a link_click.
+// the same grant (A2), and form_fill for a secret_site step of a form_fill, which carries the list
+// `form_fill` and shares the grant of the form_fill request (AM41), else the tool, as `navigate`
+// for a link_click and `form_fill` for a form_fill.
 function actionOf(call: ToolCall): string {
-  if (call.tool === "secret_site") return "type_secret";
+  if (call.tool === "secret_site") return Array.isArray(call.args.form_fill) ? "form_fill" : "type_secret";
   return call.tool === "act" ? text(call.args.action) : call.tool;
 }
 
@@ -256,21 +258,24 @@ function hasHandlerStep(call: ToolCall): boolean {
 // comes before the ref check and a stale ref shows only after the allow. The name is the one of
 // the row of a ref in the stored tree, when the tree has the ref, as read_page shows it: `***` for
 // a row in a masked field (#305). The inner secret_site asks here, and the type_secret act after
-// it runs on the same grant, because both hash one form (A2).
+// it runs on the same grant, because both hash one form (A2). A form_fill asks here one time for
+// the whole fill, before its first field, with no name, also when a secret_site step of it asks
+// first, so the prompt reads "<client> wants to form_fill on <site>." (AM22, AM41).
 async function askEachVerdict(call: ToolCall, tabId: number): Promise<Verdict> {
   const { url, mode, safety } = await topMode(tabId);
   if (mode === null) return null;
-  const { ref } = call.args;
+  const ref = actionOf(call) === "form_fill" ? undefined : call.args.ref;
   const row = typeof ref === "string" ? tableOf(tabId)?.byRef.get(ref) : undefined;
   const name = row === undefined ? undefined : shownName(row, maskOf(tabId, safety));
   return protectedAsk(askEachPart(tabId), askEachRules(mode), promptSite(url), withReason(modeShow(call, name), mode));
 }
 
 // The step: the declined target of the URL of a navigate or a tab_open, and ask_each for an act
-// with no handler step and for secret_site. A navigate or a tab_open with no `url` passes.
+// with no handler step, for secret_site, and for form_fill (AM22). A navigate or a tab_open with
+// no `url` passes.
 export const protectedCheck: Check = ({ call, tabId, target }) => {
   if (target !== undefined) return declinedVerdict(call, target);
-  const asks = call.tool === "secret_site" || (call.tool === "act" && !hasHandlerStep(call));
+  const asks = call.tool === "secret_site" || call.tool === "form_fill" || (call.tool === "act" && !hasHandlerStep(call));
   return tabId === null || !asks ? Promise.resolve(null) : askEachVerdict(call, tabId);
 };
 

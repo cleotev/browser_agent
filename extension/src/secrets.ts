@@ -1,8 +1,9 @@
 // Secrets in the extension (spec 17.4, Secrets; plan D48 to D55, A7 to A9, R7, R12): the site
 // keys of secret_site and of the check of type_secret, the attempt count, the read-back mask of
 // each reader of the tree, and the end rules of a masked node. The value of a secret goes only
-// into the Input commands of type_secret: takeSecret takes it out of the args before any other
-// step, and no store, prompt, grant, log line, error, or response holds it.
+// into the Input commands of type_secret and of form_fill: takeSecret and takeFieldSecrets take it
+// out of the args before any other step, and no store, prompt, grant, log line, error, or
+// response holds it.
 
 import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
@@ -75,6 +76,25 @@ export function takeSecret(call: ToolCall): Secret | null {
   const { site, value } = objectOf(call.args.secret);
   delete call.args.secret;
   return typeof site === "string" && typeof value === "string" && value !== "" ? { site, value } : null;
+}
+
+// The secrets of the fields of a form_fill (spec 17.5, form_fill, item 7; AM50): each `secret`
+// leaves `call.args.fields` at the start of the handler, before any other step, so no prompt
+// record, log, or error of the call can read it. The map is by `index`. A field whose secret has
+// no site or an empty value, or that has no integer index, has no entry, and the handler gives
+// it the error of a request with no secret.
+export function takeFieldSecrets(call: ToolCall): Map<number, Secret> {
+  const taken = new Map<number, Secret>();
+  for (const item of Array.isArray(call.args.fields) ? call.args.fields : []) {
+    const field = objectOf(item);
+    if (!Object.hasOwn(field, "secret")) continue;
+    const { site, value } = objectOf(field.secret);
+    delete field.secret;
+    if (Number.isInteger(field.index) && typeof site === "string" && typeof value === "string" && value !== "") {
+      taken.set(field.index as number, { site, value });
+    }
+  }
+  return taken;
 }
 
 // A key name of the secrets file that holds "password", in any case (R7 (1)).

@@ -19,8 +19,8 @@ import type { Check } from "./pipeline.js";
 // the checks of an act. navigate and tab_open check their target URL, and each other tool
 // has no gate: browser_status, tab_list, tab_close, hand_over, tab_add, and wait_for with
 // `until: user_done`. Each P1 tool issue adds its name here (D12); the pipeline table test
-// reads this list (AM55).
-export const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for"];
+// reads this list (AM55). form_fill checks the top site as an act (#403).
+export const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for", "form_fill"];
 
 // D26, with the texts of spec 17.4, Error codes.
 function siteDeclinedError(): ProtocolError {

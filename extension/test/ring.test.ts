@@ -110,6 +110,47 @@ test("ringStart keeps the field of a type_secret in the key-name form only, and 
   assert.equal("field" in typed("Password", "type"), false, "only a type_secret keeps it");
 });
 
+// Plan 8.2, state C2 (AM3; #403): one entry for a form_fill, whose `field` holds the key names of
+// its secret fields, for the site cell "127.0.0.1:8371 · Username, Password".
+const FORM_TEXTS = ["LBA-USER-7", "LBA-VALUE-1", "LBA-OPTION-1", "LBA-SECRET-7f3a"];
+const formFill = (fields: unknown) =>
+  call("a", { tool: "form_fill", args: { tab_id: 12, fields, form_fill: [{ ref: "e2", value: "LBA-VALUE-1" }, { ref: "e3", option: "LBA-OPTION-1" }] } });
+
+test("ringStart keeps the key names of the secret fields of a form_fill in field, joined in field order, and no value, option, or secret", () => {
+  const fields = [
+    { index: 0, ref: "e1", field: "Username", secret: { site: "127.0.0.1:8371", value: "LBA-USER-7" } },
+    { index: 1, ref: "e2", value: "LBA-VALUE-1" },
+    { index: 2, ref: "e3", option: "LBA-OPTION-1" },
+    { index: 3, ref: "e4", field: "pass:word", secret: { site: "127.0.0.1:8371", value: "LBA-SECRET-7f3a" } },
+    { index: 4, ref: "e5", field: "Password", secret: { site: "127.0.0.1:8371", value: "LBA-SECRET-7f3a" } },
+  ];
+  const [entry] = ringStart([], formFill(fields), {}, NOW);
+  assert.equal(entry.tool, "form_fill");
+  assert.equal("action" in entry, false, "the tool cell is form_fill");
+  assert.equal(entry.field, "Username, Password", "the key names in field order, and only in the key-name form");
+  for (const text of FORM_TEXTS) assert.equal(JSON.stringify(entry).includes(text), false, text);
+});
+
+test("ringStart gives a form_fill with no secret field no field", () => {
+  for (const fields of [[{ index: 0, ref: "e2", value: "Password" }, { index: 1, ref: "e3", option: "Password" }], [], undefined, "x", [null, 7]]) {
+    assert.equal("field" in ringStart([], formFill(fields), {}, NOW)[0], false, JSON.stringify(fields));
+  }
+});
+
+test("a form_fill end with a failed field stores status ok", () => {
+  const started = ringStart([], formFill([{ index: 0, ref: "e5", field: "Password" }]), {}, NOW);
+  const result = {
+    tab_id: 12,
+    page: { untrusted: true, url: "http://127.0.0.1:8371/m4/form.html", title: "LBA m4 form" },
+    result: { ok: true, page_changed: false, generation: 3, fields: [{ index: 0, ref: "e5", ok: false, error: { code: "stale_ref", message: "The page changed since this ref was read." } }] },
+  };
+  const [entry] = ringEnd(started, formFill([]), ok("a", result), LATER);
+  assert.deepEqual(
+    { status: entry.status, code: entry.code, site: entry.site, field: entry.field, ended_at: entry.ended_at },
+    { status: "ok", code: null, site: "127.0.0.1:8371", field: "Password", ended_at: LATER },
+  );
+});
+
 test("ringStart at 199 entries keeps all 200", () => {
   const ring = ringStart(ended(RING_SIZE - 1), call("new"), {}, NOW);
   assert.equal(ring.length, 200);

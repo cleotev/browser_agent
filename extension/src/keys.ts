@@ -297,13 +297,29 @@ export async function pressText(session: CdpSession, tabId: number, value: strin
 
 // The text of act type into the focused node: one key press for each character of the
 // table, with Shift for an upper-case letter or a shifted symbol, and Input.insertText
-// for each other character. Text over LONG_TEXT code points goes in one insertText.
-export async function typeText(session: CdpSession, tabId: number, value: string): Promise<void> {
+// for each other character. Text over LONG_TEXT code points goes in one insertText. With
+// `insertNewlines` (form_fill), "\n" and "\r" go in through Input.insertText too, so no Enter
+// key goes out and nothing submits (spec 17.5, form_fill, item 5; AM24). act type keeps Enter.
+export async function typeText(
+  session: CdpSession,
+  tabId: number,
+  value: string,
+  { insertNewlines = false }: { insertNewlines?: boolean } = {},
+): Promise<void> {
   const chars = [...value];
   if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: value });
   for (const char of chars) {
-    const found = CHARS.get(char);
+    const found = insertNewlines && (char === "\n" || char === "\r") ? undefined : CHARS.get(char);
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });
     else await pressKey(session, tabId, found.def, found.shift ? SHIFT : 0);
   }
+}
+
+// The select-all of a form_fill field before its text, so the field ends with only its value
+// (spec 17.5, form_fill, item 5): one press of a with Meta, with the editing command of the chord
+// on macOS (selectAll), and with none elsewhere, as act key sends Meta+a. The press has no text,
+// so it sets no time of the type-ahead pause.
+export async function selectAll(session: CdpSession, tabId: number): Promise<void> {
+  const key = keyOf("a");
+  await pressKey(session, tabId, key, META, onMac() ? commandsOf(key.code, META) : []);
 }

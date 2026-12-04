@@ -168,7 +168,8 @@ export function labelOk(label: string): boolean {
 }
 
 // `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
-// `type_secret` and never its value (plan 6.2, V). An entry still holds no args. A call
+// `type_secret` and never its value (plan 6.2, V), or the key names of the secret fields of a
+// `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry still holds no args. A call
 // that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds the
 // prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
 export interface CallEntry {

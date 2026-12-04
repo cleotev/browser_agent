@@ -58,9 +58,11 @@ export type StepName = (typeof STEP_ORDER)[number];
 const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog"];
 // The steps that run only for some tools. The step `site` is the only site rule, for each
 // page tool (checks/site.ts). The inner secret_site of #259 takes the steps of an act (spec
-// 17.4, Secrets), and no other tool joins this list.
+// 17.4, Secrets). form_fill joins the step `protected` for the rule ask_each of a tab mode,
+// before its first field (spec 17.5, Rules for each P1 tool, item 2; AM22), and no other tool
+// joins this list.
 const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
-  protected: ["navigate", "tab_open", "act", "secret_site"],
+  protected: ["navigate", "tab_open", "act", "secret_site", "form_fill"],
 };
 const TARGET_TOOLS = ["navigate", "tab_open"];
 // The steps of a target URL that a handler checks (checkTarget). A history entry of back and

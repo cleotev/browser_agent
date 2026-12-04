@@ -417,6 +417,29 @@ test("V2 a log row with a field shows the site and the key name in the site cell
   assert.deepEqual(cells.map(({ nodes }) => nodes), texts.map((text) => [text]));
 });
 
+// Plan 8.2, state C2 (AM3; #403): one row `form_fill` for the call, with no op word, whose site
+// cell names the key of each secret field, the site alone with no secret field, and the status
+// ok also when a field failed.
+test("C2 a form_fill row with two secret fields shows the tool cell form_fill and the site cell 127.0.0.1:8371 · Username, Password, and with no secret field the site cell 127.0.0.1:8371", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("two", { tool: "form_fill", site: "127.0.0.1:8371", field: "Username, Password" }),
+      call("none", { tool: "form_fill", site: "127.0.0.1:8371" }),
+      call("one", { tool: "form_fill", site: "127.0.0.1:8371", field: "Password" }),
+      call("ended", { tool: "form_fill", site: "127.0.0.1:8371", status: "error", code: "user_has_control" }),
+    ],
+  });
+  assert.deepEqual(rows(doc), [
+    ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371", "user_has_control"],
+    ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371 · Password", "ok"],
+    ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371", "ok"],
+    ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371 · Username, Password", "ok"],
+  ]);
+  const cells = findAll(findAll(doc.body, "tr").at(-1)!, "td").map((cell) => cell.getAttribute("title"));
+  assert.deepEqual(cells, ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371 · Username, Password", "ok"], "the title holds the full value of each cell");
+});
+
 test("V2 a log row with no field or an empty field shows only the site", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one"), call("two", { field: "" })] });
   assert.deepEqual(rows(doc), [

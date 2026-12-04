@@ -771,6 +771,36 @@ test("type_secret takes secret out of the args before its other steps, so the en
   assert.deepEqual(takeSecret({ args: { secret: { site: SITE, value: VALUE } } }), { site: SITE, value: VALUE });
 });
 
+// form_fill (#403; spec 17.5, form_fill, item 7; AM50): the secret of each field leaves the args
+// at the start of the handler, by index.
+test("takeFieldSecrets takes the secret of each field by index and leaves no field with secret; a field with no site or an empty value has no entry", async (t) => {
+  const run = await bootWorker(t);
+  const { takeFieldSecrets } = run.mods.secrets;
+  const fields: Record<string, unknown>[] = [
+    { index: 0, ref: "e2", value: "Ada" },
+    { index: 1, ref: "e3", option: "Blue" },
+    { index: 2, ref: "e5", field: "Password", secret: { site: SITE, value: VALUE } },
+    { index: 4, ref: "e6", field: "Username", secret: { site: SITE, value: USER } },
+    { index: 5, ref: "e7", field: "PIN", secret: { site: SITE, value: "" } },
+    { index: 6, ref: "e8", field: "PIN", secret: { value: VALUE } },
+    { index: 7, ref: "e9", field: "PIN", secret: { site: 1, value: VALUE } },
+    { index: 8, ref: "e10", field: "PIN", secret: "x" },
+    { ref: "e11", field: "PIN", secret: { site: SITE, value: VALUE } },
+  ];
+  const args = { tab_id: TAB, fields, form_fill: [{ ref: "e2", value: "Ada" }] };
+
+  const taken = takeFieldSecrets({ args });
+
+  assert.deepEqual(taken, new Map([[2, { site: SITE, value: VALUE }], [4, { site: SITE, value: USER }]]));
+  assert.deepEqual(fields.filter((field) => "secret" in field), [], "no field keeps secret");
+  assert.deepEqual(fields[2], { index: 2, ref: "e5", field: "Password" }, "the key name and the ref stay");
+  assert.deepEqual(fields[0], { index: 0, ref: "e2", value: "Ada" });
+  for (const secret of [VALUE, USER]) assert.equal(JSON.stringify(args).includes(secret), false, secret);
+  for (const other of [{}, { fields: "x" }, { fields: null }, { fields: [null, 1, "a", []] }]) {
+    assert.deepEqual(takeFieldSecrets({ args: other }), new Map(), JSON.stringify(other));
+  }
+});
+
 test("T7 the value of a type_secret, also of one that ended with a protected prompt, is in no stored value, no frame on the native port, and no console line", async (t) => {
   const run = await bootSecrets(t);
   const logged: unknown[] = [];
