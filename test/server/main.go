@@ -49,6 +49,11 @@ const (
 // uploadDone is the page of a request to /upload that got a file.
 const uploadDone = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>LBA upload done</title>\n</head>\n<body>\n<p>LBA-UPLOAD-DONE</p>\n</body>\n</html>\n"
 
+// tripAnswer is the answer of /m4/trip, the round trip of the popup of
+// test/pages/m4/popup_trip.html (plan D39, AM19). No page holds the value, so an
+// opener that shows it got it through the popup and the server.
+const tripAnswer = "{\"v\":\"LBA-TRIP-1\"}"
+
 // downloadNameRE is the rule for the name of /download.
 var downloadNameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}\.txt$`)
 
@@ -262,8 +267,8 @@ func (w noStoreWriter) WriteHeader(code int) {
 // newHandler returns the server's handler: logging and no-store on every
 // response, then /upload (a multipart POST, logged after its body with the name,
 // size, and SHA-256 of its file), /auth (logged with ok, missing, or wrong for its
-// bearer token, never with the token), /204, /download, /redirect, the delayed
-// /slow.html, and the files of o.Pages.
+// bearer token, never with the token), /204, /download, /redirect, /m4/trip, the
+// delayed /slow.html, and the files of o.Pages.
 func newHandler(o Options) http.Handler {
 	delay := o.SlowDelay
 	if delay == 0 {
@@ -337,6 +342,10 @@ func newHandler(o Options) http.Handler {
 			return
 		case "/redirect":
 			serveRedirect(w, r)
+			return
+		case "/m4/trip":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, tripAnswer)
 			return
 		case "/slow.html":
 			if !wait(r, delay) {

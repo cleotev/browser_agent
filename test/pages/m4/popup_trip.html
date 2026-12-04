@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 popup trip</title>
+</head>
+<body>
+<p>LBA-POPUP-TRIP</p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "popup_trip", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+// At load: one round trip to the test server, then the value goes to the opener (D39, Q31). The
+// value LBA-TRIP-1 is only in the answer of /m4/trip, so the opener can get it only after the trip.
+window.addEventListener("load", function () {
+  report("load", null, String(window.opener !== null));
+  fetch("/m4/trip?page=popup_trip&ev=trip")
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      report("fetched", null, String(data.v));
+      if (window.opener) {
+        window.opener.postMessage(data.v, location.origin);
+      } else {
+        report("no_opener");
+      }
+    })
+    .catch(function (err) { report("trip_failed", null, String(err)); });
+});
+</script>
+</body>
+</html>
