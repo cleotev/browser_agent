@@ -44,13 +44,12 @@ INV4_POLL=${INV4_POLL:-0.3}
 INV4_ONLY=${INV4_ONLY:-}
 INV4_ITEM= # The row of the step that runs.
 INV4_RUN=  # The run id of the plan that runs.
-INV4_NONCE=
 INV4_LOG_FROM=0
 INV4_STARTED=0
 # The one host of the test copy: the page server, for the reports of the boot file
 # (decision 6 of #400). localhost, the host of the frame of J4 and J5, stays out.
 INV4_HOST='http://127.0.0.1/*'
-# The files of the kit beside this script, which the test copy gets.
+# The files of the kit beside this script that the README check requires.
 INV4_FILES='inv4_boot.js'
 # The rows that touch the pasteboard (D35), and the two fixed texts that they use.
 INV4_CLIP='J2 J3'
@@ -142,8 +141,9 @@ inv4_keys() {
 # inv4_count counts the README lines that start with $1.
 inv4_count() { awk -v p="$1" 'index($0, p) == 1 { n++ } END { print n + 0 }' "$INV4_README"; }
 
-# inv4_shape prints the name of each fence that breaks the shape rule. Runtime.evaluate
-# refuses a top-level return, and node --check passes it in a .js file.
+# inv4_shape prints the name of each fence that breaks the shape rule. inv4_rows.js holds
+# the fences as module code, where a top-level return is a syntax error, and node --check
+# of a .js file passes it.
 inv4_shape() {
   awk '
     function check() {
@@ -547,17 +547,14 @@ inv4_start() {
 # inv4_plan writes the plan of one step. The run id names the answers and the result, so
 # a request of an earlier step never counts.
 inv4_plan() {
-  local kind=$1 part=$2 limit=$3 file=$LBA_GATE_OUT/pages/inv4/plan.json real
+  local kind=$1 part=$2 limit=$3 file=$LBA_GATE_OUT/pages/inv4/plan.json
   INV4_RUN=$INV4_ITEM-$part-$(date +%s)
-  real=$(cd "$LBA_TEST_CHROME_HOME" && pwd -P) || m1_fail "no scratch home $LBA_TEST_CHROME_HOME"
   /usr/bin/jq -n --arg kind "$kind" --arg run "$INV4_RUN" --arg row "$INV4_ITEM" --arg part "$part" \
-    --arg nonce "$INV4_NONCE" --arg home "$LBA_TEST_CHROME_HOME" --arg home_real "$real" \
     --argjson port "$CC2_PORT" --argjson limit_ms "$(((limit - 10) * 1000))" \
     --argjson call_limit_ms "$INV4_CALL_LIMIT_MS" \
     --arg abs "$INV4_FILE_ABS" --arg link "$INV4_FILE_LINK" --arg rel "$INV4_FILE_REL" \
     --arg missing "$INV4_FILE_MISSING" --argjson size "$INV4_FILE_SIZE" --arg sha "$INV4_FILE_SHA" \
-    '{kind: $kind, run: $run, row: $row, part: $part, nonce: $nonce, home: $home, home_real: $home_real,
-      port: $port, limit_ms: $limit_ms, call_limit_ms: $call_limit_ms,
+    '{kind: $kind, run: $run, row: $row, part: $part, port: $port, limit_ms: $limit_ms, call_limit_ms: $call_limit_ms,
       files: {abs: $abs, link: $link, rel: $rel, missing: $missing, name: "note.txt", size: $size, sha256: $sha}}' \
     > "$file.tmp" || m1_fail "no plan for $INV4_RUN"
   mv -f -- "$file.tmp" "$file"
@@ -868,7 +865,6 @@ inv4_d33() {
 
 inv4_item() {
   local step limit
-  INV4_NONCE=$(date +%s)
   inv4_pb_before
   limit=$(inv4_field "$INV4_ITEM" 4)
   for step in $(inv4_steps_of "$INV4_ITEM"); do

@@ -60,7 +60,7 @@ The copy has no gate tap, no pin of the toolbar button, and no listing of a Down
 
 `inv4_boot.js` sets `globalThis.inv4`, which each snippet uses:
 
-- The logs, each entry with `t`, the `Date.now()` of its arrival: `events` (the CDP events of each session, with `tab`, `session` (`""` is the top session), `method`, and `params`) and `detaches`. A check reads from a mark (`mark()`), so an old entry never counts. `pick({tab, session, prefix, from, to})` lists the events of one tab, one session (or any), and some method prefixes, and `counts(list)` gives `Method:n,Method:n` or `none`.
+- The logs, each entry with `t`, the `Date.now()` of its arrival: `events` (the CDP events of each session, with `tab`, `session` (`""` is the top session), `method`, and `params`). A check reads from a mark (`mark()`), so an old entry never counts. `pick({tab, session, prefix, from, to})` lists the events of one tab, one session (or any), and some method prefixes, and `counts(list)` gives `Method:n,Method:n` or `none`.
 - The helpers of the M2.2 boot: `openWindow`, `openTab`, `closeWindow`, `evalIn` (`Runtime.evaluate`, which needs no `Runtime.enable`), `click` and `clickSel` (a CDP click, as `act` does), `typeText`, and `track` and `timed` for a reply that may never come.
 - `link(tabId)`: the attach of the product (spec 18.1: each attach sends `Page.enable` and `Target.setAutoAttach`). It attaches, sends `Page.enable` and `Target.setAutoAttach` (`flatten`) on the top session, and the same on each frame session as it comes (`Target.attachedToTarget`). `frames()` lists the live frame sessions, `frame(urlPart, ms)` waits for one by the URL of its target (else by `location.href` of each frame session), and `stop()` detaches.
 - `raw(target, method, params, ms)`: the raw path, one `chrome.debugger.sendCommand` on `{tabId}` or `{tabId, sessionId}` with no product call around it, as `rawDisable` and `focusOff` of `extension/src/cdp.ts` send it, with a deadline. Its `at.index` is the mark at the reply. `replyText` gives `{}`-style JSON, `error <text>`, or `no reply in <ms> ms`.
@@ -329,8 +329,7 @@ Record: `J2` | D31, D32, D33, AM30 | agent_window=<window id, tab id>; front=<th
   const PAGE = "m4/clipboard.html";
   const READ = "navigator.clipboard.readText()";
   const writeOf = (text) => `navigator.clipboard.writeText(${JSON.stringify(text)})`;
-  const CLASSES = [inv4.CLIP1, inv4.CLIP2, "empty", "other"];
-  const known = (c) => CLASSES.includes(c);
+  const known = (c) => inv4.CLASSES.includes(c);
   const bubbleText = (b) => (b.nodes.length === 0 ? b.shown : `${b.shown}, ${b.nodes.join(" / ")}`);
   const findAgent = async () => {
     if (globalThis.inv4_j2 !== undefined) return { ...globalThis.inv4_j2, from: "worker" };

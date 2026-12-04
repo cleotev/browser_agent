@@ -59,13 +59,9 @@ const detach = async (tabId) => {
 // The logs of the worker, in order, each entry with t, the Date.now() of its arrival. A
 // check reads from a mark, so an old entry never counts.
 const events = []; // CDP events of each session: tab, session ("" is the top session), method, params, t.
-const detaches = [];
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   events.push({ tab: source.tabId, session: source.sessionId ?? "", method, params: params ?? {}, t: Date.now() });
-});
-chrome.debugger.onDetach.addListener((source, reason) => {
-  detaches.push({ tab: source.tabId, reason, t: Date.now() });
 });
 // The product wakes on onStartup too. This one keeps the boot in each normal start if
 // the product drops its listener.
@@ -136,18 +132,6 @@ const openTab = async (url, { active = true, windowId, wait = true } = {}) => {
 };
 const closeWindow = async (windowId) => {
   await timed(chrome.windows.remove(windowId).catch(() => {}), 5000);
-};
-const closeTab = async (tabId) => {
-  await timed(detach(tabId), 5000);
-  await timed(chrome.tabs.remove(tabId).catch(() => {}), 5000);
-};
-const tabState = async (tabId) => {
-  try {
-    const tab = await tabGet(tabId);
-    return { open: true, status: tab.status ?? "", url: tab.url ?? "", title: tab.title ?? "", pending: tab.pendingUrl ?? "" };
-  } catch (thrown) {
-    return { open: false, error: errorText(thrown) };
-  }
 };
 // frontWindow is the window that Chrome focused last: a background agent window is not it.
 const frontWindow = async () => (await chrome.windows.getLastFocused()).id;
@@ -547,7 +531,7 @@ const bubble = async () => {
   } catch {
     nodes = [];
   }
-  return { shown: reply.shown ?? `not measured: ${reply.why ?? `rc ${reply.rc}`}`, rows: reply.rows ?? "none", nodes: Array.isArray(nodes) ? nodes : [] };
+  return { shown: answer(reply, "shown"), rows: reply.rows ?? "none", nodes: Array.isArray(nodes) ? nodes : [] };
 };
 const logForm = async (marker) => {
   const reply = await ask("log-form", marker, 10000);
@@ -611,10 +595,10 @@ const boot = async () => {
 const inv4 = {
   BASE, CONTROL, META, SHIFT, WORKER, CLIP1, CLIP2, plan: null,
   sleep, errorText, yesNo, page, hostOf, tabGet, top, child, send, attach, detach,
-  events, detaches, poll, waitEvent, track, within, timed, brief, attempt, blank,
-  waitLoaded, openWindow, openTab, closeWindow, closeTab, tabState, frontWindow,
+  events, poll, waitEvent, track, within, timed, brief, attempt, blank,
+  waitLoaded, openWindow, openTab, closeWindow, frontWindow,
   evalIn, center, mouse, click, clickSel, keyOf, keyPress, typeText, ask, answer, item, done, row, get,
-  clipClass, mark, pick, counts, raw, replyText, evaluate, outcome, link, navTo, reload, chord, focusEmu,
+  CLASSES, clipClass, mark, pick, counts, raw, replyText, evaluate, outcome, link, navTo, reload, chord, focusEmu,
   nodeOf, sha256, capture, pbRead, pbWrite, bubble, logForm, waitLog, windowsRead,
 };
 globalThis.inv4 = inv4;
