@@ -70,13 +70,13 @@ type promptKey struct {
 	key  callKey
 	send func(context.Context) Reply // Of the call that made the key. Each call of the key makes the same request.
 
-	pin     *link              // The link of the first send, or of an earlier step of the call. Each later send goes to it.
-	calls   []*promptCall      // The live calls of the key, in the order of their arrival.
-	run     *promptRun         // nil before the first prompt, and while a send after an allow is out.
-	held    *proto.Envelope    // A response with ok true and prompt: its action ran, and its result waits for the answer.
-	sending bool               // A send is out. Its response decides, so the key sends no other.
-	sends   int                // The first send and each send after an allow.
-	stop    context.CancelFunc // Ends the send that is out. A stale stop of an earlier send is a no-op.
+	pin     *link                   // The link of the first send, or of an earlier step of the call. Each later send goes to it.
+	calls   []*promptCall           // The live calls of the key, in the order of their arrival.
+	run     *promptRun              // nil before the first prompt, and while a send after an allow is out.
+	held    *proto.Envelope         // A response with ok true and prompt: its action ran, and its result waits for the answer.
+	sending bool                    // A send is out. Its response decides, so the key sends no other.
+	sends   int                     // The first send and each send after an allow.
+	stop    context.CancelCauseFunc // Ends the send that is out. A stale stop of an earlier send is a no-op.
 }
 
 // promptCall is one call that waits. done closes when end is set.
@@ -161,7 +161,7 @@ func (d *Daemon) sendWithPrompt(ctx context.Context, req *mcp.CallToolRequest, s
 func (d *Daemon) sendStep(ctx context.Context, req *mcp.CallToolRequest, step string, send func(context.Context) Reply) toolOutcome {
 	rec := callFrom(ctx)
 	c := &promptCall{done: make(chan struct{}), facts: slices.Clone(rec.prompts), answer: rec.Answer}
-	defer d.leave(c)
+	defer func() { d.leave(c, context.Cause(ctx)) }()
 	key := promptKeyOf(rec, req, step)
 	w := d.join(key, c, rec.pin)
 	if w == nil {
@@ -260,8 +260,9 @@ func (d *Daemon) setOpenLocked(key callKey, open []*promptKey) {
 // its calls. If exit has started, nothing is sent, and each call ends at d.ctx. If
 // each call of w left before the goroutine runs, nothing is sent and w ends, so a late
 // allow runs nothing (spec 17.4, The wait, item 5). The send runs on a ctx of its own
-// under d.ctx, which leave cancels when the last call of w leaves, so the extension
-// gets the control cancel (spec 17.5, Cancel of a call).
+// under d.ctx, which leave cancels with the cause of the end of the last call of w, so
+// the extension gets the control cancel for a cancel of the client and none at the end
+// of stdin (spec 17.5, Cancel of a call, items 1 and 3).
 func (d *Daemon) spawnSend(w *promptKey) {
 	d.spawn(func() {
 		d.mu.Lock()
@@ -271,8 +272,8 @@ func (d *Daemon) spawnSend(w *promptKey) {
 			d.mu.Unlock()
 			return
 		}
-		ctx, stop := context.WithCancel(withPromptHook(d.ctx, w))
-		defer stop()
+		ctx, stop := context.WithCancelCause(withPromptHook(d.ctx, w))
+		defer stop(nil)
 		w.stop = stop // Not cleared after the send: the next send can set its own first.
 		d.mu.Unlock()
 		if reply, waits := checkedReply(w.send(ctx)); !waits {
@@ -461,9 +462,11 @@ func (d *Daemon) endKeyLocked(w *promptKey, end promptEnd) {
 
 // leave takes c out of its key, for a call that ends. A key with no live call ends,
 // so the next identical call is no join and sends its own request. A send of the key
-// that is out stops, and its roundTrip sends the control cancel (spec 17.5, Cancel of
+// that is out stops with cause, the cause of the end of the ctx of c (nil while it
+// lives), and its roundTrip sends the control cancel only for context.Canceled, a
+// cancel of the client, so the end of stdin (io.EOF) sends none (spec 17.5, Cancel of
 // a call). A key with a live call keeps its send.
-func (d *Daemon) leave(c *promptCall) {
+func (d *Daemon) leave(c *promptCall, cause error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	w := c.wait
@@ -476,7 +479,7 @@ func (d *Daemon) leave(c *promptCall) {
 		return
 	}
 	if w.sending && w.stop != nil {
-		w.stop() // A send that has not set its stop yet sees no call and sends nothing.
+		w.stop(cause) // A send that has not set its stop yet sees no call and sends nothing.
 	}
 	d.dropKeyLocked(w) // No new call joins a send that stops.
 }
