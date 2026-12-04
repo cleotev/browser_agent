@@ -12,7 +12,9 @@
 // the handler and so before the ref check. hasHandlerStep says which path a call takes. The
 // read of clipboard asks in its handler too, with the rule clipboard_read and ask_each in one
 // ask (clipboardVerdict, #416). clipboard is no tool of the pipeline step, so a read asks once
-// and a write asks nothing.
+// and a write asks nothing. The paste chord of act key asks in its handler with the same rule,
+// after the aim and before the focus, the click, or the key (pasteVerdict, #419), so it takes
+// the handler path too.
 //
 // A check of a handler here returns a Verdict, and protectedStep of pipeline.ts or `need` turns
 // it into a throw, as frameSite of site.ts does, so this module imports no value of the pipeline
@@ -21,7 +23,8 @@
 import type { CdpSession } from "../cdp.js";
 import type { ToolCall } from "../dispatch.js";
 import { text } from "../dispatch.js";
-import { keyOf } from "../keys.js";
+import { modifierMask } from "../input.js";
+import { clipboardOp, keyOf } from "../keys.js";
 import { listsUnion } from "../lists.js";
 import type { ErrorSource, PromptRule, ProtocolError } from "../proto.js";
 import type { KindRules } from "../prompts.js";
@@ -119,7 +122,18 @@ function actionOf(call: ToolCall): string {
   return call.tool === "act" ? text(call.args.action) : call.tool;
 }
 
-const keyShow = (call: ToolCall) => (call.tool === "act" && call.args.action === "key" ? { key: text(call.args.key) } : {});
+// The key text of act key in a prompt (AM16, AM26): with modifiers, each modifier in the order of
+// the call, then the key, joined with "+", and a key of one character in upper case ("Meta+V");
+// a named key keeps its name ("Shift+Enter"). A key with no modifier is the key ("Enter").
+export function keyText(key: unknown, modifiers: unknown): string {
+  const name = text(key);
+  const names = Array.isArray(modifiers) ? modifiers.filter((entry): entry is string => typeof entry === "string") : [];
+  if (names.length === 0) return name;
+  return [...names, [...name].length === 1 ? name.toUpperCase() : name].join("+");
+}
+
+const keyShow = (call: ToolCall) =>
+  call.tool === "act" && call.args.action === "key" ? { key: keyText(call.args.key, call.args.modifiers) } : {};
 
 // The fields of the view of #250 (prompt_kinds_view.ts, ProtectedView): the action, the name
 // (the one that matched a pattern, D35, as shownOf gives it), the key of act key, and the target
@@ -237,13 +251,27 @@ async function topRuleVerdict(call: ToolCall, rule: PromptRule, part: string, sh
 // Enter or Space with no target and no focused node that the walk could find (spec 17.3, Type
 // and key, item 11; #256): the rule no_focus.
 export function noFocusVerdict(call: ToolCall): Promise<Verdict> {
-  return topRuleVerdict(call, "no_focus", "no_focus", { action: "key", key: text(call.args.key) });
+  return topRuleVerdict(call, "no_focus", "no_focus", { action: "key", ...keyShow(call) });
 }
 
-// clipboard read (spec 17.5, clipboard, item 2; D32, D37): the rule clipboard_read. #419 asks
-// the paste chord with the same rule and the part paste.
+// clipboard read (spec 17.5, clipboard, item 2; D32, D37): the rule clipboard_read. The paste
+// chord asks with the same rule and the part paste (pasteVerdict), so a paste and a read are two
+// prompts (AM16).
 export function clipboardVerdict(call: ToolCall): Promise<Verdict> {
   return topRuleVerdict(call, "clipboard_read", "clipboard_read", { action: "clipboard_read" });
+}
+
+// The paste chord of act key (#419; spec 17.5, clipboard and the chords, item 4; D34, AM16, Q7):
+// the rule clipboard_read, the part <tab>:paste, and the key text, with `name`, the name of the
+// target node or of the first focused node, when it has one. The view reads "<client> wants to
+// press Meta+V on "<name>" on <site>.".
+export function pasteVerdict(call: ToolCall, name?: string): Promise<Verdict> {
+  return topRuleVerdict(call, "clipboard_read", "paste", { action: "key", ...keyShow(call), ...(name ? { name: cutValue(name) } : {}) });
+}
+
+// Meta alone with v: the chord of pasteVerdict.
+function pasteChord(call: ToolCall): boolean {
+  return call.tool === "act" && call.args.action === "key" && clipboardOp(call.args.key, modifierMask(call.args.modifiers)) === "paste";
 }
 
 // The `url` of a navigate or a tab_open whose declined key is in declined_targets (D33, UC21):
@@ -263,8 +291,11 @@ const CLICK_ACTIONS = ["click", "double_click", "right_click", "drag"];
 // The one test of the path of ask_each (A13): true for a call whose handler step asks it, false
 // for each other act, for secret_site, and for form_fill, which the pipeline step asks, so no
 // call asks two times and none runs with no ask. The link_click of navigate is no act, so it gets no ask_each.
+// The paste chord asks ask_each with clipboard_read in its handler (#419, R21). A paste chord with
+// a point also keeps the click step of keyStep, so on a tab in a mode, or on a protected node, it
+// asks two times: the click, then the paste, a known and deliberate order.
 function hasHandlerStep(call: ToolCall): boolean {
-  return call.tool === "act" && (CLICK_ACTIONS.includes(text(call.args.action)) || keyStep(call) !== undefined);
+  return call.tool === "act" && (CLICK_ACTIONS.includes(text(call.args.action)) || keyStep(call) !== undefined || pasteChord(call));
 }
 
 // ask_each in the pipeline step (A13): the mode of the top page, before the handler, so the ask

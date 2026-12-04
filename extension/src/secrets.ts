@@ -45,6 +45,17 @@ function secretVisibleError(): ProtocolError {
   };
 }
 
+// The copy or the cut chord of act key on a secret (#419; plan 7.1, D34), as the fixture
+// response_error_secret_visible_chord.json has it.
+function copySecretError(): ProtocolError {
+  return {
+    code: "secret_visible",
+    message: "A secret is visible on this page.",
+    fix: "Do not copy a secret. Use act with action type_secret to enter it.",
+    source: "builtin",
+  };
+}
+
 export function passwordKeyError(): ProtocolError {
   return {
     code: "bad_args",
@@ -162,6 +173,42 @@ export async function maskedRecord(tabId: number, node: NodeRef): Promise<Masked
 // Secrets, items 10 and 12).
 export async function checkShot(tabId: number): Promise<void> {
   if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
+}
+
+// The nodes of a copy or a cut chord, and how they were found: `point`, the hit node of a point,
+// whose click can move the focus elsewhere, as a <label> into its field; `unknown`, a chord with no
+// target whose walk found no focused node.
+export interface CopyNodes {
+  nodes: readonly NodeRef[];
+  point?: boolean;
+  unknown?: boolean;
+}
+
+// The copy check of a copy or a cut chord, before its first key event and before DOM.focus (#419;
+// spec 17.5, clipboard and the chords, item 4; plan D34, AM45). It throws secret_visible on a tab
+// after a history move (R7 (4)), when a node of the chord has a masked record, and when the tab has
+// a masked node of the kind `other` (a record with no `field` counts as one), unless each node of
+// the chord is a plain INPUT or TEXTAREA (`kindOf`), whose copy holds only its own value: the text
+// of a contenteditable node is document text, which a select-all can take. With `point` each record
+// counts as `other`, and with `unknown` any record refuses. `kindOf` runs only for that last rule,
+// node by node, so a tab with no such record sends no command. It reads the entry of the tab once.
+export async function refuseSecretCopy(
+  tabId: number,
+  { nodes, point = false, unknown = false }: CopyNodes,
+  kindOf: (node: NodeRef) => Promise<MaskedNode["field"]>,
+): Promise<void> {
+  const entry = await safetyOf(tabId);
+  if (masksAll(entry)) throw new ToolError(copySecretError());
+  const { masked } = entry;
+  if (masked.length === 0) return;
+  const marked = nodes.some((node) => masked.some((key) => isKey(tabId, key, node.sessionId, node.backendNodeId)));
+  if (unknown || marked) throw new ToolError(copySecretError());
+  if (!point && masked.every(({ field }) => field === "input" || field === "textarea")) return;
+  if (nodes.length === 0) throw new ToolError(copySecretError());
+  for (const node of nodes) {
+    const kind = await kindOf(node);
+    if (kind !== "input" && kind !== "textarea") throw new ToolError(copySecretError());
+  }
 }
 
 // The node of a session and a backend node id has the key: nodeKey of the two is the key. The id

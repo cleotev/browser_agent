@@ -252,6 +252,30 @@ test("R21 Enter with no target, Enter with a ref, key a with a point, and a type
   }
 });
 
+// #419: the paste chord asks in its handler after the aim, with ask_each and clipboard_read in one
+// ask, so the pipeline asks nothing for it (hasHandlerStep).
+test("R21 a paste chord on a tab in the mode asks one time in its handler with ask_each and clipboard_read, the part <tab>:paste, and the name of its ref, before any DOM.focus or key event, and after the allow it sends the key with no second prompt", async (t) => {
+  const env = await bootMode(t);
+  await setTabMode(env);
+  const paste = { action: "key", key: "v", modifiers: ["Meta"], ref: "e3" };
+
+  const prompt = askEach(await act(env, paste), ["ask_each", "clipboard_read"]);
+
+  assert.deepEqual(records(env).map(({ key, show }) => ({ key, show })), [
+    { key: `protected:${TAB}:paste`, show: { action: "key", key: "Meta+V", name: "Email", ask_each_reason: "injection" } },
+  ]);
+  assert.deepEqual(sentOf(env, "DOM.focus"), [], "no focus before the answer");
+  assert.deepEqual(sentOf(env, KEY), [], "no key event before the answer");
+
+  await answer(env, prompt.id, "allow");
+  const ran = await act(env, paste);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error ?? ran.prompt));
+  assert.deepEqual(ran.grant, { ...ASK_EACH, rules: ["ask_each", "clipboard_read"] });
+  assert.deepEqual(sentOf(env, KEY).map(({ params }: any) => params.type), ["keyDown", "keyUp"], "one key press");
+  assert.deepEqual(records(env), [], "no second prompt");
+});
+
 // --- form_fill (#403; spec 17.5, Rules for each P1 tool, item 2; AM22, AM41): the step
 // `protected` asks ask_each one time for the whole fill, before its first field, with no name.
 

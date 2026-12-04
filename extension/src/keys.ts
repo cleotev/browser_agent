@@ -10,8 +10,7 @@
 // numeric keypad, and this table gives the main keys. The macOS map is
 // macEditingCommands.ts of Playwright (packages/playwright-core/src/server/, main at
 // cb59312a, fetched 2026-11-17; Copyright 2017 Google Inc., modifications copyright
-// Microsoft Corporation, Apache-2.0), used as crInput.ts uses it, without its
-// clipboard rows (D14). See NOTICE.
+// Microsoft Corporation, Apache-2.0), used as crInput.ts uses it. See NOTICE.
 
 import type { CdpSession } from "./cdp.js";
 import { sendInput } from "./input.js";
@@ -91,10 +90,9 @@ for (const [code, keyCode, key, shifted] of [...LETTERS, ...DIGITS, ...PUNCTUATI
 }
 
 // The macOS editing commands of Playwright, by chord: the modifiers in the order Shift,
-// Control, Alt, Meta, then the code. Its rows Meta+KeyC (copy), Meta+KeyX (cut), and
-// Meta+KeyV (paste) are left out, because M2.1 has no clipboard (D14). The other rows
-// are as Playwright has them, also those of keys that act key does not take.
-const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
+// Control, Alt, Meta, then the code. The rows are as Playwright has them, also those of
+// keys that act key does not take.
+export const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
   Backspace: "deleteBackward:",
   Enter: "insertNewline:",
   NumpadEnter: "insertNewline:",
@@ -204,6 +202,9 @@ const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
   "Shift+Meta+ArrowLeft": "moveToLeftEndOfLineAndModifySelection:",
   "Shift+Meta+ArrowRight": "moveToRightEndOfLineAndModifySelection:",
   "Meta+KeyA": "selectAll:",
+  "Meta+KeyC": "copy:",
+  "Meta+KeyX": "cut:",
+  "Meta+KeyV": "paste:",
   "Meta+KeyZ": "undo:",
   "Shift+Meta+KeyZ": "redo:",
 };
@@ -231,6 +232,16 @@ export function commandsOf(code: string, modifiers: number): string[] {
   return (typeof found === "string" ? [found] : found)
     .filter((command) => !command.startsWith("insert"))
     .map((command) => command.slice(0, -1));
+}
+
+// The clipboard command of a chord of act key (#419; spec 17.5, clipboard and the chords, item
+// 4): copy, cut, or paste for Meta alone with c, x, or v in any case, else null, so a chord
+// with another modifier beside Meta is none, as the map has no row for it. It reads the map on
+// every platform, because the copy check and the paste prompt hold also where the keyDown
+// carries no command.
+export function clipboardOp(key: unknown, modifiers: number): "copy" | "cut" | "paste" | null {
+  const [command] = commandsOf(keyOf(typeof key === "string" ? key : "").code, modifiers);
+  return command === "copy" || command === "cut" || command === "paste" ? command : null;
 }
 
 // macOS, as the worker sees it. status.ts reads the same source for `os`.
