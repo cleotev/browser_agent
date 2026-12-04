@@ -31,10 +31,15 @@ const (
 	kindBoolean                     // true or false.
 	kindKeyName                     // A string that matches keyNamePattern.
 	kindFormFields                  // A list of low to high objects, each with ref and exactly one of value, option, and secret (formItemFields).
+	kindFilePath                    // A string of low to high characters with no NUL byte: the path of file_upload (AM64).
 )
 
 // maxFormFields is the most fields of one form_fill (spec 17.5, form_fill, item 1).
 const maxFormFields = 20
+
+// maxUploadPath is the most characters of the path of file_upload (spec 17.5, file_upload,
+// item 1; AM64).
+const maxUploadPath = 1024
 
 // formItemFields are the keys of one item of fields of form_fill, with the bounds and the
 // texts of the draft of #398 (AM42, AM64). ref has no description in the draft. The rule
@@ -140,6 +145,10 @@ func (f field) value(raw []byte) (json.RawMessage, bool) {
 	case kindFormFields:
 		items, refusal := formItems(f, raw)
 		return encodeIf(items, refusal == nil) // The order of the list, and sorted keys in each item.
+	case kindFilePath:
+		s, ok := jsonString(raw)
+		n := utf8.RuneCountInString(s) // As kindText counts.
+		return encodeIf(s, ok && n >= f.low && n <= f.high && !strings.ContainsRune(s, 0))
 	}
 	return nil, false
 }
@@ -293,6 +302,10 @@ func (f field) schema() map[string]any {
 		}
 		return map[string]any{"type": "array", "minItems": f.low, "maxItems": f.high, "items": map[string]any{
 			"type": "object", "additionalProperties": false, "required": []string{"ref"}, "properties": props}}
+	case kindFilePath:
+		// No pattern: the NUL rule is in the check only, to keep the margin of the tool list
+		// (spec 17.5, file_upload, item 1).
+		return map[string]any{"type": "string", "minLength": f.low, "maxLength": f.high}
 	default:
 		return map[string]any{"type": "string"}
 	}
@@ -337,6 +350,8 @@ func (f field) wants() string {
 	case kindFormFields:
 		// "array", not "list": no refusal names a list (section 17, Refusal text).
 		return "an array of " + low + " to " + high + " objects, each with ref and exactly one of value, option, or secret"
+	case kindFilePath:
+		return "an absolute path of " + low + " to " + high + " characters, or a path that starts with ~/"
 	}
 	return ""
 }
@@ -358,7 +373,7 @@ func (f field) refusal(null bool) proto.Error {
 // allows it. A value of the wrong form is maskMark.
 func (f field) audit(value []byte) json.RawMessage {
 	switch f.kind {
-	case kindTabID, kindInteger, kindEnum, kindEnumSet, kindRef, kindPoint, kindKey, kindBoolean, kindKeyName:
+	case kindTabID, kindInteger, kindEnum, kindEnumSet, kindRef, kindPoint, kindKey, kindBoolean, kindKeyName, kindFilePath:
 		if out, ok := f.value(value); ok {
 			return out
 		}

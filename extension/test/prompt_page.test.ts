@@ -524,6 +524,35 @@ test("with two window prompts the window shows the oldest, and the next one afte
   assert.deepEqual(sent.at(-1), { type: "prompt_answer", id: "newer", answer: "allow" });
 });
 
+// Q5w (#404): the window shows the block of a file_upload under the heading, with the file line, and
+// a press in the first 500 ms does nothing.
+test("Q5w the window shows the file_upload block after the heading LBA, and a press before the delay does nothing", async (t) => {
+  const FILE_LINE = "~/Documents/note.txt \u00b7 42 bytes";
+  const upload = kindRecord("protected", {
+    id: "upload",
+    key: "protected:12:file_upload:/Users/u/Documents/note.txt",
+    rules: ["file_upload"],
+    show: { action: "file_upload", file_name: "note.txt", file_line: FILE_LINE },
+  });
+  const { chrome, sent } = recordedPage(t, { prompts: promptsOf(upload) });
+  const page = await openPromptPage({ chrome });
+  assert.deepEqual(textsOf(page.doc.body), [
+    "LBA",
+    "hermes wants to upload note.txt to 127.0.0.1:8765.",
+    "/bin/hermes",
+    FILE_LINE,
+    "The file leaves this computer.",
+    "Source: built-in rule",
+    "Allow",
+    "Decline",
+  ]);
+  button(page.doc.body, "Decline").click();
+  assert.deepEqual(sent, [], "no answer inside the press delay");
+  pass(t);
+  button(page.doc.body, "Decline").click();
+  assert.deepEqual(sent, [{ type: "prompt_answer", id: "upload", answer: "decline" }]);
+});
+
 test("a repaint of the window with the same record and place does not start the delay again", async (t) => {
   const { chrome, sent } = recordedPage(t, { prompts: promptsOf(OLDER) });
   const page = await openPromptPage({ chrome });

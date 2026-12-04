@@ -36,6 +36,10 @@ export interface ProtectedView extends Client {
   rules: PromptRule[];
   source: ErrorSource;
   ask_each_reason?: "injection" | Category;
+  // file_upload (Q5): the base name for the action text, and the line "<shown> · <size>" that the
+  // worker built (checks/protected.ts, fileLine).
+  file_name?: string;
+  file_line?: string;
 }
 
 export interface DownloadView {
@@ -70,6 +74,7 @@ const REASONS: Partial<Record<PromptRule, string>> = {
   target_path: "The target is a sign-up or checkout address.",
   no_focus: "LBA cannot see which control gets the key.",
   clipboard_read: "The clipboard can hold data from outside the browser.",
+  file_upload: "The file leaves this computer.",
 };
 
 const SOURCES: Record<ErrorSource, string> = {
@@ -123,10 +128,13 @@ export function renderSitePrompt(
 
 // The first text of Q. A view with `key` is a key press (Q4). A view with no name, as
 // in the mode "ask each action" before the ref check (Q3), has the form with no name. The
-// action clipboard_read is a clipboard read (Q6); a paste chord is a key, so it keeps Q4.
-function actionText({ client_name, site, action, name, key, target }: ProtectedView): string {
+// action clipboard_read is a clipboard read (Q6); a paste chord is a key, so it keeps Q4. The
+// action file_upload (Q5) names the file with no quotes; the click of its control asks as a
+// click (actionOf of checks/protected.ts).
+function actionText({ client_name, site, action, name, key, target, file_name }: ProtectedView): string {
   const wants = `${client_name} wants to`;
   if (action === "clipboard_read") return `${wants} read the clipboard on ${site}.`;
+  if (action === "file_upload" && file_name !== undefined) return `${wants} upload ${cutText(file_name, TEXT_MAX)} to ${site}.`;
   if ((action === "navigate" || action === "tab_open") && target !== undefined) {
     return `${wants} open ${target}.`;
   }
@@ -157,7 +165,18 @@ function reasonList(doc: Document, lines: string[]): HTMLElement {
   return list;
 }
 
-// Q1 to Q4. The rule `declined_target` gives the warning line and no list line (Q2).
+// The file line of Q5 (plan 8.2): the class cut-start keeps it on one line and cuts its start,
+// so the file name and the size stay in view. The bdi keeps the path left to right in the
+// right-to-left value, and the title holds the full line, as pathRow of panel_view.ts (#224).
+function fileLineOf(doc: Document, line: string): HTMLElement {
+  const element = Object.assign(doc.createElement("p"), { className: "path cut-start" });
+  element.setAttribute("title", line);
+  element.append(textElement(doc, "bdi", line));
+  return element;
+}
+
+// Q1 to Q7. The rule `declined_target` gives the warning line and no list line (Q2). The
+// file line of a file_upload comes right after the client path line (Q5).
 export function renderProtectedPrompt(
   doc: Document,
   view: ProtectedView,
@@ -168,6 +187,7 @@ export function renderProtectedPrompt(
   return promptBlock(doc, queue, [
     textElement(doc, "p", actionText(view)),
     textElement(doc, "p", view.client_path, "path"),
+    ...(view.file_line === undefined ? [] : [fileLineOf(doc, view.file_line)]),
     ...(view.rules.includes("declined_target") ? [warnLine(doc, textElement(doc, "span", DECLINED_BEFORE))] : []),
     ...(lines.length > 0 ? [reasonList(doc, lines)] : []),
     textElement(doc, "p", SOURCES[view.source], "help"),

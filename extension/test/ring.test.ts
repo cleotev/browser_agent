@@ -184,6 +184,23 @@ test("a form_fill end with a failed field stores status ok", () => {
   );
 });
 
+// Plan 8.2, state C2 (AM25; #404; spec 17.5, Storage, item 2): the entry of a file_upload keeps
+// the file name of its path in file, 80 code points at most, for the site cell
+// "127.0.0.1:8765 · note.txt", and no folder of the path.
+test("ringStart gives a file_upload the file name of its path, 80 code points at most, and no folder of the path", () => {
+  const upload = (path: unknown, tool = "file_upload") =>
+    ringStart([], call("a", { tool, args: { tab_id: 12, ref: "e1", path } }), {}, NOW)[0];
+  const kept = upload("/Users/u/Documents/note.txt");
+  assert.equal(kept.file, "note.txt");
+  assert.equal("action" in kept, false, "the tool cell is file_upload");
+  for (const part of ["Users", "Documents"]) assert.equal(JSON.stringify(kept).includes(part), false, part);
+  assert.equal(upload(`/x/${"n".repeat(81)}`).file, "n".repeat(80), "a cut with no ellipsis");
+  assert.equal(upload(`/x/${"a".repeat(79)}😀b`).file, `${"a".repeat(79)}😀`, "the code point at the border stays whole");
+  assert.equal(upload("/x/a\\b.txt").file, "a\\b.txt", "a macOS file name can hold \\");
+  for (const path of [7, undefined, "/x/folder/"]) assert.equal("file" in upload(path), false, String(path));
+  assert.equal("file" in upload("/x/note.txt", "act"), false, "only a file_upload keeps it");
+});
+
 test("ringStart at 199 entries keeps all 200", () => {
   const ring = ringStart(ended(RING_SIZE - 1), call("new"), {}, NOW);
   assert.equal(ring.length, 200);

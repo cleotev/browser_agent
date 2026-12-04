@@ -26,3 +26,11 @@ export function capUrl(url: string): string {
   if (!/^data:/i.test(url)) return capText(url);
   return capText(`data:${/^[^;,]*(?=[;,])/.exec(url.slice("data:".length))?.[0] ?? ""}`);
 }
+
+// The file name of a path that the daemon resolved (spec 17.5, file_upload, items 2 and 7): the part
+// after the last "/". A macOS file name can hold "\", so this does not split there, as the baseName
+// of a download does (downloads.ts). The prompt, the result, and the call ring of file_upload use it
+// (#404).
+export function fileNameOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}

@@ -206,6 +206,10 @@ test("Q the first text has a form for each action, with and with no name", () =>
     "Claude Code wants to open shop.example/signup.",
   );
   assert.equal(text({ action: "clipboard_read" }), "Claude Code wants to read the clipboard on shop.example.");
+  assert.equal(
+    text({ action: "file_upload", file_name: "note.txt" }),
+    "Claude Code wants to upload note.txt to shop.example.",
+  );
 });
 
 test("Q each rule has its reason line, and each source its source line", () => {
@@ -217,6 +221,7 @@ test("Q each rule has its reason line, and each source its source line", () => {
     target_path: "The target is a sign-up or checkout address.",
     no_focus: "LBA cannot see which control gets the key.",
     clipboard_read: "The clipboard can hold data from outside the browser.",
+    file_upload: "The file leaves this computer.",
   };
   for (const [rule, reason] of Object.entries(REASONS)) {
     const items = findAll(protectedPrompt({ rules: [rule] }), "li");
@@ -390,6 +395,60 @@ test('Q7 a paste chord view reads <client> wants to press Meta+V on "Notes" on <
     "Allow",
     "Decline",
   ]);
+});
+
+// Q5 (#404; spec 17.5, Copy, item 3): the prompt of a file_upload names the file with no quotes,
+// and its file line "<shown> · <size>" comes right after the client path line, with the class
+// cut-start, so a long line loses its start and keeps the file name and the size in view.
+const UPLOAD = {
+  client_name: "gate-alpha",
+  client_path: "/usr/local/bin/gate-alpha",
+  site: "127.0.0.1:8765",
+  action: "file_upload",
+  file_name: "note.txt",
+  file_line: "~/browser_agent/test/pages/m4/files/note.txt · 26 bytes",
+  rules: ["file_upload"],
+  source: "builtin",
+};
+
+test("Q5 a file_upload prompt has the copy, the file line after the client path with the classes path and cut-start, a bdi and a title, and the children in order", () => {
+  const block = protectedPrompt(UPLOAD);
+  assert.deepEqual(shape(block), ["p", "p.path", "p.path cut-start", "ul", "p.help", "div.buttons"]);
+  assert.deepEqual(textsOf(block), [
+    "gate-alpha wants to upload note.txt to 127.0.0.1:8765.",
+    "/usr/local/bin/gate-alpha",
+    "~/browser_agent/test/pages/m4/files/note.txt · 26 bytes",
+    "The file leaves this computer.",
+    "Source: built-in rule",
+    "Allow",
+    "Decline",
+  ]);
+  const line = block.nodes[2] as FakeElement;
+  assert.equal(line.getAttribute("title"), UPLOAD.file_line, "the title holds the full line");
+  assert.deepEqual(shape(line), ["bdi"]);
+  assert.deepEqual(textsOf(line), [UPLOAD.file_line]);
+});
+
+test("Q5 with a queue has the queue line first, and with ask_each of a tab mode the reason of the mode, then the file reason", () => {
+  const queued = protectedPrompt(UPLOAD, { position: 1, count: 2 });
+  assert.deepEqual(shape(queued), ["p.help", "p", "p.path", "p.path cut-start", "ul", "p.help", "div.buttons"]);
+  assert.equal(textsOf(queued)[0], "Request 1 of 2");
+  // The rules of a prompt come in the order of PROMPT_RULES, so ask_each is first.
+  const moded = protectedPrompt({ ...UPLOAD, rules: ["ask_each", "file_upload"], ask_each_reason: "injection" });
+  assert.deepEqual(shape(moded), ["p", "p.path", "p.path cut-start", "ul", "p.help", "div.buttons"]);
+  assert.deepEqual(findAll(moded, "li").map((item) => item.textContent), [
+    "A page in this tab may hold instructions for the agent. Click Clear in the alert to end that.",
+    "The file leaves this computer.",
+  ]);
+});
+
+test("Q5 a long file name is cut at 80 code points with an ellipsis in the action text, the file line shows as it is, and the prompt has no warning line", () => {
+  const long = `${"a".repeat(81)}.txt`;
+  const line = `~/Documents/${long} · 3.1 KB`;
+  const block = protectedPrompt({ ...UPLOAD, file_name: long, file_line: line });
+  assert.equal(textsOf(block)[0], `gate-alpha wants to upload ${"a".repeat(80)}… to 127.0.0.1:8765.`);
+  assert.equal(textsOf(block)[2], line, "the class cut-start cuts the line, not the view");
+  assert.equal(shape(block).includes("div.warn"), false);
 });
 
 test("Q each button of the protected action prompt gives its value one time", () => {

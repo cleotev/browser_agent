@@ -15,12 +15,15 @@
 // ask (clipboardVerdict, #416). clipboard is no tool of the pipeline step, so a read asks once
 // and a write asks nothing. The paste chord of act key asks in its handler with the same rule,
 // after the aim or the focus walk and before the focus, the click, or the key (pasteVerdict,
-// #419), so it takes the handler path too.
+// #419), so it takes the handler path too. file_upload asks in its handler with the rule
+// file_upload (fileUploadVerdict, #404), before any command that changes the page, so it takes the
+// handler path too.
 //
 // A check of a handler here returns a Verdict, and protectedStep of pipeline.ts or `need` turns
 // it into a throw, as frameSite of site.ts does, so this module imports no value of the pipeline
 // and the import graph keeps no cycle (spec 17.4, Prompt page, item 6 (1)).
 
+import { fileNameOf } from "../caps.js";
 import type { CdpSession } from "../cdp.js";
 import type { ToolCall } from "../dispatch.js";
 import { text } from "../dispatch.js";
@@ -117,10 +120,12 @@ function withReason(show: Record<string, unknown>, mode: ModeReason | null): Rec
 
 // The action of a prompt: the `action` of an act, type_secret for secret_site, whose act runs on
 // the same grant (A2), and form_fill for a secret_site step of a form_fill, which carries the list
-// `form_fill` and shares the grant of the form_fill request (AM41), else the tool, as `navigate`
-// for a link_click and `form_fill` for a form_fill.
+// `form_fill` and shares the grant of the form_fill request (AM41), click for a file_upload, whose
+// one protected step is the click of its control (its file prompt has its own show, Q5), else the
+// tool, as `navigate` for a link_click and `form_fill` for a form_fill.
 function actionOf(call: ToolCall): string {
   if (call.tool === "secret_site") return Array.isArray(call.args.form_fill) ? "form_fill" : "type_secret";
+  if (call.tool === "file_upload") return "click";
   return call.tool === "act" ? text(call.args.action) : call.tool;
 }
 
@@ -264,6 +269,35 @@ export function noFocusVerdict(call: ToolCall): Promise<Verdict> {
 // prompts (AM16).
 export function clipboardVerdict(call: ToolCall): Promise<Verdict> {
   return topRuleVerdict(call, "clipboard_read", "clipboard_read", { action: "clipboard_read" });
+}
+
+// The size of a file in the prompt Q5 (AM4): bytes under 1,000, else KB under 1,000,000, else MB,
+// with 1 KB = 1,000 bytes and one decimal that is cut, not rounded, so 999,999 reads "999.9 KB".
+// The arithmetic is on integers, so no float can round a digit up.
+export function sizeText(bytes: number): string {
+  if (bytes < 1_000) return `${bytes} bytes`;
+  const [unit, step] = bytes < 1_000_000 ? ["KB", 100] : ["MB", 100_000];
+  const tenths = Math.floor(bytes / step);
+  return `${Math.floor(tenths / 10)}.${tenths % 10} ${unit}`;
+}
+
+// The file line of Q5 (plan 8.2; AM4): the path with ~ for the home folder, as the daemon sent it,
+// and the size.
+export function fileLine(shown: string, size: number): string {
+  return `${shown} · ${sizeText(size)}`;
+}
+
+// file_upload (spec 17.5, file_upload, item 6; D25, AM4, AM25): the rule file_upload, the part
+// <tab>:file_upload:<path>, so two files are two prompts, and show with the file name and the file
+// line. show has no target_key, so a decline keeps no declined target (PROTECTED_KIND). The grant is
+// a once grant of the hash of the call, which holds the path and the size.
+export function fileUploadVerdict(call: ToolCall): Promise<Verdict> {
+  const path = text(call.args.path);
+  return topRuleVerdict(call, "file_upload", `file_upload:${path}`, {
+    action: "file_upload",
+    file_name: fileNameOf(path),
+    file_line: fileLine(text(call.args.shown), call.args.size as number),
+  });
 }
 
 // The paste chord of act key (#419; spec 17.5, clipboard and the chords, item 4; D34, AM16, Q7):

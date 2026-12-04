@@ -171,6 +171,18 @@ var toolTable = []toolDef{
 		},
 	},
 	{
+		name:  toolFileUpload,
+		desc:  "Give a file to a file input or to its button. The user must allow each file.",
+		quiet: true, // A click on a control waits for a quiet page as act does; the client has no quiet_ms.
+		fields: []field{
+			tabIDField,
+			{name: "ref", kind: kindRef, required: true, desc: "The file input or its button.", log: true},
+			// path is logged as the client gave it (D15), so the person sees which file went out.
+			{name: "path", kind: kindFilePath, required: true, low: 1, high: maxUploadPath,
+				desc: "Absolute path, or a path that starts with ~/.", log: true},
+		},
+	},
+	{
 		name:    "screenshot",
 		desc:    "Return an image of the visible part of a page.",
 		enabled: func(s config.Settings) bool { return s.Screenshots },
