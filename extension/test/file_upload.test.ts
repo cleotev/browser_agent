@@ -32,7 +32,7 @@ import {
   tick,
   validateResult,
 } from "./fake_chrome.ts";
-import { type FakeDoc, fakePage } from "./fake_page.ts";
+import { type FakeDoc, type FakeNode, fakePage } from "./fake_page.ts";
 import { answer, own, PROTECTED_DECLINED, promptOf, records, SITE } from "./prompt_kit.ts";
 
 const TAB = 12; // The tab of the fixtures.
@@ -46,6 +46,7 @@ const SET_FILES = "DOM.setFileInputFiles";
 const INTERCEPT = "Page.setInterceptFileChooserDialog";
 const MOUSE = "Input.dispatchMouseEvent";
 const FOCUS = "Emulation.setFocusEmulationEnabled";
+const SNAPSHOT = "DOMSnapshot.captureSnapshot";
 // The 18.1 rows of file_upload: DOM.describeNode, DOM.setFileInputFiles, the intercept, and the
 // commands of the act click row, with the commands of an attach and focus emulation.
 const ALLOWED = new Set([
@@ -58,7 +59,7 @@ const ALLOWED = new Set([
   "Page.getLayoutMetrics",
   MOUSE,
   TREE,
-  "DOMSnapshot.captureSnapshot",
+  SNAPSHOT,
   "Page.enable",
   "Target.setAutoAttach",
   FOCUS,
@@ -75,6 +76,8 @@ const NO_CHOOSER = {
   fix: "Use read_page with filter all to find the file input.",
   source: "builtin",
 };
+// No chooser in a tab that Chrome gives with `active: false` (#554).
+const NOT_SHOWN = { ...NO_CHOOSER, fix: "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over." };
 const STALE = { code: "stale_ref", message: "The page changed since this ref was read.", fix: "Call read_page again.", source: "builtin" };
 const TIMEOUT = { code: "timeout", message: "tool file_upload did not finish in 30 seconds", fix: TIMEOUT_FIX, source: "builtin" };
 const USER_HAS_CONTROL = readFixture("response_error_user_has_control.json").error;
@@ -95,7 +98,9 @@ type Run = Env & {
 
 // The page: the button "Choose file" (e1, 20) over the hidden <input type="FILE"> (16, no AX node
 // and no box), the button "Send" (e2, 10), a static text (e3), and the visible <input type="file">
-// "Plain file" (e4, 15), so the ref of the fixture is the input.
+// "Plain file" (e4, 15), so the ref of the fixture is the input. The page has no form and the
+// hidden input is not inside the button, so the lookup of #554 finds no input for Choose file and
+// the button keeps the click path (on m4/upload.html the form gives it the hidden input).
 function topTree(run: Run): Shape {
   const state = run.disabled ? { props: [prop("disabled", true)] } : {};
   return rootAt(
@@ -195,6 +200,9 @@ async function read(run: Run) {
 
 const logged = (run: Run) => run.chrome.debugger.logged("sendCommand");
 const named = (run: Run, method: string) => logged(run).filter((entry) => entry.method === method);
+// The index of the first command of `method` in `sent`, with `params` when they are given.
+const indexIn = (sent: any[], method: string, params?: object) =>
+  sent.findIndex((entry) => entry.method === method && (params === undefined || JSON.stringify(entry.params) === JSON.stringify(params)));
 const promptFields = ({ kind, rules, source, site }: any) => ({ kind, rules, source, site });
 
 // The out-of-process frame s1 at FRAME_URL: its <iframe> (50) at (200, 400) with a 10-px border,
@@ -292,8 +300,7 @@ test("a ref of a button: after the allow the focus goes on, then the intercept, 
   assert.deepEqual(done.result.result.file, { name: "note.txt", size: 42 });
   const sentNow = logged(run).slice(before);
   assert.deepEqual({ method: sentNow[0].method, params: sentNow[0].params }, { method: DESCRIBE, params: { backendNodeId: 20 } });
-  const at = (method: string, params?: object) =>
-    sentNow.findIndex((entry) => entry.method === method && (params === undefined || JSON.stringify(entry.params) === JSON.stringify(params)));
+  const at = (method: string, params?: object) => indexIn(sentNow, method, params);
   const focusOn = at(FOCUS, { enabled: true });
   const on = at(INTERCEPT, { enabled: true });
   const aim = at("DOM.getBoxModel");
@@ -393,6 +400,162 @@ test("rule 7 a call past the limit in its click gets timeout with the intercept 
   assert.deepEqual(named(run, INTERCEPT).map(({ params }) => params), [{ enabled: true }, { enabled: false }], "the off went out at the end, raw");
   assert.equal(run.intercept.get("top"), false);
   assert.equal(named(run, MOUSE).length, 1, "the first move is still held, so the end of the handler did not send the off");
+});
+
+// --- The file input of a control (spec 17.5, file_upload, item 4; #554)
+
+// More nodes in the fake document of the top session, and more items in its tree after those of
+// topTree. A node that no node holds is a child of the document in the snapshot.
+function addPage(run: Run, nodes: FakeNode[], ...items: Shape[]) {
+  run.docs.top.nodes.push(...nodes);
+  const base = run.trees.top as () => Shape;
+  run.trees.top = () => {
+    const top = base();
+    return { ...top, kids: [...(top.kids ?? []), ...items] };
+  };
+}
+
+// The found-input path: one snapshot with no styles in the top session, then one
+// DOM.setFileInputFiles to the found input there, with no intercept, no aim, and no click.
+function assertFound(run: Run, done: any, backend: number) {
+  assert.equal(done.ok, true, JSON.stringify(done.error));
+  const cdp: string[] = done.cdp;
+  assert.deepEqual(cdp.filter((method) => method === SNAPSHOT), [SNAPSHOT], "one snapshot");
+  assert.deepEqual(cdp.filter((method) => method === SET_FILES), [SET_FILES], "one DOM.setFileInputFiles");
+  assert.ok(cdp.indexOf(SNAPSHOT) < cdp.indexOf(SET_FILES), JSON.stringify(cdp));
+  for (const method of [INTERCEPT, MOUSE, "DOM.getBoxModel"]) assert.equal(cdp.includes(method), false, `no ${method}: ${JSON.stringify(cdp)}`);
+  const snapshot = named(run, SNAPSHOT).at(-1);
+  assert.deepEqual({ sessionId: snapshot?.sessionId, params: snapshot?.params }, { sessionId: undefined, params: { computedStyles: [] } });
+  const files = named(run, SET_FILES).at(-1);
+  assert.deepEqual({ sessionId: files?.sessionId, params: files?.params }, { sessionId: undefined, params: { files: [PATH], backendNodeId: backend } });
+  assert.deepEqual(done.result.result.file, { name: "note.txt", size: 42 });
+  validateResult("file_upload", done.result);
+}
+
+test("#554 a control that is not a file input: after the allow one DOMSnapshot.captureSnapshot finds the file input it stands for (a <label for>, an input inside it, the one input of its form) and gives it the file with no click and no intercept; two inputs keep the click; no chooser in a tab that is not shown gives the fix that names the tab", async (t) => {
+  await t.test("(a) a <label for> gives the first element with that id in its own tree, not the earlier input with that id in a shadow root", async (t) => {
+    const run = await bootUpload(t);
+    addPage(
+      run,
+      [
+        { backend: 44, name: "DIV", shadow: 45 },
+        { backend: 45, name: "#document-fragment", kids: [46] },
+        { backend: 46, name: "INPUT", attrs: { id: "photo", type: "file" } },
+        { backend: 41, name: "LABEL", attrs: { for: "photo" } },
+        { backend: 42, name: "INPUT", attrs: { id: "photo", type: "file" } },
+      ],
+      node("LabelText", { name: "Photo", backend: 41 }),
+    );
+    const { Photo: photo } = await read(run);
+    assert.equal(typeof photo, "string", "the label has a ref");
+    const before = logged(run).length;
+
+    const prompt = promptOf(await upload(run, { ref: photo }));
+    assert.deepEqual(commands(run.chrome).slice(before), [DESCRIBE], "only the describe of the ref before the answer");
+    await answer(run, prompt.id, "allow");
+
+    assertFound(run, await upload(run, { ref: photo }), 42);
+  });
+
+  await t.test("(b) an input inside the control, in its shadow root", async (t) => {
+    const run = await bootUpload(t);
+    addPage(
+      run,
+      [
+        { backend: 70, name: "DIV", shadow: 71 },
+        { backend: 71, name: "#document-fragment", kids: [72] },
+        { backend: 72, name: "INPUT", attrs: { type: "file" } },
+      ],
+      node("button", { name: "Drop file", backend: 70 }),
+    );
+    const { "Drop file": drop } = await read(run);
+
+    assertFound(run, await allowed(run, { ref: drop }), 72);
+  });
+
+  await t.test("(c) the one input of the form of a button: the disabled input, the inputs under a disabled fieldset (also in its legend), and the inputs outside the form do not count; a label whose for names a text input stands for no input, so its call takes the click path", async (t) => {
+    const run = await bootUpload(t);
+    addPage(
+      run,
+      [
+        { backend: 80, name: "FORM", kids: [81, 82, 83, 84, 85, 86] },
+        { backend: 81, name: "BUTTON" },
+        { backend: 82, name: "INPUT", attrs: { type: "file" } },
+        { backend: 83, name: "INPUT", attrs: { type: "file", disabled: "" } },
+        { backend: 84, name: "LABEL", attrs: { for: "caption" }, box: [500, 200, 120, 30] },
+        { backend: 85, name: "INPUT", attrs: { id: "caption", type: "text" } },
+        { backend: 86, name: "FIELDSET", attrs: { disabled: "" }, kids: [87, 89] },
+        { backend: 87, name: "LEGEND", kids: [88] },
+        { backend: 88, name: "INPUT", attrs: { type: "file" } },
+        { backend: 89, name: "INPUT", attrs: { type: "file" } },
+      ],
+      node("button", { name: "Attach", backend: 81 }),
+      node("LabelText", { name: "Caption", backend: 84 }),
+      node("textbox", { name: "Caption field", backend: 85 }),
+    );
+    const refs = await read(run);
+
+    assertFound(run, await allowed(run, { ref: refs.Attach }), 82);
+
+    const before = logged(run).length;
+    const caption = await allowed(run, { ref: refs.Caption });
+    assert.deepEqual(caption.error, NO_CHOOSER, "no input, so the click of the label opens no chooser");
+    const sentNow = logged(run).slice(before);
+    assert.deepEqual(sentNow.filter(({ method }) => method === INTERCEPT).map(({ params }) => params), [{ enabled: true }, { enabled: false }], "the intercept on and off");
+    assert.ok(sentNow.some(({ method }) => method === MOUSE), "the click went out");
+    assert.equal(sentNow.some(({ method }) => method === SET_FILES), false, "no DOM.setFileInputFiles");
+  });
+
+  await t.test("(d) two inputs in the form keep the click: the snapshot, then the intercept on, the click, DOM.setFileInputFiles to the node of the chooser event, and the intercept off", async (t) => {
+    const run = await bootUpload(t);
+    addPage(
+      run,
+      [
+        { backend: 90, name: "FORM", kids: [91, 92, 93] },
+        { backend: 91, name: "BUTTON", box: [500, 100, 120, 40] },
+        { backend: 92, name: "INPUT", attrs: { type: "file" } },
+        { backend: 93, name: "INPUT", attrs: { type: "file" } },
+      ],
+      node("button", { name: "Attach two", backend: 91 }),
+    );
+    run.opener = { backend: 93 };
+    const { "Attach two": two } = await read(run);
+    const prompt = promptOf(await upload(run, { ref: two }));
+    await answer(run, prompt.id, "allow");
+    const before = logged(run).length;
+
+    const done = await upload(run, { ref: two });
+
+    assert.equal(done.ok, true, JSON.stringify(done.error));
+    validateResult("file_upload", done.result);
+    const sentNow = logged(run).slice(before);
+    const at = (method: string, params?: object) => indexIn(sentNow, method, params);
+    const snapshot = at(SNAPSHOT);
+    const on = at(INTERCEPT, { enabled: true });
+    const firstMouse = at(MOUSE);
+    const files = at(SET_FILES);
+    const off = at(INTERCEPT, { enabled: false });
+    assert.ok(0 <= snapshot && snapshot < on && on < firstMouse && firstMouse < files && files < off, JSON.stringify(sentNow.map(({ method }) => method)));
+    assert.equal(sentNow.filter(({ method }) => method === SNAPSHOT).length, 2, "the read of the input, then the protected step of the click");
+    assert.deepEqual(sentNow[files].params, { files: [PATH], backendNodeId: 93 });
+  });
+
+  await t.test("(e) no chooser in a tab with active false gives bad_args with the fix that names the tab, and with active true the fix to find the file input", async (t) => {
+    const run = await bootUpload(t);
+    const { "Choose file": choose } = await read(run);
+    const { state } = run.chrome.tabs;
+    state.set(TAB, { ...state.get(TAB), active: false });
+
+    const hidden = await allowed(run, { ref: choose });
+
+    assert.deepEqual(hidden.error, NOT_SHOWN);
+    assert.deepEqual(named(run, INTERCEPT).map(({ params }) => params), [{ enabled: true }, { enabled: false }], "the intercept on and off");
+    assert.deepEqual(named(run, SET_FILES), []);
+
+    state.set(TAB, { ...state.get(TAB), active: true });
+    const shown = await allowed(run, { ref: choose });
+    assert.deepEqual(shown.error, NO_CHOOSER);
+  });
 });
 
 // --- The prompt (spec 17.5, file_upload, item 6; D25, UC29)

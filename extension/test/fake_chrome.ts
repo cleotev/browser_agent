@@ -592,6 +592,7 @@ type FakeTab = {
   status?: string;
   pendingUrl?: string;
   pinned?: boolean; // Absent is false.
+  active?: boolean; // Absent: tabs.get gives no `active` (#554).
 };
 // A window has bounds and a state only when a test seeds them (addPopup, for the fit of
 // #332) or an update sets them.

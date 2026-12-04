@@ -40,14 +40,29 @@ function report(ev, e, v, more) {
 var form = document.getElementById("form");
 var file = document.getElementById("file");
 var choose = document.getElementById("choose");
-var plain = new URLSearchParams(location.search).get("plain") === "1";
+var params = new URLSearchParams(location.search);
+var plain = params.get("plain") === "1";
+var two = params.get("two") === "1";
+var dead = params.get("dead") === "1";
 if (plain) {
   choose.hidden = true;
   file.hidden = false;
   document.getElementById("file-label").hidden = false;
 }
-window.addEventListener("load", function () { report("load", null, plain ? "plain" : "button"); });
-choose.addEventListener("click", function () { file.click(); });
+if (two) {
+  var second = document.createElement("input");
+  second.id = "file2";
+  second.name = "file2";
+  second.type = "file";
+  second.hidden = true;
+  form.appendChild(second);
+}
+var mode = (plain ? "plain" : two ? "two" : "button") + (dead ? "-dead" : "");
+window.addEventListener("load", function () { report("load", null, mode); });
+// With dead=1, Choose file opens no file chooser: a control whose click gives no chooser.
+if (!dead) {
+  choose.addEventListener("click", function () { file.click(); });
+}
 document.getElementById("send").addEventListener("click", function () {
   fetch("/upload?page=upload&ev=submit", {method: "POST", body: new FormData(form)});
 });
