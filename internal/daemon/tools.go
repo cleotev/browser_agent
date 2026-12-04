@@ -220,6 +220,15 @@ var toolTable = []toolDef{
 			{name: "text", kind: kindText, low: 1, high: maxClipboardText, desc: "write: the text."},
 		},
 	},
+	{
+		name: "downloads_list",
+		desc: "List the downloads of your tabs, newest first, with their state.",
+		fields: []field{
+			// max is logged (spec 17.5, Rules for each P1 tool, item 10). The extension applies the
+			// default 10 (AM41), so the inner request has max only when the client gave it.
+			{name: "max", kind: kindInteger, low: 1, high: 50, desc: "Default 10.", log: true},
+		},
+	},
 	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 

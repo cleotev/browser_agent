@@ -289,6 +289,24 @@ test("#225 a port loss keeps the records of the three newest exits, and a hello 
   assert.deepEqual(session.data.gone, ["102", "103", "104", "105"]);
 });
 
+// Four identities, so the cap of three drops the oldest exit, 101, at the port loss.
+test("#407 AM62: a port loss keeps the download_log lists, and the list of an id whose record droppedExits drops goes in the same write", async (t) => {
+  const env = await bootWorker(t);
+  for (const client of ["101", "102", "103", "104"]) await sayHello(env, `client-${client}`, client);
+  const session = env.chrome.storage.session;
+  const entry = (id: number) => ({ id, name: `f-${id}.txt`, url: `http://127.0.0.1:8765/files/f-${id}.txt`, state: "held", tab_id: 12, at: 1 });
+  session.data.download_log = { "101": [entry(1)], "104": [entry(2)] };
+  const changes: Record<string, unknown>[] = [];
+  session.onChanged.addListener((change: Record<string, unknown>) => changes.push(change));
+
+  await env.mods.store.markAllGone();
+  assert.deepEqual(Object.keys(session.data.clients), ["102", "103", "104"]);
+  assert.deepEqual(session.data.download_log, { "104": [entry(2)] });
+  const withClients = changes.filter((change) => "clients" in change);
+  assert.equal(withClients.length, 1);
+  assert.ok("download_log" in withClients[0], "one write");
+});
+
 test("a client record survives client_gone", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello());

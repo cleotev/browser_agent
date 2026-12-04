@@ -165,6 +165,7 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"record_gif", `{"op":"stop","tab_id":12}`, `{"op":"stop","tab_id":12}`},
 		{"clipboard", `{"op":"write","tab_id":12,"text":"lba-clip-test"}`, `{"op":"write","tab_id":12,"text":"***"}`},
 		{"clipboard", `{"op":"read","tab_id":12}`, `{"op":"read","tab_id":12}`},
+		{"downloads_list", `{"max":5}`, `{"max":5}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -258,7 +259,7 @@ func TestLogAllowList(t *testing.T) {
 	}
 	slices.Sort(rows)
 	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] clipboard:[tab_id op] " +
-		"find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
+		"downloads_list:[max] find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
 		"record_gif:[tab_id op] screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)

@@ -26,6 +26,7 @@ import {
 import {
   DOWNLOAD_KIND,
   downloadsGone,
+  dropClientLog,
   forgetDownloads,
   handleDownloadChanged,
   handleDownloadCreated,
@@ -80,6 +81,7 @@ import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.j
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { clipboard } from "./tools/clipboard.js";
+import { downloadsList } from "./tools/downloadsList.js";
 import { find } from "./tools/find.js";
 import { formFill } from "./tools/formFill.js";
 import { handOver } from "./tools/handOver.js";
@@ -108,6 +110,7 @@ registerTool("act", act);
 registerTool("form_fill", formFill);
 registerTool("record_gif", recordGif);
 registerTool("clipboard", clipboard);
+registerTool("downloads_list", downloadsList);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
@@ -176,6 +179,9 @@ onClientGone(endClientHandovers);
 onClientGone(dropClientLists);
 // After withdrawClient: a download prompt of the client stays for the person, with `exited`.
 onClientGone(downloadsGone);
+// The download_log list of the client id goes (spec 17.5, downloads_list, item 2). A port loss
+// keeps it, and addGone drops the list of a dropped exit (AM62).
+onClientGone(dropClientLog);
 // After dropClient, which takes the tab set first: the recordings of the client id go, by the id.
 onClientGone(recordingsGone);
 // A tab that leaves its set ends its waiters, its handover, and its recording, and a replaced tab
