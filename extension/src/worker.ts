@@ -93,6 +93,7 @@ import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.j
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { clipboard } from "./tools/clipboard.js";
+import { consoleRead } from "./tools/consoleRead.js";
 import { downloadsList } from "./tools/downloadsList.js";
 import { evalJs } from "./tools/evalJs.js";
 import { find } from "./tools/find.js";
@@ -124,6 +125,7 @@ registerTool("act", act);
 registerTool("form_fill", formFill);
 registerTool("record_gif", recordGif);
 registerTool("network_read", networkRead);
+registerTool("console_read", consoleRead);
 registerTool("clipboard", clipboard);
 registerTool("downloads_list", downloadsList);
 registerTool("eval_js", evalJs);

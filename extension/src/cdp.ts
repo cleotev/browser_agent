@@ -4,7 +4,8 @@
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 // Each attach turns on Page and auto-attach, and one router takes the events of the
 // tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP). The Network events go
-// to the hooks of network.ts, the list of network_read (#414).
+// to the hooks of network.ts, the list of network_read (#414), and the console events to the
+// hook of a console_read call (#405).
 
 import {
   ToolError,
@@ -93,17 +94,18 @@ export interface WillBegin {
 }
 export type WillBeginHook = (event: WillBegin) => void;
 
-// A Network event of a tab with a link (spec 17.5, network_read; #414): the tab, the state of its
-// link, the method and the params of the event, and the frame session that sent it, absent for
-// the top session. network.ts builds its list from it.
-export interface NetworkEvent {
+// An event of a domain of a P1 tool (CdpDomain) of a tab with a link (spec 17.5): the tab, the
+// state of its link, the method and the params of the event, and the frame session that sent it,
+// absent for the top session. network.ts builds its list from the Network events (#414), and a
+// console_read call its entries from the Runtime and Log events (#405).
+export interface DomainEvent {
   tabId: number;
   state: TabState;
   method: string;
   params: Record<string, unknown>;
   sessionId?: string;
 }
-export type NetworkHook = (event: NetworkEvent) => void;
+export type DomainHook = (event: DomainEvent) => void;
 
 // A new frame session of a tab with a link, after the commands of its attach went out (#414,
 // INV J5): network.ts turns Network on in it while the tab has a list.
@@ -162,7 +164,8 @@ function holderKey(tabId: number, domain: CdpDomain, sessionId?: string): string
 
 const resetHooks: ResetHook[] = [];
 const willBeginHooks: WillBeginHook[] = [];
-const networkHooks: NetworkHook[] = [];
+const networkHooks: DomainHook[] = [];
+const consoleHooks = new Set<DomainHook>();
 const frameHooks: FrameSessionHook[] = [];
 
 function cut(tabId: number): void {
@@ -211,8 +214,15 @@ export function onDownloadWillBegin(hook: WillBeginHook): void {
 }
 
 // network.ts keeps the list of network_read from these events (#414).
-export function onNetworkEvent(hook: NetworkHook): void {
+export function onNetworkEvent(hook: DomainHook): void {
   networkHooks.push(hook);
+}
+
+// A console_read call keeps the console events of its tab while its hook is on, and removes it
+// at its answer with the function that this returns (#405).
+export function onConsoleEvent(hook: DomainHook): () => void {
+  consoleHooks.add(hook);
+  return () => void consoleHooks.delete(hook);
 }
 
 // network.ts turns Network on in a frame session that attaches while the tab has a list (#414).
@@ -857,6 +867,13 @@ export function handleEvent(
     case "Network.responseReceivedExtraInfo":
     case "Network.loadingFailed":
       for (const hook of networkHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
+      return;
+    // The events of the replay of console_read (#405; INV J1, J5). They come only while a call has
+    // Runtime or Log on in the session, and the hook of the call drops the event of another tab.
+    case "Runtime.consoleAPICalled":
+    case "Runtime.exceptionThrown":
+    case "Log.entryAdded":
+      for (const hook of consoleHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
       return;
   }
 }

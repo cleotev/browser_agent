@@ -18,7 +18,7 @@
 // client_gone of its client and a tab that leaves its set send Network.disable through domainOff
 // in each session first (AM11, AM32). A teardown ends each list.
 
-import type { NetworkEvent } from "./cdp.js";
+import type { DomainEvent } from "./cdp.js";
 import { domainOff, domainOn } from "./cdp.js";
 import { capText, capUrl, cutTo } from "./caps.js";
 import { objectOf, text } from "./dispatch.js";
@@ -166,7 +166,7 @@ function errorOf(params: Record<string, unknown>): string {
 // the tab (state user): then an event makes no entry, and an entry from before still takes it
 // (AM47). isUserTab reads the state in the turn of the event, so the entries keep its order. Over
 // 200 entries, the oldest goes.
-export function noteNetwork({ tabId, state, method, params, sessionId }: NetworkEvent): void {
+export function noteNetwork({ tabId, state, method, params, sessionId }: DomainEvent): void {
   const list = lists.get(tabId);
   const id = text(params.requestId);
   if (list === undefined || id === "") return;
