@@ -523,7 +523,8 @@ func (d *Daemon) waitDone(ctx context.Context, req *mcp.CallToolRequest, done <-
 
 // promptOutcome returns the outcome of a call whose wait ended with e. cdp is the
 // list of the responses with prompt that the call saw, which goes before the list of
-// the last response, so the end line names each command of the call.
+// the last response, so the end line names each command of the call. A call that saw
+// a list keeps one, also an empty one, because its lists are known (addCDP).
 func (d *Daemon) promptOutcome(e promptEnd, cdp []string) toolOutcome {
 	switch {
 	case e.held != nil:
@@ -538,7 +539,7 @@ func (d *Daemon) promptOutcome(e promptEnd, cdp []string) toolOutcome {
 	}
 	r := *e.reply
 	if cdp != nil {
-		r.Envelope.CDP = slices.Concat(cdp, r.Envelope.CDP)
+		r.Envelope.CDP = addCDP(cdp, r.Envelope.CDP)
 	}
 	return toolOutcome{Reply: r}
 }

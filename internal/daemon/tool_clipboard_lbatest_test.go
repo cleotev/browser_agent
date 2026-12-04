@@ -64,7 +64,8 @@ func TestChainClipboardWriteReachesHost(t *testing.T) {
 // tab_id. Its answer with the protected prompt clipboard_read sends no line before the
 // answer of the person, and after allow the same request leaves with a new id, so the
 // default forward waits on Q6 with no override. The answer gives page.clipboard and ok,
-// and the end line has the rule and the answer once.
+// and the end line has the rule and the answer once. Neither response has a command, so
+// the list of the end line is [] and not null: each list of the call is known.
 func TestChainClipboardReadPromptThenAllow(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
@@ -92,6 +93,7 @@ func TestChainClipboardReadPromptThenAllow(t *testing.T) {
 	}
 
 	_, end := wantPair(t, "clipboard")
+	wantEnd(t, end, "ok", []string{})
 	if rules, _ := end["rules"].([]any); len(rules) != 1 || rules[0] != proto.RuleClipboardRead {
 		t.Errorf("rules = %v", end["rules"])
 	}
