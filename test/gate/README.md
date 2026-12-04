@@ -594,7 +594,7 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 | `created` | `tab`, `window` | `chrome.tabs.onCreated`. |
 | `notify_create` | `id`, `title` | A `chrome.notifications.create` that Chrome resolved. `id` is the id that Chrome gave, else the id that the caller chose. `title` is the title of the options of that call. A call that Chrome rejects gives no line. |
 | `notify_ids` | `n`, `ids` | The ids of `chrome.notifications.getAll`, as a JSON array, after each `create`, each `clear`, and each `onClosed`. If that read fails, the line has `n=failed` and no `ids`. |
-| `download_created` | `id`, `state`, `start`, `url` | `chrome.downloads.onCreated` (#462). `start` is the `startTime` of the item, else `none`. |
+| `download_created` | `id`, `state`, `start`, `url` | `chrome.downloads.onCreated` (#462). `start` is the `startTime` of the item, else `none`. A `url` longer than 1,500 characters (a `data:` url) is cut, and the line gets `clipped=1`, as a `stored` value. |
 
 The id list of Chrome holds no title, so the tap wraps `create` for the title and reads the list for the ids. The `notify_create` line of a call comes before its `notify_ids` line. The two notify kinds come only when `chrome.notifications` exists in the worker, so only when the manifest of the copy has the `notifications` permission. With no such API the tap wraps nothing there and posts no `wrap_failed` line. `tap_test.go` holds these kinds. `download_created` comes only when `chrome.downloads` exists, and no test holds it (spec 10.1, rule 4).
 
