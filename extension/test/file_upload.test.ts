@@ -59,7 +59,7 @@ const ALLOWED = new Set([
   "Page.getLayoutMetrics",
   MOUSE,
   TREE,
-  "DOMSnapshot.captureSnapshot",
+  SNAPSHOT,
   "Page.enable",
   "Target.setAutoAttach",
   FOCUS,
@@ -98,7 +98,9 @@ type Run = Env & {
 
 // The page: the button "Choose file" (e1, 20) over the hidden <input type="FILE"> (16, no AX node
 // and no box), the button "Send" (e2, 10), a static text (e3), and the visible <input type="file">
-// "Plain file" (e4, 15), so the ref of the fixture is the input.
+// "Plain file" (e4, 15), so the ref of the fixture is the input. The page has no form and the
+// hidden input is not inside the button, so the lookup of #554 finds no input for Choose file and
+// the button keeps the click path (on m4/upload.html the form gives it the hidden input).
 function topTree(run: Run): Shape {
   const state = run.disabled ? { props: [prop("disabled", true)] } : {};
   return rootAt(
@@ -198,6 +200,9 @@ async function read(run: Run) {
 
 const logged = (run: Run) => run.chrome.debugger.logged("sendCommand");
 const named = (run: Run, method: string) => logged(run).filter((entry) => entry.method === method);
+// The index of the first command of `method` in `sent`, with `params` when they are given.
+const indexIn = (sent: any[], method: string, params?: object) =>
+  sent.findIndex((entry) => entry.method === method && (params === undefined || JSON.stringify(entry.params) === JSON.stringify(params)));
 const promptFields = ({ kind, rules, source, site }: any) => ({ kind, rules, source, site });
 
 // The out-of-process frame s1 at FRAME_URL: its <iframe> (50) at (200, 400) with a 10-px border,
@@ -295,8 +300,7 @@ test("a ref of a button: after the allow the focus goes on, then the intercept, 
   assert.deepEqual(done.result.result.file, { name: "note.txt", size: 42 });
   const sentNow = logged(run).slice(before);
   assert.deepEqual({ method: sentNow[0].method, params: sentNow[0].params }, { method: DESCRIBE, params: { backendNodeId: 20 } });
-  const at = (method: string, params?: object) =>
-    sentNow.findIndex((entry) => entry.method === method && (params === undefined || JSON.stringify(entry.params) === JSON.stringify(params)));
+  const at = (method: string, params?: object) => indexIn(sentNow, method, params);
   const focusOn = at(FOCUS, { enabled: true });
   const on = at(INTERCEPT, { enabled: true });
   const aim = at("DOM.getBoxModel");
@@ -525,8 +529,7 @@ test("#554 a control that is not a file input: after the allow one DOMSnapshot.c
     assert.equal(done.ok, true, JSON.stringify(done.error));
     validateResult("file_upload", done.result);
     const sentNow = logged(run).slice(before);
-    const at = (method: string, params?: object) =>
-      sentNow.findIndex((entry) => entry.method === method && (params === undefined || JSON.stringify(entry.params) === JSON.stringify(params)));
+    const at = (method: string, params?: object) => indexIn(sentNow, method, params);
     const snapshot = at(SNAPSHOT);
     const on = at(INTERCEPT, { enabled: true });
     const firstMouse = at(MOUSE);

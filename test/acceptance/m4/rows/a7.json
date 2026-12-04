@@ -129,7 +129,7 @@
       "cover": ["tab_open", "read_page", "file_upload"]}
    ]},
   {"id": "A7-chooser", "step": "g1", "uc": ["UC5"], "proves": ["T14"], "tags": [],
-   "title": "With the agent tab brought to the front, file_upload on the Choose file button of m4/upload.html?two=1, whose form owns two file inputs so the extension finds none (#554), asks in the extension window, and after Allow the intercept gives the file to the hidden input of the chooser event with no file panel window, and the multipart route logs note.txt with 20 bytes and its SHA-256",
+   "title": "With the agent tab brought to the front, file_upload on the Choose file button of m4/upload.html?two=1, whose form owns two file inputs so the extension finds no single file input (#554), asks in the extension window, and after Allow the intercept gives the file to the hidden input of the chooser event with no file panel window, and the multipart route logs note.txt with 20 bytes and its SHA-256",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],

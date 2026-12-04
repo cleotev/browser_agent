@@ -1,4 +1,4 @@
-// The one reader of a target (spec 17.4, Protected actions, items 4 and 12; plan D29, D35, and
+// The snapshot readers of a target (spec 17.4, Protected actions, items 4 and 12; plan D29, D35, and
 // the J6 record of #244): for a node, its name and role, the `href` of its
 // link, its form with the `action` and the `autocomplete` of the fields, and the URL of its
 // frame. One DOMSnapshot.captureSnapshot with no styles and no enable, in the session of the
@@ -7,7 +7,7 @@
 // field in `inputValue`, and a field can hold a typed secret (review finding F12), so this
 // module reads only the node names, types, parent links, backend node ids, attributes, and the
 // URLs of each document, and it keeps no part of the reply after it returns. The rules of
-// rules.ts and the step of checks/protected.ts read what it gives. The second reader,
+// rules.ts and the step of checks/protected.ts read what readTargets gives. The other reader,
 // fileInputOf (#554; spec 17.5, file_upload, item 4), reads one such snapshot under the same rule
 // for the one file input that a control of file_upload stands for.
 //
@@ -101,6 +101,11 @@ function numbers(value: unknown): number[] {
 // The one send of each reader: the snapshot with no styles, in the session of the node (J6).
 function snapshotOf(session: CdpSession, tabId: number, node: NodeRef): Promise<unknown> {
   return session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId);
+}
+
+// Another node of the document of `node`, so in its session.
+function inSessionOf(node: NodeRef, backendNodeId: number): NodeRef {
+  return { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId };
 }
 
 // One document of a snapshot reply, read by index. The reply has one table of strings, and each
@@ -428,7 +433,7 @@ export async function readTargets(
     found === undefined || read?.button === undefined
       ? undefined
       : {
-          node: { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[read.button.index] },
+          node: inSessionOf(node, found.doc.backends[read.button.index]),
           at: { ...found, index: read.button.index },
           form: read.button.form,
         };
@@ -519,6 +524,5 @@ export async function fileInputOf(session: CdpSession, tabId: number, node: Node
   const found = findNode(await snapshotOf(session, tabId, node), node.backendNodeId);
   if (found === undefined) return undefined;
   const inputs = fileInputsAt(found.doc, found.index);
-  if (inputs.length !== 1) return undefined;
-  return { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[inputs[0]] };
+  return inputs.length === 1 ? inSessionOf(node, found.doc.backends[inputs[0]]) : undefined;
 }

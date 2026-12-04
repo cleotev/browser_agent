@@ -2,10 +2,9 @@
 // The ref, its frame site (D24), and the disabled check come first (targetOf), then DOM.describeNode
 // tells an <input type="file"> from another control. The protected prompt file_upload asks before any
 // command that changes the page. An input gets DOM.setFileInputFiles with its node. Another control
-// first gets the one file input that it stands for, from one DOMSnapshot.captureSnapshot in the
-// session of its node (fileInputOf of target.ts; #554): the target of a <label for>, an input inside
-// it, or the one input of its form. That input gets DOM.setFileInputFiles as an input ref does, with
-// no click and no intercept, so it works in a tab that is not shown. A control with no single input
+// first gets the one file input that fileInputOf of target.ts finds for it (#554), and that input
+// gets DOM.setFileInputFiles as an input ref does, with no click and no intercept, so it works in a
+// tab that is not shown (Chrome opens no chooser there). A control with no single input
 // gets the chooser intercept in the session of its node, the click of act (aim, protected step,
 // click), the node of Page.fileChooserOpened within 2 s, and DOM.setFileInputFiles there; the
 // intercept holds the chooser, so the file panel of macOS never opens (Q9). A click that opens no
@@ -39,17 +38,16 @@ const CHOOSER_MARGIN_MS = 1_000;
 // Plan 7.2, failure 2: the fix of a path that Chrome refused.
 const FILE_GONE_FIX = "Check that the file exists, then call file_upload again.";
 
-// The fix of a click that opened no chooser in a tab that is not shown (spec 17.5, End and failure
-// rules, item 2 (3); #554).
-const NOT_SHOWN_FIX = "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over.";
-
-// Plan 7.2, failure 3, with the fix of spec 17.5, file_upload, item 4, or the fix that names a tab
-// that is not shown (#554). The code stays bad_args.
+// Plan 7.2, failure 3, with the fix of spec 17.5, file_upload, item 4, or in a tab that is not
+// shown the fix that names the tab (spec 17.5, End and failure rules, item 2 (3); #554). The code
+// stays bad_args.
 function noChooserError(shown: boolean): ProtocolError {
   return {
     code: "bad_args",
     message: "The ref did not open a file chooser.",
-    fix: shown ? "Use read_page with filter all to find the file input." : NOT_SHOWN_FIX,
+    fix: shown
+      ? "Use read_page with filter all to find the file input."
+      : "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over.",
     source: "builtin",
   };
 }
@@ -119,10 +117,9 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
 
 // The daemon sends tab_id, ref, path (resolved), shown, size, and quiet_ms. The input path has no
 // aim and no protected step: it sends no input event, and the prompt file_upload is the word
-// of the person for that file. After the prompt, a control first gets the one file input that it
-// stands for (spec 17.5, file_upload, item 4; #554), and that input takes the input path. A control
-// with no single input runs the click of act with each check, inside the intercept in the session
-// of the control.
+// of the person for that file. The lookup of a control runs after the prompt, so the send that ends
+// with the prompt sends only DOM.describeNode (spec 18.1). The click path runs the click of act with
+// each check, inside the intercept in the session of the control.
 export const fileUpload: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
