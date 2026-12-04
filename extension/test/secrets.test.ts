@@ -4,7 +4,8 @@
 // (read_page, the act items, find, wait_for with text, screenshot), and the eval_js refusal after
 // a type_secret (#544), also on another tab of the client on the site (#548), driven by the frames
 // that reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the fake storage.
-// The fields of the fake page hold what the key events typed, and the AX tree shows it in the
+// The fields of the fake page hold what the key events and the insertText commands typed (a
+// type_secret sends one insertText of the whole value, #546), and the AX tree shows it in the
 // form of the fixtures of page_text: a field with its value and a static text node under it
 // (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
 // contenteditable <div> as `generic` with `editable` (the Chrome 156 capture in
@@ -351,9 +352,9 @@ test("R21 on a tab in the mode ask_each, a type_secret asks once across the two 
   assert.equal(session(run).grants, undefined);
 });
 
-// --- UC32: type_secret types the value with the key path, and the result has no value
+// --- UC32: type_secret puts the value in with one Input.insertText (#546), and the result has no value
 
-test("HOP UC32 type_secret with Username and Password types the key events of each value into the focused field, the results have the act form and no value, and one ring entry each with the field", async (t) => {
+test("HOP UC32 type_secret with Username and Password puts each value into the focused field with one Input.insertText and no key event (#546), the results have the act form and no value, and one ring entry each with the field", async (t) => {
   const run = await bootSecrets(t);
   const userRef = await refOf(run, "User name");
 
@@ -363,15 +364,20 @@ test("HOP UC32 type_secret with Username and Password types the key events of ea
   const user = await typeSecret(run, userRef, "Username", { site: SITE, value: USER });
   assert.equal(user.ok, true, JSON.stringify(user.error));
   assert.deepEqual(commandsOf(run, FOCUS_NODE).map(({ sessionId, params }) => ({ sessionId, params })), [{ sessionId: undefined, params: { backendNodeId: 30 } }]);
-  assert.equal(typedText(run), USER);
-  assert.ok(commandsOf(run, KEY).every(({ sessionId }) => sessionId === undefined), "the keys go to the top session");
+  assert.deepEqual(
+    commandsOf(run, INSERT).map(({ sessionId, params }) => ({ sessionId, params })),
+    [{ sessionId: undefined, params: { text: USER } }],
+    "one insert of the whole value, on the top session",
+  );
+  assert.deepEqual(commandsOf(run, KEY), [], "no key event, so the page never holds a part of the value");
   const focusAt = commandsOf(run).findIndex(({ method }) => method === FOCUS_NODE);
-  assert.ok(focusAt < commandsOf(run).findIndex(({ method }) => method === KEY), "the focus before the first key");
+  assert.ok(focusAt < commandsOf(run).findIndex(({ method }) => method === INSERT), "the focus before the insert");
 
   await secretSite(run, await refOf(run, "Password"));
   const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
   assert.equal(pass.ok, true, JSON.stringify(pass.error));
-  assert.equal(typedText(run), USER + VALUE);
+  assert.deepEqual(commandsOf(run, INSERT).map(({ params }) => params.text), [USER, VALUE]);
+  assert.deepEqual(commandsOf(run, KEY), []);
   assert.deepEqual(run.fields, new Map([[30, USER], [31, VALUE]]), "each value is in its field");
 
   // Hands on: the act result, with no value.
@@ -392,6 +398,25 @@ test("HOP UC32 type_secret with Username and Password types the key events of ea
   assert.equal(acts[1].site, SITE, "the row reads 127.0.0.1:8765 · Password");
   assert.deepEqual(ringOf(run).filter(({ tool }) => tool === "secret_site"), [], "R2: no entry for secret_site");
   assert.equal(JSON.stringify(ringOf(run)).includes(VALUE), false);
+});
+
+// #550 (AM82): an insert of "\n" into a single-line field submits its form on Chrome 158, so the
+// text INPUT gets the value with no newline, and the editor keeps it.
+test("#550 type_secret of a secret with a \\r into the text field User name sends one Input.insertText with no \\r and no key event, and into the editor Notes the insert keeps it", async (t) => {
+  const run = await bootSecrets(t);
+  const value = "LBA-US\rER-7";
+
+  const user = await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value });
+  assert.equal(user.ok, true, JSON.stringify(user.error));
+  assert.deepEqual(commandsOf(run, INSERT).map(({ params }) => params), [{ text: "LBA-USER-7" }], "the single-line field gets no \\r");
+  assert.deepEqual(commandsOf(run, KEY), [], "no key event, so no Enter");
+  assert.equal(run.fields.get(30), "LBA-USER-7");
+
+  const notes = await typeSecret(run, await refOf(run, "Notes"), "Username", { site: SITE, value });
+  assert.equal(notes.ok, true, JSON.stringify(notes.error));
+  assert.deepEqual(commandsOf(run, INSERT).at(-1)?.params, { text: value }, "the editor keeps the \\r");
+  assert.deepEqual(commandsOf(run, KEY), []);
+  assert.equal(run.fields.get(40), value);
 });
 
 test("a secret_site request with no inner flag still runs, and it writes a ring entry", async (t) => {
@@ -924,7 +949,8 @@ test("T7 the value of a type_secret, also of one that ended with a protected pro
   await call(run, "find", { query: VALUE });
   await call(run, "wait_for", { until: "text", value: "LBA-ELSEWHERE", timeout_ms: 300 });
   await call(run, "screenshot", {});
-  assert.equal(typedText(run), VALUE.repeat(3), "the value went out only in the key events");
+  assert.equal(typedText(run), VALUE.repeat(3), "the value went out only in the insertText commands");
+  assert.deepEqual(commandsOf(run, KEY), [], "no key event carried a part of it (#546)");
 
   const holds = (value: unknown) => JSON.stringify(value).includes(VALUE);
   assert.equal(holds(run.chrome.storage.session.data), false, "chrome.storage.session");

@@ -286,6 +286,15 @@ test("HOP AM1 the form_fill request of the fixture resolves the three refs befor
   assert.ok(focuses[0].index < selectAlls[0].index && selectAlls[0].index < focuses[1].index, "the select-all of Name after its focus");
   assert.ok(focuses[2].index < selectAlls[1].index, "the select-all of Password after its focus");
   assert.ok(sentNow.every(({ method, sessionId }) => method !== KEY || sessionId === undefined), "the keys go to the top session");
+  // The secret goes in with one Input.insertText of the whole value after its select-all, and no
+  // key press carries a part of it (#546).
+  assert.deepEqual(
+    sentNow.filter(({ method }) => method === INSERT).map(({ params, sessionId }) => ({ params, sessionId })),
+    [{ params: { text: FIXTURE_SECRET }, sessionId: undefined }],
+    "one insert of the secret, on the top session",
+  );
+  assert.deepEqual(run.keys.filter(({ backend }) => backend === 31), [], "no key press on Password");
+  assert.ok(selectAlls[1].index < at(INSERT), "the insert of the secret after the select-all of Password");
 
   // One runSteps: one pair of focus emulation, and one generation step after the last field.
   assert.deepEqual(sentNow.filter(({ method }) => method === EMULATION).map(({ params }) => params), [{ enabled: true }, { enabled: false }]);
@@ -433,7 +442,7 @@ test("AM23 a request with 0 fields sends no input command and runs no quiet wait
   assert.deepEqual(commandsOf(run).slice(before).map(({ method }) => method), [], "no Input, Emulation, or tree read command");
 });
 
-test("AM24 a value with a newline sends Input.insertText for the newline and no Enter key event", async (t) => {
+test("AM24 a value with a newline into the textarea Notes sends Input.insertText for the newline and no Enter key event", async (t) => {
   const run = await bootFill(t);
   await read(run);
   const before = commandsOf(run).length;
@@ -447,6 +456,47 @@ test("AM24 a value with a newline sends Input.insertText for the newline and no 
   assert.deepEqual(input.filter(({ method }) => method === INSERT).map(({ params }) => params), [{ text: "\n" }]);
   assert.equal(input.some(({ params }) => params.key === "Enter" || params.code === "Enter" || params.text === "\r"), false, "no Enter key");
   assert.deepEqual(input.filter(({ params }) => params.type === "keyDown" && params.text !== undefined).map(({ params }) => params.text), ["a", "b"]);
+});
+
+// #550 (AM82): an insert of "\n" into a single-line field submits its form on Chrome 158, so the
+// text INPUT gets the value with no "\n" and no "\r", on the key path and in the one insert of a
+// value over 200 code points (LONG_TEXT counts the text after the drop). The fake does not submit:
+// these checks say only that no command carried a newline (the row CC1-newline checks Chrome).
+test("#550 AM24 a value with \\n or \\r into the text field Name goes in with no newline and no Enter, also over 200 code points, and the textarea Notes keeps the newline in its one insertText", async (t) => {
+  const run = await bootFill(t);
+  const long = `${"x".repeat(150)}\n${"y".repeat(150)}`;
+  const longOneLine = "x".repeat(150) + "y".repeat(150);
+  const cases: [value: string, want: string, inserts: { text: string }[]][] = [
+    ["Ada\nLovelace", "AdaLovelace", []],
+    ["Ada\rLove\r\nlace", "AdaLovelace", []],
+    [long, longOneLine, [{ text: longOneLine }]],
+  ];
+  const inputOf = (before: number) => commandsOf(run).slice(before).filter(({ method }) => method === KEY || method === INSERT);
+
+  for (const [value, want, inserts] of cases) {
+    const ref = await refOf(run, "Name");
+    const before = commandsOf(run).length;
+    const response = await fill(run, [{ ref, value }]);
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(response.result.result.fields, [okEntry(0, ref)]);
+    const input = inputOf(before);
+    const sentInserts = input.filter(({ method }) => method === INSERT).map(({ params }) => params);
+    assert.equal(sentInserts.some(({ text }) => /[\r\n]/.test(text)), false, `no insert with a newline: ${JSON.stringify(value)}`);
+    assert.equal(
+      input.some(({ params }) => params.key === "Enter" || params.code === "Enter" || params.text === "\r" || params.text === "\n"),
+      false,
+      `no Enter key: ${JSON.stringify(value)}`,
+    );
+    assert.deepEqual(sentInserts, inserts, JSON.stringify(value));
+    assert.equal(run.fields.get(30), want);
+  }
+
+  const ref = await refOf(run, "Notes");
+  const before = commandsOf(run).length;
+  const notes = await fill(run, [{ ref, value: long }]);
+  assert.equal(notes.ok, true, JSON.stringify(notes.error));
+  assert.deepEqual(inputOf(before).filter(({ method }) => method === INSERT).map(({ params }) => params), [{ text: long }], "the textarea keeps the newline");
+  assert.equal(run.fields.get(33), long);
 });
 
 // --- Dialogs and the end of a tab (AM28, AM33, AM50; spec 17.5, form_fill, item 6)

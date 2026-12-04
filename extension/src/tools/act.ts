@@ -24,7 +24,7 @@ import { ToolError, text } from "../dispatch.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import type { ClipboardOp } from "../keys.js";
-import { commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
+import { commandsOf, insertWhole, keyOf, onMac, oneLine, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { DomNode, HitNode, NodeRef, Viewport } from "../locate.js";
 import { DATE_TIME_TYPES, IFRAME_ROLE, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
@@ -424,13 +424,21 @@ export async function focusNode(session: CdpSession, tabId: number, node: NodeRe
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
+// The text for a field of its kind (#550, AM82): a single-line field, a text or password INPUT (the
+// kind `input` of checkField), gets no newline, because an insert of "\n" there submits its form
+// (Chrome 158). A TEXTAREA and an editable node keep each newline. act type does not come here.
+function fieldText(kind: FieldKind, value: string): string {
+  return kind === "input" ? oneLine(value) : value;
+}
+
 // The text of a form_fill field (spec 17.5, form_fill, item 5): DOM.focus, a select-all, and the
 // keys of the value with each newline as text, so the field ends with only its value and no Enter
-// key goes out (AM24).
-export async function replaceText(session: CdpSession, tabId: number, node: NodeRef, value: string): Promise<void> {
+// key goes out (AM24). A single-line field gets no newline (#550, AM82). The 200 code points of
+// LONG_TEXT count the text after that drop.
+export async function replaceText(session: CdpSession, tabId: number, node: NodeRef, value: string, kind: FieldKind): Promise<void> {
   await focusNode(session, tabId, node);
   await selectAll(session, tabId);
-  await typeText(session, tabId, value, { insertNewlines: true });
+  await typeText(session, tabId, fieldText(kind, value), { insertNewlines: true });
 }
 
 // type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref gets the
@@ -466,7 +474,7 @@ const typeAction: ActStep = async (session, call) => {
 // secret, before any command (secret_site_mismatch). In the steps: the field checks of type,
 // where a password field passes, and the rule for a password key (R7 (1)), then the aim
 // (covered), the masked node, and secret_typed (R7 (4)), so no read sees the value before the
-// record. Right before the first key: the site keys once more, then the attempt of a password
+// record. Right before the input: the site keys once more, then the attempt of a password
 // fill (secret_attempts, A8), so the count goes up only for a fill that types. A password fill is
 // a fill of a password field, of a node whose masked record says that it was a password field
 // at an earlier type_secret of this document, so a show-password toggle that turns the field into
@@ -475,7 +483,8 @@ const typeAction: ActStep = async (session, call) => {
 // fill of a text field with another key, as Username, does not count (item 20, #309). The record is
 // read before this fill writes its own, so only an earlier fill makes a node masked for the rule of
 // a password key, and a fill of a password key into a node that is no password field writes no
-// mark. Then DOM.focus and the keys of the value. The result is the normal act form (D50), whose
+// mark. Then DOM.focus and one Input.insertText of the whole value (#546, AM81), with no newline
+// for a single-line field (#550, AM82). The result is the normal act form (D50), whose
 // items show the field as `***`. The rule ask_each ran in the step `protected` of the pipeline, on
 // the grant of secret_site (A2). form_fill runs the same two parts for a secret field
 // (secretCheck, secretFill).
@@ -497,7 +506,8 @@ const typeSecretAction: ActStep = async (session, call) => {
 // The marks of a secret fill from its checks: `marked` for the masked record that the fill
 // writes (a password field, or a node whose record says that it was one), `counts` for a fill
 // that takes an attempt (a marked node, or a key with "password"), and `kind`, the kind of the
-// node, which the record keeps for the copy check of a chord (#419).
+// node, which the record keeps for the copy check of a chord (#419) and which picks the text with
+// no newline for a single-line field (#550, AM82).
 export interface SecretMark {
   marked: boolean;
   counts: boolean;
@@ -520,9 +530,10 @@ export async function secretCheck(session: CdpSession, call: ToolCall, target: T
 }
 
 // The fill of a secret after its checks: the aim (covered), the masked node, secret_typed (R7 (4)),
-// and secret_in_page (#544), both site keys again, the attempt, DOM.focus, and the keys of the
-// value. With `replace` (form_fill) the value goes in as the text of a form_fill field
-// (replaceText). act type_secret types it as act type does.
+// and secret_in_page (#544), both site keys again, the attempt, DOM.focus, and one Input.insertText
+// of the whole value (#546, AM81), so the page never holds a part of it, with no "\n" and no "\r"
+// for a single-line field (#550, AM82). With `replace` (form_fill) a select-all comes before the
+// insert, so the value replaces the text of the field. act type_secret clears nothing.
 export async function secretFill(
   session: CdpSession,
   call: ToolCall,
@@ -540,9 +551,9 @@ export async function secretFill(
   // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
   await checkSites(tabId, target.frameId, secret);
   if (mark.counts) await takeAttempt(secret.site);
-  if (replace) return replaceText(session, tabId, node, secret.value);
   await focusNode(session, tabId, node);
-  await typeText(session, tabId, secret.value);
+  if (replace) await selectAll(session, tabId); // form_fill: the insert replaces the old text.
+  await insertWhole(session, tabId, fieldText(mark.kind, secret.value));
 }
 
 // The focused node of a key with no target is not known (the record of #175).
