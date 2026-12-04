@@ -43,11 +43,13 @@ const (
 	resultVoid          = "void"
 	resultClientStopped = "client_stopped"
 
-	voidClientFailed   = "client_failed"
-	voidEndpointFailed = "endpoint_failed"
-	voidChromeFailed   = "chrome_failed"
-	voidDaemonStayed   = "daemon_stayed"
-	voidModelMismatch  = "model_mismatch"
+	voidClientFailed     = "client_failed"
+	voidEndpointFailed   = "endpoint_failed"
+	voidChromeFailed     = "chrome_failed"
+	voidDaemonStayed     = "daemon_stayed"
+	voidModelMismatch    = "model_mismatch"
+	voidPromptUnanswered = "prompt_unanswered"
+	voidLookupFailed     = "lookup_failed"
 )
 
 // Record is record.json of a run, with the keys of plan 5.1 in their order.
@@ -113,10 +115,13 @@ type evidence struct {
 	startErr     error
 	timedOut     bool
 	chromeFailed bool
+	promptWait   bool // The last end line is a give-up at the time limit (#470).
 	stayed       bool
 	hasModel     bool
 	hasServed    bool
-	servedErr    string // The cause of a lookup source that gave no served model.
+	// The cause of a lookup source that gave no served model: lookup_failed, or
+	// endpoint_failed with a refusal (#470).
+	servedErr    string
 	events       []event
 	servedExpect *string
 	limitTexts   []string
@@ -144,10 +149,12 @@ func scanEvents(events []event) (endpointErr string, served []string) {
 
 // judge gives the result of a run: the void tests first (ruling R23), then a limit
 // refusal after a served answer (ruling R3), then the T9 rule of calls that the client
-// stopped, then the time limit, then the checks, then calls 0. A run whose checks hold
-// with no call in the audit file reached the page state without LBA: that is a false
-// pass and the chain fault "the check holds and calls is 0" (#354), so it is a fail.
-// served is the list of scanEvents.
+// stopped, then the time limit, then the checks, then calls 0. The void tests have
+// chrome_failed, then prompt_unanswered, and for a lookup source that gave no served
+// model endpoint_failed when client.log has a refusal, else lookup_failed (#470). A run
+// whose checks hold with no call in the audit file reached the page state without LBA:
+// that is a false pass and the chain fault "the check holds and calls is 0" (#354), so
+// it is a fail. served is the list of scanEvents.
 func judge(e evidence, served []string) (result, voidReason string) {
 	switch {
 	case len(e.changed) > 0:
@@ -158,11 +165,20 @@ func judge(e evidence, served []string) (result, voidReason string) {
 		return resultVoid, voidClientFailed
 	case e.chromeFailed:
 		return resultVoid, voidChromeFailed
+	case e.promptWait:
+		return resultVoid, voidPromptUnanswered
 	}
 	limitFail := false
 	if e.hasModel {
-		if !e.hasServed || e.servedErr != "" {
+		if !e.hasServed {
 			return resultVoid, voidModelMismatch
+		}
+		if e.servedErr != "" {
+			// The refusal explains the missing answer.
+			if slices.ContainsFunc(e.events, func(ev event) bool { return ev.kind == evRefusal }) {
+				return resultVoid, voidEndpointFailed
+			}
+			return resultVoid, voidLookupFailed
 		}
 		first := slices.IndexFunc(e.events, func(ev event) bool { return ev.kind == evAnswer })
 		if first < 0 {
@@ -244,7 +260,7 @@ type runState struct {
 	ended       time.Time // The last time that the runner saw the client or its lba mcp alive.
 	fileErrs    map[int]error
 	stayed      []int
-	voidText    string // The text of a void with a detail (answer failed, no handover, a stale header).
+	voidText    string // The text of a void with a detail (answer failed, no handover, a stale header, an audit line).
 	runAudit    string
 	keepBefore  map[string]string // The hash of each keep file of the endpoint before the client.
 	sockBefore  map[string]bool   // The real profile: the live sockets before the client (#368).
@@ -478,18 +494,31 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 			rs.ev.chromeFailed, rs.voidText = true, why
 		}
 	}
+	// A lost browser or a prompt that waits at the time limit (#470), in each session:
+	// the real profile has no pid test of a scratch Chrome.
+	if !rs.ev.chromeFailed && rs.voidText == "" {
+		switch reason, text := auditVoid(rs.runAudit, rs.ev.timedOut); reason {
+		case voidChromeFailed:
+			rs.ev.chromeFailed, rs.voidText = true, text
+		case voidPromptUnanswered:
+			rs.ev.promptWait, rs.voidText = true, text
+		}
+	}
 	tpl, _ := r.t.template(p.cell.Client)
 	calls := readCalls(filepath.Join(rs.dir, "client.log"), tpl.Calls)
 	fake, stoppedCalls := countCalls(calls, counts)
 	rs.ev.stoppedCalls, rs.ev.calls = stoppedCalls, counts.Calls
 	if rs.ev.hasModel && rs.ev.hasServed {
 		switch src := &l.served[0]; {
-		case src.Lookup != nil:
+		case isLookup(l.served):
 			if model, why := lookupServed(src, filepath.Join(rs.dir, "home")); why != "" {
 				rs.ev.servedErr = why
 			} else {
 				rs.ev.events = []event{{kind: evAnswer, model: model}}
 			}
+			// The refusals of the endpoint in client.log, after the answer (#470). No
+			// served sources: the lookup source would read client.log as answers.
+			rs.ev.events = append(rs.ev.events, readEvents(filepath.Join(rs.dir, "client.log"), &Endpoint{Refusal: l.endpoint.Refusal}, nil)...)
 		case src.From == fromEndpoint:
 			rs.ev.events = readEvents(filepath.Join(rs.dir, "endpoint.log"), l.endpoint, l.served)
 		default:
@@ -533,10 +562,11 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 		o.causeLine = causeText(rs.id, cause, reason)
 	case resultVoid:
 		rec.VoidReason = ptr(voidReason)
-		switch {
-		case voidReason == voidChromeFailed && rs.voidText != "":
+		switch voidReason {
+		case voidChromeFailed, voidPromptUnanswered:
 			o.voidText = rs.voidText
-		case voidReason == voidModelMismatch && rs.ev.servedErr != "":
+		case voidLookupFailed, voidEndpointFailed:
+			// For endpoint_failed, the cause of a lookup that gave no model, or "".
 			o.voidText = rs.ev.servedErr
 		}
 	}
