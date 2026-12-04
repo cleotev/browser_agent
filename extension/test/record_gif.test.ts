@@ -52,20 +52,21 @@ function metrics(width: number, height: number, dpr: number) {
   };
 }
 
-// The stub act: one command, then the answer of a handler with its own cdp list.
-function stubAct(env: Env) {
+// The stub act: one command, then, `waitMs` later, the answer of a handler with its own cdp list.
+function stubAct(env: Env, waitMs = 0) {
   env.mods.dispatch.registerTool("act", (call: any) =>
     env.mods.cdp.withCall(call, async (session: any) => {
       await session.send(call.args.tab_id, FOCUS);
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
       return { tab_id: call.args.tab_id, page: PAGE, result: ACT_RESULT };
     }),
   );
 }
 
 // A worker with the stub act, a tab of the client on m4/steps.html, and the frame commands. The
-// n-th capture gives "/9j/<n>".
-async function bootRecording(t: TestContext, sites?: Sites) {
-  const env = await bootWorker(t, { sites });
+// n-th capture gives "/9j/<n>". With `clock`, Date is on the fake clock too.
+async function bootRecording(t: TestContext, sites?: Sites, clock = false) {
+  const env = await bootWorker(t, { sites, clock });
   await sayHello(env, "hermes");
   await own(env, CLIENT, TAB, URL);
   env.chrome.tabs.state.set(TAB, { ...env.chrome.tabs.state.get(TAB), title: PAGE.title });
@@ -401,21 +402,43 @@ test("AM47 a recording of another client is absent: after a dropTab and the tab 
   assert.equal("recording_tabs" in env.chrome.storage.session.data, false);
 });
 
-test("AM47 a call that reaches its time limit during its capture writes nothing to the recording when the capture ends later", async (t) => {
+test("#415 AM47 a capture with no reply within FRAME_WAIT_MS is a skipped frame: the act gives its own answer before its time limit, and the late reply writes no frame", async (t) => {
   const env = await bootRecording(t);
   await recording(env);
-  env.chrome.debugger.holdMethods.add(CAPTURE);
+  const held = Promise.withResolvers<{ data: string }>();
+  env.chrome.debugger.results.set(CAPTURE, () => held.promise); // As Chrome holds it during a load.
   env.port.deliver(request("late", "act", { tab_id: TAB, ...CLICK }));
   await flush();
   assert.equal(answered(env, "late"), false, "the capture waits");
 
-  await tick(env, env.mods.dispatch.CALL_LIMIT_MS);
-  assert.equal(responseTo(env.port, "late").error.code, "timeout");
-  env.chrome.debugger.rejectInFlight(TAB, "Internal error");
-  await flush();
+  await tick(env, env.mods.recording.FRAME_WAIT_MS);
+  const acted = responseTo(env.port, "late");
+  assert.equal(acted.ok, true, JSON.stringify(acted.error));
+  assert.deepEqual(acted.result, { tab_id: TAB, page: PAGE, result: ACT_RESULT });
+  assert.deepEqual(acted.cdp, [FOCUS, METRICS, CAPTURE], "the commands of the capture went inside the call");
+  assert.deepEqual(recordingTabs(env), { [TAB]: { client: CLIENT, frames: 1, skipped: 1 } });
 
-  assert.deepEqual(recordingTabs(env), { [TAB]: { client: CLIENT, frames: 1, skipped: 0 } }, "no frame and no skip after the end");
-  assert.equal(env.mods.recording.recordingOf(TAB).skipped, 0);
+  held.resolve({ data: "/9j/late" });
+  await tick(env, env.mods.dispatch.CALL_LIMIT_MS);
+  assert.equal(responseTo(env.port, "late").ok, true, "one response, and no timeout at the limit");
+  assert.deepEqual(env.mods.recording.recordingOf(TAB).frames, ["/9j/1"], "the late reply writes no frame");
+  assert.deepEqual(recordingTabs(env), { [TAB]: { client: CLIENT, frames: 1, skipped: 1 } });
+});
+
+test("#415 a call with FRAME_MARGIN_MS of its time left at its end sends no capture command, gives its own answer, and adds 1 to skipped", async (t) => {
+  const env = await bootRecording(t, undefined, true);
+  await recording(env);
+  const waitMs = env.mods.dispatch.CALL_LIMIT_MS - env.mods.recording.FRAME_MARGIN_MS;
+  stubAct(env, waitMs);
+  const shots = captures(env).length;
+  env.port.deliver(request("late", "act", { tab_id: TAB, ...CLICK }));
+  await flush();
+  await tick(env, waitMs);
+
+  const acted = responseTo(env.port, "late");
+  assert.deepEqual([acted.result, acted.cdp], [{ tab_id: TAB, page: PAGE, result: ACT_RESULT }, [FOCUS]]);
+  assert.equal(captures(env).length, shots, "a bound of 0: no capture command");
+  assert.deepEqual(recordingTabs(env), { [TAB]: { client: CLIENT, frames: 1, skipped: 1 } });
 });
 
 test("Stop while the first capture of start is pending leaves no recording and no key", async (t) => {

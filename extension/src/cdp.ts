@@ -271,7 +271,7 @@ async function turnOn(tabId: number, sessionId: string | undefined, on: Set<stri
 }
 
 // True when `work` ends within `ms`. A failure of `work` in that time throws. downloads.ts
-// waits for a hold with it.
+// waits for a hold with it, and recording.ts for the capture of a frame.
 export async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {

@@ -12,11 +12,11 @@
 // the new id.
 
 import type { CdpSession } from "./cdp.js";
-import { callSession, isLinked } from "./cdp.js";
+import { callSession, isLinked, withinLimit } from "./cdp.js";
 import { siteAllows } from "./checks/site.js";
 import { dialogOf, isMarked, raceDialog } from "./dialog.js";
 import type { ToolCall } from "./dispatch.js";
-import { callOpen } from "./dispatch.js";
+import { callOpen, callTimeLeft } from "./dispatch.js";
 import type { TabDrop } from "./group_lost.js";
 import type { TabReplace } from "./replace.js";
 import { checkShot } from "./secrets.js";
@@ -29,6 +29,16 @@ export const MAX_FRAMES = 200; // D26.
 export const MAX_FRAME_BYTES = 40_000_000; // 40 MB of base64 (AM48).
 const FRAME_WIDTH = 800;
 const FRAME_SHOT: ShotFormat = { format: "jpeg", quality: 60 };
+
+// The longest wait for the reply of a capture (spec 17.5, record_gif, item 3; #415). Chrome holds
+// the commands of a tab while its navigation waits for its server (spec 17.4, Downloads, item
+// 11), so after a click that starts a slow load a capture can have no reply until the load ends.
+// INV J8 measured a capture at 336 ms at most, the first one in a new window just after its
+// attach, and 36 to 58 ms for the others (test/investigate/m4/records-m4.md).
+export const FRAME_WAIT_MS = 3_000;
+// The time of the call that a capture leaves, so the answer of the handler goes out before the
+// call limit (CALL_LIMIT_MS of dispatch.ts).
+export const FRAME_MARGIN_MS = 1_000;
 
 // `bytes` is the base64 length of the frames, which the budget reads.
 export interface Recording {
@@ -106,15 +116,21 @@ async function capture(call: ToolCall, tabId: number): Promise<string> {
 // The JPEG of a frame as base64, or null for a frame that is skipped (spec 17.5, record_gif, item
 // 3): a tab_close; a mask of the tab, where checkShot throws secret_visible; a top site with no
 // allowing answer; a tab with no link; an open dialog or a mark, because Page gives no answer
-// then. The checks of the link and of the dialog come last, with no await before the first
-// command, and a dialog that opens during the capture ends the wait for it.
+// then; a call with FRAME_MARGIN_MS or less left, with no command; a capture with no reply within
+// FRAME_WAIT_MS or within the time of its call less FRAME_MARGIN_MS, whose late reply is dropped.
+// The checks of the link and of the dialog come last, with no await before the first command, and
+// a dialog that opens during the capture ends the wait for it.
 async function frameOf(call: ToolCall, tabId: number): Promise<string | null> {
   if (call.tool === "tab_close") return null;
   await checkShot(tabId);
   if (!(await siteAllows(call, tabId))) return null;
-  if (!isLinked(tabId) || dialogOf(tabId) !== null || isMarked(tabId)) return null;
-  const raced = await raceDialog(tabId, capture(call, tabId));
-  return "value" in raced ? raced.value : null;
+  const bound = Math.min(FRAME_WAIT_MS, callTimeLeft(call) - FRAME_MARGIN_MS);
+  if (bound <= 0 || !isLinked(tabId) || dialogOf(tabId) !== null || isMarked(tabId)) return null;
+  let frame: string | null = null;
+  const shot = raceDialog(tabId, capture(call, tabId)).then((raced) => {
+    if ("value" in raced) frame = raced.value;
+  });
+  return (await withinLimit(shot, bound)) ? frame : null;
 }
 
 // One frame of the call, or one more skipped, in the recording of its client on the tab. Nothing
