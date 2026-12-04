@@ -47,11 +47,11 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
-  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #406 reads and writes page_scripts
-  // (pageScriptsOn and setPageScripts here): the pipeline step stop, eval_js before its send, and the
-  // panel read it, and the panel message and stopStep write it. #407 writes download_log (downloads.ts, and addGone here)
-  // and reads it (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel
-  // reads it. #415 writes recording_tabs (recording.ts), and the panel reads it.
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. page_scripts has pageScriptsOn and
+  // setPageScripts here, and its readers and writers are in the header of page_scripts.ts (#406).
+  // #407 writes download_log (downloads.ts, and addGone here) and reads it
+  // (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel reads it. #415
+  // writes recording_tabs (recording.ts), and the panel reads it.
   downloadLog: "download_log",
   pageScripts: "page_scripts",
   networkTabs: "network_tabs",
@@ -442,7 +442,7 @@ interface SessionItems {
   [STORAGE_KEYS.recordingTabs]: RecordingTabs; // recording.ts writes it, the panel reads it (#415).
   [STORAGE_KEYS.downloadLog]: DownloadLog; // downloads.ts writes it, tools/downloadsList.ts reads it (#407).
   [STORAGE_KEYS.networkTabs]: NetworkTabs; // network.ts writes it, the panel reads it (#414).
-  [STORAGE_KEYS.pageScripts]: PageScripts; // The step stop and the panel read it, a press and Stop write it (#406).
+  [STORAGE_KEYS.pageScripts]: PageScripts; // Its readers and writers: page_scripts.ts (#406).
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id

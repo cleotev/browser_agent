@@ -60,11 +60,13 @@ const INTERNAL = () => new Error(JSON.stringify({ code: -32603, message: "Intern
 const EVALUATE_INTERNAL = "Chrome refused Runtime.evaluate with an internal error.";
 
 // A worker with a tab of the client on m4/script.html, and a Runtime.evaluate that gives the title.
-async function bootEval(t: TestContext, { sites, clock }: { sites?: Sites; clock?: boolean } = {}) {
+// With `on`, the panel message turns Page scripts on.
+async function bootEval(t: TestContext, { sites, clock, on }: { sites?: Sites; clock?: boolean; on?: boolean } = {}) {
   const env = await bootWorker(t, { sites, clock });
   await sayHello(env, "hermes");
   await ownScript(env);
   env.chrome.debugger.results.set(EVALUATE, { result: { type: "string", value: TITLE } });
+  if (on) await turn(env, true);
   return env;
 }
 
@@ -74,11 +76,22 @@ async function ownScript(env: Env) {
   env.chrome.tabs.state.set(TAB, { ...env.chrome.tabs.state.get(TAB), title: TITLE });
 }
 
-// The one response to the request.
-async function send(env: Env, id: string, args: object = TITLE_SCRIPT) {
+// The request with the args, and one pass.
+async function deliver(env: Env, id: string, args: object = TITLE_SCRIPT) {
   env.port.deliver(request(id, "eval_js", { tab_id: TAB, ...args }));
+  await flush();
+}
+
+// The one response to the request, after the passes that it needs.
+async function responseOf(env: Env, id: string) {
   for (let pass = 0; pass < 20 && !answered(env, id); pass++) await flush();
   return responseTo(env.port, id);
+}
+
+// The one response to the request.
+async function send(env: Env, id: string, args: object = TITLE_SCRIPT) {
+  await deliver(env, id, args);
+  return responseOf(env, id);
 }
 
 // The page message of the buttons Turn on and Turn off.
@@ -105,13 +118,20 @@ async function scriptOf(env: Env, id: string, reply: unknown) {
   return response.result.page.script;
 }
 
+// After Resume, eval_js gets script_off and sends no new command.
+async function offAfterResume(env: Env) {
+  const sent = commands(env.chrome).length;
+  const after = await send(env, "after");
+  assert.deepEqual(after.error, SCRIPT_OFF);
+  assert.equal(commands(env.chrome).length, sent, "no new command");
+}
+
 // A request held at its attach, past the step stop and the header read, and the gate that lets the
 // attach go on.
 async function heldAtAttach(env: Env, id: string) {
   const gate = Promise.withResolvers<void>();
   env.chrome.debugger.attachGate = gate.promise;
-  env.port.deliver(request(id, "eval_js", { tab_id: TAB, ...TITLE_SCRIPT }));
-  await flush();
+  await deliver(env, id);
   assert.equal(env.chrome.debugger.logged("attach").length, 1, "held at the attach");
   assert.equal(answered(env, id), false, "no answer yet");
   return gate;
@@ -120,8 +140,7 @@ async function heldAtAttach(env: Env, id: string) {
 // The response after the held attach goes on.
 async function released(env: Env, id: string, gate: PromiseWithResolvers<void>) {
   gate.resolve();
-  for (let pass = 0; pass < 20 && !answered(env, id); pass++) await flush();
-  return responseTo(env.port, id);
+  return responseOf(env, id);
 }
 
 // --- Chain
@@ -154,10 +173,7 @@ test("Chain #406 with no page_scripts the request {tab_id, script: document.titl
   assert.equal(stored(env), false);
   await env.mods.stop.resume();
   await flush();
-  const sent = commands(env.chrome).length;
-  const after = await send(env, "after");
-  assert.deepEqual(after.error, SCRIPT_OFF);
-  assert.equal(commands(env.chrome).length, sent, "no new command");
+  await offAfterResume(env);
   assert.equal(stored(env), false);
 });
 
@@ -175,8 +191,7 @@ test("with no page_scripts on a site with no answer (sites: {}) eval_js gets scr
 });
 
 test("UC12 with page_scripts on, on a site with no answer, eval_js opens the site prompt before any Runtime.evaluate, and after Allow the request sent again runs the script once", async (t) => {
-  const env = await bootEval(t, { sites: {} });
-  await turn(env, true);
+  const env = await bootEval(t, { sites: {}, on: true });
 
   const asked = promptOf(await send(env, "ask"));
   assert.deepEqual({ kind: asked.kind, rules: asked.rules, source: asked.source, site: asked.site }, { kind: "site", rules: ["site"], source: "builtin", site: SITE });
@@ -190,8 +205,7 @@ test("UC12 with page_scripts on, on a site with no answer, eval_js opens the sit
 });
 
 test("T15 a Turn off while the attach of a call is held, after the step stop passed with page_scripts true, gives script_off with the attach commands and no Runtime.evaluate", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
 
   const gate = await heldAtAttach(env, "late-off");
   await turn(env, false);
@@ -220,8 +234,7 @@ const CONTROLS: [string, (env: Env) => Promise<void>, (env: Env) => Promise<void
 
 for (const [name, press, resume] of CONTROLS) {
   test(`each control of the kill switch: ${name} writes page_scripts false, and the next eval_js after Resume gets script_off`, async (t) => {
-    const env = await bootEval(t);
-    await turn(env, true);
+    const env = await bootEval(t, { on: true });
     assert.equal((await send(env, "before")).ok, true);
 
     await press(env);
@@ -232,16 +245,12 @@ for (const [name, press, resume] of CONTROLS) {
     await resume(env);
     await flush();
     assert.equal(env.chrome.storage.session.data.stopped, undefined, "resumed");
-    const sent = commands(env.chrome).length;
-    const after = await send(env, "after");
-    assert.deepEqual(after.error, SCRIPT_OFF);
-    assert.equal(commands(env.chrome).length, sent, "no new command");
+    await offAfterResume(env);
   });
 }
 
 test("client_gone and a worker restart keep page_scripts on (AM47): the next eval_js runs", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
 
   env.port.deliver(clientGone());
   await flush();
@@ -300,8 +309,7 @@ test("Turn on in the panel reaches the worker, which writes page_scripts true, a
 });
 
 test("a tab in state user returns user_has_control with no CDP command", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   env.chrome.storage.session.data.tab_safety = { [TAB]: { state: "user", mode: null, sticky: [], masked: [] } };
 
   const refused = await send(env, "user");
@@ -345,8 +353,7 @@ test("C2 the call log entries of eval_js have the tool eval_js and no action, th
 // --- Values (AM44, AM57)
 
 test("the type undefined gives undefined, and null, a boolean, a number, an object, and a string give their JSON text", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   const cases: [unknown, string][] = [
     [{ result: { type: "undefined" } }, "undefined"],
     [{ result: { type: "object", subtype: "null", value: null } }, "null"],
@@ -361,8 +368,7 @@ test("the type undefined gives undefined, and null, a boolean, a number, an obje
 });
 
 test("unserializableValue NaN, -0, and 12n give Chrome's text", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   const cases: [string, string][] = [
     ["number", "NaN"],
     ["number", "-0"],
@@ -375,8 +381,7 @@ test("unserializableValue NaN, -0, and 12n give Chrome's text", async (t) => {
 });
 
 test("exceptionDetails gives ok: true with exception.description, and its text when the exception has no description and no value (throw undefined)", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   const description = "Error: LBA-THROW-1\n    at <anonymous>:1:7";
   const thrown = {
     result: { type: "object", subtype: "error", className: "Error", description },
@@ -402,8 +407,7 @@ const PRIMITIVES: [string, string, object, string][] = [
 ];
 
 test('a thrown primitive gives ok: true with the text of Chrome, one space, and its value: throw "boom" gives Uncaught "boom", throw 42 Uncaught 42, Promise.reject("login failed") Uncaught (in promise) "login failed", throw NaN Uncaught NaN, and throw null Uncaught null', async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   for (const [index, [script, text, exception, want]] of PRIMITIVES.entries()) {
     const reply = { result: exception, exceptionDetails: { exceptionId: 1, text, lineNumber: 0, columnNumber: 0, exception } };
     assert.equal(await scriptOf(env, `primitive-${index}`, reply), want, script);
@@ -411,8 +415,7 @@ test('a thrown primitive gives ok: true with the text of Chrome, one space, and 
 });
 
 test("page.script is cut at 20,000 code points: a string value of 30,000 characters gives 20,000, and a surrogate pair at the border stays whole", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
 
   const long = await scriptOf(env, "long", { result: { type: "string", value: "a".repeat(30_000) } });
   assert.equal(long, `"${"a".repeat(19_999)}`);
@@ -429,8 +432,7 @@ test("page.script is cut at 20,000 code points: a string value of 30,000 charact
 });
 
 test("a by-value refusal (Object reference chain is too long; Object couldn't be returned by value, as -32000 JSON) gives ok: true and The value is not JSON. Return JSON.stringify of a part of it.", async (t) => {
-  const env = await bootEval(t);
-  await turn(env, true);
+  const env = await bootEval(t, { on: true });
   for (const text of ["Object reference chain is too long", "Object couldn't be returned by value"]) {
     const reply = () => Promise.reject(chromeFailure(text, "json"));
     assert.equal(await scriptOf(env, text, reply), NOT_JSON, text);
@@ -447,12 +449,10 @@ function internalAt(env: Env, ms: number) {
 
 for (const ms of [TIMEOUT_MS, 10_007]) {
   test(`#527 a -32603 Internal error at ${ms} ms after the send gives ok: true and The script did not end in 10 seconds., with Runtime.evaluate on the list`, async (t) => {
-    const env = await bootEval(t, { clock: true });
-    await turn(env, true);
+    const env = await bootEval(t, { clock: true, on: true });
     internalAt(env, ms);
 
-    env.port.deliver(request("loop", "eval_js", { tab_id: TAB, script: "while (true) {}" }));
-    await flush();
+    await deliver(env, "loop", { script: "while (true) {}" });
     await tick(env, ms - 1);
     assert.equal(answered(env, "loop"), false, "no answer before the reply");
     await tick(env, 1);
@@ -468,12 +468,10 @@ for (const ms of [TIMEOUT_MS, 10_007]) {
 
 for (const ms of [5_000, 9_999]) {
   test(`#527 a -32603 at ${ms} ms gives cdp_error with the message Chrome refused Runtime.evaluate with an internal error., RETRY_FIX, and the source builtin`, async (t) => {
-    const env = await bootEval(t, { clock: true });
-    await turn(env, true);
+    const env = await bootEval(t, { clock: true, on: true });
     internalAt(env, ms);
 
-    env.port.deliver(request("early", "eval_js", { tab_id: TAB, script: "while (true) {}" }));
-    await flush();
+    await deliver(env, "early", { script: "while (true) {}" });
     await tick(env, ms);
 
     const early = responseTo(env.port, "early");
@@ -484,13 +482,11 @@ for (const ms of [5_000, 9_999]) {
 }
 
 test("a promise with no reply gives The script did not end in 10 seconds. at 10,500 ms and not at 10,499 ms, as ok: true and not timeout, and the late reply changes nothing", async (t) => {
-  const env = await bootEval(t, { clock: true });
-  await turn(env, true);
+  const env = await bootEval(t, { clock: true, on: true });
   const held = Promise.withResolvers<unknown>();
   env.chrome.debugger.results.set(EVALUATE, () => held.promise);
 
-  env.port.deliver(request("held", "eval_js", { tab_id: TAB, script: "new Promise(() => {})" }));
-  await flush();
+  await deliver(env, "held", { script: "new Promise(() => {})" });
   await tick(env, TIMER_MS - 1);
   assert.equal(answered(env, "held"), false, "not at 10,499 ms");
   await tick(env, 1);
@@ -514,8 +510,7 @@ test("scriptWaitMs is 10,500 with 30,000 ms left, 10,000 with 11,000 left, and 0
 // 1,000 ms left gives a wait of 0, and 500 ms left a wait under 0.
 for (const left of [1_000, 500]) {
   test(`with ${left} ms of the call left after a held attach, eval_js sends no Runtime.evaluate and gets timeout with the attach commands`, async (t) => {
-    const env = await bootEval(t, { clock: true });
-    await turn(env, true);
+    const env = await bootEval(t, { clock: true, on: true });
 
     const gate = await heldAtAttach(env, "late");
     await tick(env, CALL_LIMIT_MS - left);
@@ -537,8 +532,7 @@ const MASKS: [string, object][] = [
 
 for (const [name, entry] of MASKS) {
   test(`${name} gives secret_visible with the fix A page script works again after the page changes., and no attach and no Runtime.evaluate`, async (t) => {
-    const env = await bootEval(t);
-    await turn(env, true);
+    const env = await bootEval(t, { on: true });
     env.chrome.storage.session.data.tab_safety = { [TAB]: entry };
 
     const refused = await send(env, "secret");

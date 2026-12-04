@@ -87,7 +87,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     category_state: categoryState = {},
     recording_tabs: recordingTabs = {},
     network_tabs: networkTabs = {},
-    page_scripts: pageScripts = false,
+    page_scripts: pageScripts,
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>

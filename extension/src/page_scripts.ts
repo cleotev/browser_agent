@@ -1,8 +1,10 @@
 // The switch "Page scripts" of the side panel (spec 17.5, eval_js, item 1; plan D17, AM7, AM9, AM47;
 // #406). The session key page_scripts is the truth (store.ts): it ends when Chrome quits and at an
-// extension reload, Stop and the kill switch write false (stopStep, stop.ts), and client_gone, a
-// worker start, and a port loss keep it, so no teardown hook reads it. The pipeline step stop reads it,
-// and eval_js again right before its send (tools/evalJs.ts).
+// extension reload, and client_gone, a worker start, and a port loss keep it, so no teardown hook
+// reads it. Its readers: the pipeline step stop (checks/pipeline.ts), eval_js again right before its
+// Runtime.evaluate (tools/evalJs.ts), and the panel (panel_view.ts). Its writers: a press of Turn on
+// or Turn off in the panel, through the message of handlePageScriptsMessage below, and Stop and the
+// kill switch, which write false (stopStep, stop.ts).
 
 import type { ProtocolError } from "./proto.js";
 import { setPageScripts } from "./store.js";

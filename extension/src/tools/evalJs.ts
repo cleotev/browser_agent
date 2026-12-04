@@ -1,16 +1,7 @@
-// eval_js (spec 17.5, eval_js; plan D17, D18, AM5, AM44, AM57; #406, #527). The pipeline step stop
-// refuses a call with script_off while Page scripts are off (AM9), and the steps state and site run
-// for it (STATE_TOOLS, TOP_TOOLS). While a mask holds on the tab the call returns secret_visible before
-// withCall, so nothing attaches (AM44). Else the page header comes from one read of the tab before the
-// script (landedPage), so a landed ask comes before the script runs and an allow does not run it twice,
-// and the value belongs to the document the header names. Then the switch is read again, because a
-// Turn off can come while the call waits for the attach or the header (T15), and one Runtime.evaluate
-// goes in the top session (no contextId: the top document, AM5), with no Runtime.enable (D18, INV J10).
-//
-// Recorded limits: a call with less than SCRIPT_TIMEOUT_MS + SCRIPT_GRACE_MS + SCRIPT_MARGIN_MS left
-// waits only the time left less SCRIPT_MARGIN_MS and still gives NO_END, and one with SCRIPT_MARGIN_MS
-// or less left sends no script and ends with timeout; and a retry unlink inside send (a new attach)
-// counts toward the elapsed time of the -32603 reading.
+// eval_js: one Runtime.evaluate in the top document of an agent tab (spec 17.5, eval_js; plan D17,
+// D18, AM5, AM44, AM57; #406, #527). The page header comes from one read of the tab before the script
+// (landedPage), so a landed ask comes before the script runs, an allow does not run it twice, and the
+// value belongs to the document that the header names.
 
 import type { CdpSession } from "../cdp.js";
 import { withCall, withinLimit } from "../cdp.js";
@@ -20,7 +11,7 @@ import { landedPage } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, callTimeLeft, text, timeoutError } from "../dispatch.js";
 import { scriptOffError } from "../page_scripts.js";
-import { checkScript } from "../secrets.js";
+import { checkShot, scriptSecretError } from "../secrets.js";
 import { pageScriptsOn } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 
@@ -40,9 +31,8 @@ const SCRIPT_MAX = 20_000;
 const NOT_JSON = "The value is not JSON. Return JSON.stringify of a part of it.";
 const NO_END = "The script did not end in 10 seconds.";
 
-// The wait for the reply: the timeout and the grace, and never past the time left of the call less the
-// margin. With less time left than that, the wait ends sooner and still gives NO_END (a recorded limit),
-// and a wait of 0 or less sends no script (run).
+// A call with less time left than the timeout, the grace, and the margin waits less and still gives
+// NO_END (a recorded limit).
 export function scriptWaitMs(timeLeft: number): number {
   return Math.min(SCRIPT_TIMEOUT_MS + SCRIPT_GRACE_MS, timeLeft - SCRIPT_MARGIN_MS);
 }
@@ -90,16 +80,17 @@ function refusalText(thrown: unknown, elapsed: number): string {
   throw thrown;
 }
 
-// The clock starts after the attach, so the time to a refusal is the time of the command. A late reply
-// or refusal of a call that has its answer changes nothing. Both checks come after the attach, the last
-// wait before the send: the switch, so a Turn off during the call runs no script (spec 17.5, eval_js,
-// item 1), and the time left, because a script sent with no time for its reply runs on after NO_END,
-// and a retry would run it twice.
+// Both checks come after the attach, the last wait before the send.
 async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<string> {
   await session.ready(tabId);
+  // The switch again: a Turn off can come while the call waits for the attach or the header, and then
+  // no script runs (spec 17.5, eval_js, item 1; T15).
   if (!(await pageScriptsOn())) throw new ToolError(scriptOffError());
+  // With no time left for the reply, no script goes: it would run on after NO_END, and a retry would
+  // run it twice.
   const wait = scriptWaitMs(callTimeLeft(call));
   if (wait <= 0) throw new ToolError(timeoutError("tool", call.tool));
+  // No contextId, so the script runs in the top document (AM5), and no Runtime.enable (D18, INV J10).
   const params = {
     expression: text(call.args.script),
     returnByValue: true,
@@ -107,11 +98,14 @@ async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<
     userGesture: false,
     timeout: SCRIPT_TIMEOUT_MS,
   };
+  // The clock starts after the attach, so the elapsed time of a refusal is the time of the command. A
+  // retry unlink inside send (a new attach) still counts toward it (a recorded limit).
   const sent = Date.now();
   const reply = session
     .send<Reply>(tabId, "Runtime.evaluate", params)
     .then(scriptText, (thrown: unknown) => refusalText(thrown, Date.now() - sent));
   if (await withinLimit(reply, wait)) return reply;
+  // A late reply or refusal of a call that has its answer changes nothing.
   reply.catch(() => undefined);
   return NO_END;
 }
@@ -119,7 +113,7 @@ async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<
 // The daemon checked the args: tab_id, and script of 1 to 10,000 characters, with no frame (AM5).
 export const evalJs: ToolHandler = async (call) => {
   const tabId = call.args.tab_id as number;
-  await checkScript(tabId);
+  await checkShot(tabId, scriptSecretError());
   return withCall(call, async (session): Promise<Answer> => {
     const page = await landedPage(call, tabId);
     const script = cutTo(await run(call, session, tabId), SCRIPT_MAX);

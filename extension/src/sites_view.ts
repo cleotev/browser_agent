@@ -107,9 +107,8 @@ const PAGE_SCRIPTS_HELP =
 // W1 and W2 (spec 17.5, Copy, item 1; plan 8.2; #406): one line with the state and one button, and
 // the help. A press gives the new state to `toggle`, and the next paint shows what the worker wrote.
 export function renderPageScripts(doc: Document, on: boolean, toggle: (on: boolean) => void): HTMLElement {
-  const action: LineAction = on
-    ? { text: "Turn off", label: "Turn off page scripts", press: () => toggle(false) }
-    : { text: "Turn on", label: "Turn on page scripts", press: () => toggle(true) };
+  const text = on ? "Turn off" : "Turn on";
+  const action: LineAction = { text, label: `${text} page scripts`, press: () => toggle(!on) };
   return titledBlock(doc, "Page scripts", [
     line(doc, `Page scripts · ${on ? "on" : "off"}`, action),
     textElement(doc, "p", PAGE_SCRIPTS_HELP, "help"),

@@ -22,18 +22,29 @@ const (
 	evalHostArgs = `{"script":"document.title","tab_id":12}`
 )
 
-// nextEvalJS reads the eval_js request and fails unless its args are exactly want, with
-// no inner.
-func (f *fakeHost) nextEvalJS(t *testing.T, want string) proto.Envelope {
+// nextEvalJS reads the eval_js request and fails unless its args are exactly
+// evalHostArgs, with no inner.
+func (f *fakeHost) nextEvalJS(t *testing.T) proto.Envelope {
 	t.Helper()
 	req := f.nextTool(t, "eval_js")
 	if req.Inner != nil {
 		t.Errorf("the eval_js request has inner: %+v", req)
 	}
-	if string(req.Args) != want {
-		t.Errorf("args = %s, want %s", req.Args, want)
+	if string(req.Args) != evalHostArgs {
+		t.Errorf("args = %s, want %s", req.Args, evalHostArgs)
 	}
 	return req
+}
+
+// wantMaskedStart reads the last start and end lines of eval_js, fails unless the start
+// line masks the script (D15), and returns the end line.
+func wantMaskedStart(t *testing.T) map[string]any {
+	t.Helper()
+	start, end := wantLastPair(t, "eval_js")
+	if !reflect.DeepEqual(start["args"], decodeJSON(t, `{"script":"***","tab_id":12}`)) {
+		t.Errorf("start args = %v", start["args"])
+	}
+	return end
 }
 
 // TestChainEvalJSReachesHost is the hop test of the ## Chain of issue 406, daemon side
@@ -48,19 +59,16 @@ func TestChainEvalJSReachesHost(t *testing.T) {
 		h, cs := startMCPDaemon(t, evalOpts())
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "eval_js", evalArgs)
-		req := f.nextEvalJS(t, evalHostArgs)
+		req := f.nextEvalJS(t)
 		inner := string(fixtureFile(t, "results", "eval_js.json"))
 		cdp := []string{"Runtime.evaluate"}
 		f.sendInnerCDP(t, req.ID, inner, cdp)
 		block := mcpBlock(t, ch)
 		wantSuccess(t, block)
 		h.wantNoLines(t, f)
-		var want map[string]any
-		if err := json.Unmarshal([]byte(inner), &want); err != nil {
-			t.Fatal(err)
-		}
-		if block["tab_id"] != float64(12) || !reflect.DeepEqual(block["page"], want["page"]) {
-			t.Errorf("tab_id = %v, page = %v\nwant 12 and %v", block["tab_id"], block["page"], want["page"])
+		want, _ := at(decodeJSON(t, inner), "page")
+		if block["tab_id"] != float64(12) || !reflect.DeepEqual(block["page"], want) {
+			t.Errorf("tab_id = %v, page = %v\nwant 12 and %v", block["tab_id"], block["page"], want)
 		}
 		if got, _ := at(block["page"], "script"); got != `"LBA m4 script"` {
 			t.Errorf("page.script = %v", got)
@@ -69,20 +77,19 @@ func TestChainEvalJSReachesHost(t *testing.T) {
 			t.Errorf("result = %v, want %v", block["result"], want)
 		}
 
-		start, end := wantLastPair(t, "eval_js")
-		if !reflect.DeepEqual(start["args"], decodeJSON(t, `{"script":"***","tab_id":12}`)) {
-			t.Errorf("start args = %v", start["args"])
-		}
-		wantEnd(t, end, "ok", cdp)
+		wantEnd(t, wantMaskedStart(t), "ok", cdp)
 		wantNone(t, h, []string{"document.title"})
 	})
 	t.Run("off", func(t *testing.T) {
 		h, cs := startMCPDaemon(t, evalOpts())
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "eval_js", evalArgs)
-		off := proto.MustError(proto.CodeScriptOff, "Page scripts are off.",
-			"The person can turn on Page scripts in the LBA side panel.", proto.SourceUser)
-		f.send(t, proto.NewResponseError(f.nextEvalJS(t, evalHostArgs).ID, off))
+		var fixture proto.Envelope
+		if err := json.Unmarshal(fixtureFile(t, "response_error_script_off.json"), &fixture); err != nil {
+			t.Fatal(err)
+		}
+		off := *fixture.Error
+		f.send(t, proto.NewResponseError(f.nextEvalJS(t).ID, off))
 		block := mcpBlock(t, ch)
 		wantRefusal(t, block, proto.CodeScriptOff, proto.SourceUser)
 		if block["message"] != off.Message || block["fix"] != off.Fix {
@@ -90,11 +97,7 @@ func TestChainEvalJSReachesHost(t *testing.T) {
 		}
 		h.wantNoLines(t, f)
 
-		start, end := wantLastPair(t, "eval_js")
-		if !reflect.DeepEqual(start["args"], decodeJSON(t, `{"script":"***","tab_id":12}`)) {
-			t.Errorf("start args = %v", start["args"])
-		}
-		wantEnd(t, end, proto.CodeScriptOff, []string{})
+		wantEnd(t, wantMaskedStart(t), proto.CodeScriptOff, []string{})
 	})
 }
 
@@ -125,7 +128,7 @@ func TestEvalJSSwitch(t *testing.T) {
 		h, cs := startMCPDaemon(t, evalOpts())
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "eval_js", evalArgs)
-		f.sendFixture(t, f.nextEvalJS(t, evalHostArgs).ID, "eval_js")
+		f.sendFixture(t, f.nextEvalJS(t).ID, "eval_js")
 		wantSuccess(t, mcpBlock(t, ch))
 	})
 }
@@ -171,7 +174,7 @@ func TestEvalJSPageMasksAndScans(t *testing.T) {
 	wantSuccess(t, mcpBlock(t, ch))
 
 	ch = mcpSend(t.Context(), cs, "eval_js", evalArgs)
-	f.sendInner(t, f.nextEvalJS(t, evalHostArgs).ID, innerWith(t, "eval_js", func(p map[string]any) {
+	f.sendInner(t, f.nextEvalJS(t).ID, innerWith(t, "eval_js", func(p map[string]any) {
 		p["script"] = `"Copied ` + secretValue + `"`
 	}))
 	r := mcpWait(t, ch)
@@ -186,7 +189,7 @@ func TestEvalJSPageMasksAndScans(t *testing.T) {
 	wantNone(t, h, []string{secretValue}, textOf(r))
 
 	ch = mcpSend(t.Context(), cs, "eval_js", evalArgs)
-	f.sendInner(t, f.nextEvalJS(t, evalHostArgs).ID, innerWith(t, "eval_js", func(p map[string]any) { p["script"] = hostileName }))
+	f.sendInner(t, f.nextEvalJS(t).ID, innerWith(t, "eval_js", func(p map[string]any) { p["script"] = hostileName }))
 	f.ok(t, f.wantSetTabMode(t, modeArgs(12, hostileMatch)).ID)
 	r = mcpWait(t, ch)
 	wantFlagged(t, blockOf(t, r.res), hostileMatch)

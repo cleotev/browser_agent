@@ -165,23 +165,17 @@ export async function maskedRecord(tabId: number, node: NodeRef): Promise<Masked
   return (await safetyOf(tabId)).masked.find((key) => isKey(tabId, key, node.sessionId, node.backendNodeId));
 }
 
-// A screenshot while a mask holds returns secret_visible, before any command (spec 17.4,
-// Secrets, items 10 and 12).
-export async function checkShot(tabId: number): Promise<void> {
-  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
-}
-
 // eval_js while a mask holds (spec 17.5, eval_js, item 4; AM44, AM57), as
 // schema/fixtures/valid/response_error_secret_visible_eval_js.json has it.
-function scriptSecretError(): ProtocolError {
+export function scriptSecretError(): ProtocolError {
   return { ...secretVisibleError(), fix: "A page script works again after the page changes." };
 }
 
-// eval_js returns secret_visible while checkShot would refuse the tab (a masked node, or R7 (4)),
-// before any command, because a script can read a secret and return it in a form that the mask does
-// not match.
-export async function checkScript(tabId: number): Promise<void> {
-  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(scriptSecretError());
+// A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
+// command (spec 17.4, Secrets, items 10 and 12). eval_js passes scriptSecretError: a script can read
+// a secret and return it in a form that the mask does not match.
+export async function checkShot(tabId: number, error = secretVisibleError()): Promise<void> {
+  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(error);
 }
 
 // The nodes of a copy or a cut chord, and `focusMayMove`: the focus at the key may be on a node
