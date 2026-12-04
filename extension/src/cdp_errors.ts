@@ -115,7 +115,8 @@ const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> =
 // builtin and RETRY_FIX, so another caller of the method (the clipboard write) keeps its code and source.
 // "Internal error" (-32603) is verified live: Chrome 158.0.8127.108 ended `while (true) {}` at its
 // `timeout` with it (INV J10, 2026-12-03). The two by-value texts are from the V8 source
-// (value-mirror.cc, toProtocolValue), not verified live; gate row A9-value checks them.
+// (value-mirror.cc, toProtocolValue); gate row A9-value verified on 2026-12-04 that `window` and a
+// cyclic object each meet one of them (Chrome 158.0.8127.108), not which one.
 const EVALUATE_INTERNAL = "Chrome refused Runtime.evaluate with an internal error.";
 const NOT_BY_VALUE = "Chrome refused Runtime.evaluate, because its value cannot go by value.";
 const METHOD_ROWS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
