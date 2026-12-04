@@ -180,6 +180,17 @@ var toolTable = []toolDef{
 		},
 	},
 	{
+		name:    "network_read",
+		desc:    "List the requests of a page, or the headers of one id. The first call starts the list. Load the page again or act, then call again.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			// id is text, which the audit never keeps (field.audit), so it has no log (D15 logs max).
+			{name: "id", kind: kindText, low: 1, high: 200, desc: "From the list."},
+			{name: "max", kind: kindInteger, low: 1, high: 100, desc: "Default 20.", log: true},
+		},
+	},
+	{
 		name:    toolRecordGIF,
 		desc:    "Record a GIF, one frame for each call. stop saves it and returns the path.",
 		enabled: func(s config.Settings) bool { return s.DevTools },
@@ -235,7 +246,7 @@ var toolTable = []toolDef{
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
 // setting in s is off: Launch false leaves out browser_launch, Screenshots false
 // leaves out screenshot (spec 17.3, Screenshots), and DevTools false leaves out
-// record_gif (D8).
+// record_gif and network_read (D8).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {
