@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { CAPTCHA_FRAMES, CAPTCHA_SIGNS, captchaIn, vendorFrame } from "../dist/captcha_match.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { buttons, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, type Shape, TREE } from "./ax_trees.ts";
+import { buttons, node, PAGE_URL, root, rootAt, setTrees, type Shape, TREE } from "./ax_trees.ts";
 import {
   answered,
   bootWorker,
@@ -203,16 +203,15 @@ test("checkCaptcha on a tab with no stored tree starts no handover and sends no 
 test("after Done on a CAPTCHA handover, the check of the same document starts no new handover on the solved widget, and after a top-frame commit it does", async (t) => {
   const env = await bootStored(t, root(node("checkbox", { name: "I'm not a robot" })));
   await check(env);
-  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
-  await flush();
+  await done(env);
   assert.equal(recordOf(env), undefined);
-  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].captcha_done, true);
+  assert.equal(safetyIn(env).captcha_done, true);
 
   // The solved checkbox keeps its name in the next stored tree.
   assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
   await check(env);
   assert.equal(captchaEvents(env).length, 1);
-  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].state ?? "agent", "agent");
+  assert.equal(stateIn(env), "agent");
 
   env.chrome.fireCommitted(TAB);
   await flush();
@@ -225,7 +224,7 @@ test("after widget_gone, a widget that shows again on the same document starts a
   await check(env);
   await env.mods.handover.endHandover(TAB, "widget_gone");
   await flush();
-  assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.captcha_done, undefined);
+  assert.equal(safetyIn(env)?.captcha_done, undefined);
 
   assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
   await check(env);
@@ -263,8 +262,6 @@ const READS = [
   { tool: "wait_for", args: { until: "text", value: "Add one", quiet_ms: 1_500 }, row: [...READ_ROW, FOCUS] },
 ];
 
-type Load = Env & { trees: Record<string, SessionTree> };
-
 let calls = 0;
 
 // One call on TAB, and the loop runs until its response.
@@ -277,21 +274,20 @@ async function answer(env: Env, tool: string, args: object) {
 
 // TAB of CLIENT on a loopback page, with LOAD as its stored tree after one read_page, and no
 // event.
-async function bootLoad(t: TestContext): Promise<Load> {
+async function bootLoad(t: TestContext): Promise<Env> {
   const env = await bootWorker(t, { clock: true });
   await sayHello(env, "hermes");
   await own(env, CLIENT, TAB, PAGE_URL);
-  const trees: Record<string, SessionTree> = { top: LOAD };
-  setTrees(env.chrome, trees);
+  setTrees(env.chrome, { top: LOAD });
   const read = await answer(env, "read_page", { filter: "all" });
   assert.equal(read.ok, true, JSON.stringify(read.error));
   assert.deepEqual(captchaEvents(env), []);
-  return Object.assign(env, { trees });
+  return env;
 }
 
 // The frame session of the widget attaches, with `frame` as its tree.
-async function widgetRenders(env: Load, frame: Shape = CHECKBOX) {
-  env.trees.s1 = frame;
+async function widgetRenders(env: Env, frame: Shape = CHECKBOX) {
+  setTrees(env.chrome, { top: LOAD, s1: frame });
   await env.mods.cdp.attach(CLIENT, TAB);
   env.chrome.debugger.attachFrame(TAB, "s1", { url: RECAPTCHA_ANCHOR });
   await flush();

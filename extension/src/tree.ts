@@ -575,7 +575,10 @@ function slim({ nodes, ...place }: UnitTree): UnitTree {
 // the next free number, so a ref number is used once for each tab while the worker
 // runs. The counters move only after the write. `force` raises the generation also
 // for the same tree, as the quiet wait does when the page changed (spec 17.3, Quiet
-// wait).
+// wait). The calls that commit a tree run checkCaptcha (captcha.ts) before their answer:
+// an act with page_changed, the load of a navigate or a tab_open, read_page, find when it
+// reads, and wait_for with a tree `until` (spec 17.4, Hand over and CAPTCHA, item 6; #468).
+// A new tool that commits a tree checks too.
 export function commitTree(tabId: number, read: TreeRead, force = false): RefTable {
   const old = force ? undefined : staying(read.state?.tree, read);
   const base = old === undefined ? refBase(lastRefs.get(tabId) ?? 0, read.kept.length) : 0;

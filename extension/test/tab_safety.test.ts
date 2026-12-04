@@ -576,7 +576,7 @@ test("takeHandover with done on a CAPTCHA record sets captcha_done in the same s
   await safety(env).beginHandover(TAB, HANDOVER);
   const count = writes(env);
 
-  assert.deepEqual(await safety(env).takeHandover(TAB, true), HANDOVER);
+  assert.deepEqual(await safety(env).takeHandover(TAB, { sign: false }), HANDOVER);
   assert.equal(writes(env), count + 1, "one write");
   assert.deepEqual(stored(env)[TAB], { ...DEFAULT, captcha_done: true });
 
@@ -585,25 +585,21 @@ test("takeHandover with done on a CAPTCHA record sets captcha_done in the same s
   assert.equal("tab_safety" in session(env), false, "the default entry goes");
 });
 
-test("takeHandover with done and a sign on a request record sets captcha_done in the same step, and a sign with no done sets none (#468)", async (t) => {
+test("takeHandover with done and a sign on a request record sets captcha_done in the same step (#468)", async (t) => {
   const env = await bootSafety(t);
   const request = { ...HANDOVER, kind: "request", reason: "Pick a seat" };
   await safety(env).beginHandover(TAB, request);
   const count = writes(env);
 
-  assert.deepEqual(await safety(env).takeHandover(TAB, true, true), request);
+  assert.deepEqual(await safety(env).takeHandover(TAB, { sign: true }), request);
   assert.equal(writes(env), count + 1, "one write");
   assert.deepEqual(stored(env)[TAB], { ...DEFAULT, captcha_done: true });
-
-  await safety(env).beginHandover(OTHER_TAB, request);
-  await safety(env).takeHandover(OTHER_TAB, false, true);
-  assert.equal(OTHER_TAB in stored(env), false, "the default entry goes");
 });
 
 test("takeHandover sets no captcha_done for a request record with done and no sign, or for a CAPTCHA record with no done", async (t) => {
   const env = await bootSafety(t);
   await safety(env).beginHandover(TAB, { ...HANDOVER, kind: "request", reason: "Pick a seat" });
-  await safety(env).takeHandover(TAB, true);
+  await safety(env).takeHandover(TAB, { sign: false });
   await safety(env).beginHandover(OTHER_TAB, HANDOVER);
   await safety(env).takeHandover(OTHER_TAB);
   assert.equal("tab_safety" in session(env), false);

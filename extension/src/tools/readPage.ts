@@ -36,13 +36,13 @@ function cursorOf(cursor: string | undefined): Cursor | undefined {
   });
 }
 
-// The commit, the cursor check, and the items come after the last await of the read, with no
-// await between them, so the items, the generation, and the stored tree are of one table. A
-// cursor of another generation is stale (spec 17.3, Refs, item 3), also when the read gave
-// the same generation. The mask of the tab is read before the commit (spec 17.4, Secrets,
-// item 10): a node that this commit finds empty or gone shows no value either way. Then the
-// CAPTCHA check runs on that stored tree, also before a stale_ref, and the response waits for
-// the start of a handover (#468).
+// The commit and the items come after the last await of the read, with no await between
+// them, so the items, the generation, and the stored tree are of one table. A cursor of
+// another generation is stale (spec 17.3, Refs, item 3), also when the read gave the same
+// generation. The mask of the tab is read before the commit (spec 17.4, Secrets, item 10): a
+// node that this commit finds empty or gone shows no value either way. Then the CAPTCHA check
+// runs on that stored tree, also before a stale_ref, because this read stored a new tree, and
+// the response waits for the start of a handover (#468).
 export const readPage: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -52,18 +52,17 @@ export const readPage: ToolHandler = (call) =>
     const read = await readTree(session, tabId);
     const [page, mask] = await Promise.all([landedPage(call, tabId), readMask(tabId)]);
     const table = commitTree(tabId, read);
-    const stale = cursor !== undefined && cursor.generation !== table.generation;
-    const listed = stale ? undefined : pageItems(table, filter, cursor?.offset ?? 0, maxItems, mask);
+    const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems, mask);
     await checkCaptcha(tabId, call.client);
-    if (listed === undefined) {
+    if (cursor !== undefined && cursor.generation !== table.generation) {
       throw new ToolError({ ...staleRefError(), message: "The page changed since this cursor was made." });
     }
     return {
       tab_id: tabId,
-      page: { ...page, items: listed.items },
+      page: { ...page, items },
       result: {
         generation: table.generation,
-        ...(listed.moreCursor === undefined ? {} : { more_cursor: listed.moreCursor }),
+        ...(moreCursor === undefined ? {} : { more_cursor: moreCursor }),
         ...(table.canvas ? { canvas: true } : {}),
       },
     };

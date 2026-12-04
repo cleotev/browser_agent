@@ -2,17 +2,13 @@
 // plan D60, D62, A11, A28; the J9 record of #244). It runs on the stored tree after an act
 // with page_changed, after the quiet wait that ends the load of a navigate or of a tab_open
 // with a url, and after the commit of each new full tree read of read_page, of find when it
-// reads, and of wait_for with `until` text, ref, or idle (#468). The match is in
-// captcha_match.ts: a match needs a sign of a challenge in a name of the tree. A vendor frame
-// alone is no match: many normal pages have the hidden reCAPTCHA badge, and the badge is such
-// a frame. The J9 record shows it: the badge page has a reCAPTCHA frame and the names
-// "reCAPTCHA" and "This site is protected by reCAPTCHA.", and no sign. The check itself
-// reads the frame map and the stored tree, so it sends no CDP command and no
-// Page.getFrameTree (spec 18.1, the row CAPTCHA check). The tree reads are those before it
-// (checkLoad here, the steps of an act, or the read of the read tool). On a match it starts
-// a handover of kind `captcha` (handover.ts, #254), which sends captcha_detected. The widget
-// reads of wait_for with `until: user_done` use the match too (widgetIn), and Done of a
-// handover reads the stored tree of the current document with it (documentWidget, #468).
+// reads, and of wait_for with `until` text, ref, or idle (#468). The match, a sign of a
+// challenge in a name of the tree and never a vendor frame alone (A11, A28), is in
+// captcha_match.ts. The check itself reads the frame map and the stored tree, so it sends no
+// CDP command and no Page.getFrameTree (spec 18.1, the row CAPTCHA check). The tree reads are
+// those before it (checkLoad here, the steps of an act, or the read of read_page, find, or
+// wait_for). On a match it starts a handover of kind `captcha` (handover.ts, #254), which
+// sends captcha_detected.
 
 import { storedWidget } from "./captcha_match.js";
 import type { CdpSession } from "./cdp.js";

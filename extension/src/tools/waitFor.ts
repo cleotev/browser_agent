@@ -6,8 +6,6 @@
 // at its next send, which the ended call refuses. The daemon checks `until`, `value`,
 // and `timeout_ms`.
 // It also forwards `quiet_ms`, which wait_for does not use.
-// With `until` text, ref, or idle, the CAPTCHA check runs on the tree that the wait stores,
-// after the commit and before the response (#468; spec 17.4, Hand over and CAPTCHA, item 6).
 // `until: user_done` (#254; spec 17.4, Hand over and CAPTCHA, item 4; D60) reads the state
 // of the tab in tab_safety. In a handover of kind `request` that is all, and it sends no
 // CDP command. In a CAPTCHA handover it also reads the tree for the widget (#257).

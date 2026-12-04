@@ -3,8 +3,7 @@
 // challenge, and the match on a read of a tab. It keeps no state, sends no CDP command, and
 // starts nothing. captcha.ts starts a handover on a match, and handover.ts reads the stored
 // tree with it at Done (#468), so the match is a module of its own that imports neither of
-// them, and the two read it with no import cycle. #468 moved it from captcha.ts with no change
-// of a rule.
+// them, and the two read it with no import cycle.
 
 import { text } from "./dispatch.js";
 import { stateOf, topLoaderId } from "./tab_state.js";
@@ -96,6 +95,5 @@ export function storedWidget(tabId: number): boolean {
 // stored tree lives in the state of the debugger link, which each detach drops, so both ids
 // are absent only when no top commit came on this link since the read: the same document.
 export function documentWidget(tabId: number): boolean {
-  const table = tableOf(tabId);
-  return table !== undefined && table.units[0]?.loaderId === topLoaderId(tabId) && widgetIn(tabId, table.units);
+  return tableOf(tabId)?.units[0]?.loaderId === topLoaderId(tabId) && storedWidget(tabId);
 }

@@ -171,15 +171,15 @@ export async function beginHandover(tabId: number, handover: Handover): Promise<
 // sticky ids, the masked nodes, and each other field stay. It gives the record, or null
 // for a tab with none. With `done` (the Done of the person), the end of a CAPTCHA record
 // also sets `captcha_done` in the same step (#257; captcha.ts says why), and so does the end
-// of a request record when `sign` says that the stored tree of the tab showed a sign at Done
-// (#468; handover.ts reads it). `sign` with no `done` sets nothing.
-export async function takeHandover(tabId: number, done = false, sign = false): Promise<Handover | null> {
+// of a request record when `done.sign` says that the stored tree of the tab showed a sign at
+// Done (#468; handover.ts reads it). The kind is read here, in the step, so the rule is too.
+export async function takeHandover(tabId: number, done?: { sign: boolean }): Promise<Handover | null> {
   let taken: Handover | null = null;
   await changeTab(tabId, (entry) => {
     taken = entry.handover ?? null;
     if (entry.state === "agent" && taken === null) return entry;
     const next: TabSafety = { ...withField(entry, "handover", undefined), state: "agent" };
-    return done && taken !== null && (taken.kind === "captcha" || sign) ? withField(next, "captcha_done", true) : next;
+    return done !== undefined && taken !== null && (taken.kind === "captcha" || done.sign) ? withField(next, "captcha_done", true) : next;
   });
   return taken;
 }

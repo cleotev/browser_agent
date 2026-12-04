@@ -277,7 +277,7 @@ export interface TabSafety {
   cleared?: boolean;
   secret_typed?: boolean; // The tab got a type_secret.
   history_move?: boolean; // The last top navigation was a history move.
-  captcha_done?: boolean; // Done ended a CAPTCHA handover of the document, or a hand_over whose stored tree showed a sign at Done (#257, #468).
+  captcha_done?: boolean; // Done ended a CAPTCHA handover, or a hand_over over a sign (#257, #468).
   secret_in_page?: boolean; // The document got a type_secret: eval_js refuses until the next top-frame commit (#544, AM80).
 }
 

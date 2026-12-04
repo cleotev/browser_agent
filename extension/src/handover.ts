@@ -84,15 +84,12 @@ export function startHandover(tabId: number, client: string, kind: HandoverKind,
 // Done on a CAPTCHA record also sets `captcha_done` (#257), and so does Done on a request
 // record whose stored tree shows a sign then (#468): a solved widget keeps its names, so with
 // no flag the next read of the same document would start a CAPTCHA handover on the widget
-// that the person just handled. The match reads the stored tree before takeHandover, and
-// before bumpGeneration drops it, and only a stored tree of the document that the tab shows
-// at Done counts (documentWidget), so a sign of a page that the person left sets no flag.
-// `widget_gone` ends only a CAPTCHA record, so a record that came after the reads of
-// wait_for stays.
+// that the person just handled. The match runs before bumpGeneration drops the stored tree
+// (documentWidget says which tree counts). `widget_gone` ends only a CAPTCHA record, so a
+// record that came after the reads of wait_for stays.
 async function endStep(tabId: number, how: HandoverEnd): Promise<void> {
   if (how === "widget_gone" && (await safetyOf(tabId)).handover?.kind !== "captcha") return;
-  const done = how === "done";
-  const ended = await takeHandover(tabId, done, done && documentWidget(tabId));
+  const ended = await takeHandover(tabId, how === "done" ? { sign: documentWidget(tabId) } : undefined);
   await clearHandoverNote(tabId);
   if (ended === null || ended.surface === "window") await closeWindowIfDone();
   if (ended === null || !GIVES_BACK.includes(how)) return;
