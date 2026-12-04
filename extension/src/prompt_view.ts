@@ -136,20 +136,47 @@ function delayKey({ record, queue }: Shown): string {
   return JSON.stringify({ record: { ...record, show }, queue });
 }
 
-// The prompt block of a surface: it builds again only when the shown record or its place
-// changes, so a write of the store that changes neither does not start the press delay again,
-// and a new file name keeps it (delayKey).
-export function promptPainter(doc: Document, area: HTMLElement): (shown: Shown | null) => void {
+// The block of a shown prompt, or null with none. A block of the same delayKey keeps the time
+// of the block before it, so a new file name keeps the press delay. Each painter has its own.
+function promptBuilder(doc: Document): (shown: Shown | null) => HTMLElement | null {
   let last: { key: string; at: number } | undefined;
-  return areaPainter(area, (shown: Shown | null) => {
+  return (shown) => {
     if (shown === null) {
       last = undefined;
-      return [];
+      return null;
     }
     const key = delayKey(shown);
     const at = last?.key === key ? last.at : Date.now();
     last = { key, at };
-    return [renderPrompt(doc, shown.record, shown.queue, at)];
+    return renderPrompt(doc, shown.record, shown.queue, at);
+  };
+}
+
+// The prompt block of a surface: it builds again only when the shown record or its place
+// changes, so a write of the store that changes neither does not start the press delay again,
+// and a new file name keeps it (delayKey).
+export function promptPainter(doc: Document, area: HTMLElement): (shown: Shown | null) => void {
+  const build = promptBuilder(doc);
+  return areaPainter(area, (shown: Shown | null) => {
+    const block = build(shown);
+    return block === null ? [] : [block];
+  });
+}
+
+// The prompt block of the window, as promptPainter, with its button row in the answer area
+// below the scroll part, so each button stays in view (#464; spec 17.4, Prompt page, item 7).
+// Each view ends its block with its one .buttons row. The row moves as the same element, with
+// its listeners and its press delay. The row that leaves gets disabled, so it sends nothing.
+function windowPromptPainter(doc: Document, area: HTMLElement, answer: HTMLElement): (shown: Shown | null) => void {
+  const build = promptBuilder(doc);
+  return areaPainter(area, (shown: Shown | null) => {
+    const block = build(shown);
+    answer.querySelectorAll("button").forEach((old) => {
+      old.disabled = true;
+    });
+    const row = block?.lastElementChild;
+    answer.replaceChildren(...(row ? [row] : []));
+    return block === null ? [] : [block];
   });
 }
 
@@ -240,19 +267,40 @@ interface WindowView {
   shown: Shown | null;
 }
 
-// The alerts come after h1 "LBA" and before the prompt block, each with the help line of S4
-// (plan 6.1 and 6.2). With neither, the window shows that the request ended.
-function windowPainter(doc: Document, close: () => void): (view: WindowView) => void {
-  const [alertArea, promptArea] = [doc.createElement("div"), doc.createElement("div")];
+// The two parts of the window that the fit measures (#464): the inner box of the scroll
+// part, and the answer area. prompt.ts makes them before the first paint, so the fit
+// observes them.
+export interface WindowParts {
+  inner: HTMLElement;
+  answer: HTMLElement;
+}
+
+export function windowParts(doc: Document): WindowParts {
+  const answer = Object.assign(doc.createElement("div"), { className: "answer-area" });
+  return { inner: doc.createElement("div"), answer };
+}
+
+// The body of an open window is a column of the view height, as the side panel (#204), with
+// the class prompt-window: the scroll part, whose inner box holds h1 "LBA", the alerts, and
+// the prompt block, then the answer area with the buttons of the shown prompt, in normal flow
+// (#464; spec 17.4, Prompt page, item 7). The alerts come after h1 "LBA" and before the
+// prompt block, each with the help line of S4 (plan 6.1 and 6.2). With no prompt the answer
+// area is not in the body. With neither, the window shows that the request ended, with no
+// class.
+function windowPainter(doc: Document, close: () => void, { inner, answer }: WindowParts): (view: WindowView) => void {
+  const area = (className = ""): HTMLElement => Object.assign(doc.createElement("div"), { className });
+  const [scroll, alertArea, promptArea] = [area("scroll-area"), area(), area()];
+  scroll.append(inner);
+  inner.append(textElement(doc, "h1", "LBA"), alertArea, promptArea);
   const showAlerts = alertPainter(doc, alertArea, "window");
-  const showPrompt = promptPainter(doc, promptArea);
-  const showBody = areaPainter(doc.body, (open: boolean) =>
-    open
-      ? [textElement(doc, "h1", "LBA"), alertArea, promptArea]
-      : [textElement(doc, "p", "This request ended."), button(doc, "Close", close)],
-  );
+  const showPrompt = windowPromptPainter(doc, promptArea, answer);
+  const showBody = areaPainter(doc.body, (form: "prompt" | "alerts" | "ended") => {
+    doc.body.className = form === "ended" ? "" : "prompt-window";
+    if (form === "ended") return [textElement(doc, "p", "This request ended."), button(doc, "Close", close)];
+    return form === "prompt" ? [scroll, answer] : [scroll];
+  });
   return ({ alerts, shown }) => {
-    showBody(alerts.length > 0 || shown !== null);
+    showBody(shown !== null ? "prompt" : alerts.length > 0 ? "alerts" : "ended");
     showAlerts(alerts);
     showPrompt(shown);
   };
@@ -261,10 +309,14 @@ function windowPainter(doc: Document, close: () => void): (view: WindowView) => 
 // The window builds the prompt block again only when the shown record or its place changes,
 // so a write of the store that changes neither does not start the press delay again. It
 // paints on a change of the prompts, of tab_safety (R11), and of the clients, which give
-// the names of the alerts.
-export async function bootPromptWindow(doc: Document, close: () => void): Promise<void> {
+// the names of the alerts. prompt.ts passes the parts that its fit observes.
+export async function bootPromptWindow(
+  doc: Document,
+  close: () => void,
+  parts: WindowParts = windowParts(doc),
+): Promise<void> {
   const keys = [STORAGE_KEYS.prompts, STORAGE_KEYS.tabSafety, STORAGE_KEYS.clients];
-  const show = windowPainter(doc, close);
+  const show = windowPainter(doc, close, parts);
   await paintOnChange(keys, async () => {
     const items = await chrome.storage.session.get(keys);
     const prompts = (items[STORAGE_KEYS.prompts] ?? {}) as Prompts;

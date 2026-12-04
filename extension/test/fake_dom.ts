@@ -23,6 +23,8 @@ export class FakeElement {
   boxHeight = 0; // The height that getBoundingClientRect gives. The fake has no layout.
   #listeners = new Map<string, Listener[]>();
   #attributes = new Map<string, string>();
+  // Private, so deepEqual does not walk up the tree and loop.
+  #parent: FakeElement | null = null;
 
   // Not a parameter property: node strips types only, and has no transform for one.
   constructor(tag: string, ownerDocument: FakeDocument) {
@@ -47,7 +49,16 @@ export class FakeElement {
   }
 
   set textContent(text: string) {
+    this.#release();
     this.nodes = text === "" ? [] : [String(text)];
+  }
+
+  get parentNode(): FakeElement | null {
+    return this.#parent;
+  }
+
+  get lastElementChild(): FakeElement | null {
+    return (this.nodes.findLast((node) => typeof node !== "string") as FakeElement | undefined) ?? null;
   }
 
   set innerHTML(_: string) {
@@ -59,11 +70,36 @@ export class FakeElement {
   }
 
   append(...nodes: Child[]) {
+    this.#adopt(nodes);
     this.nodes.push(...nodes);
   }
 
   replaceChildren(...nodes: Child[]) {
+    this.#release();
+    this.#adopt(nodes);
     this.nodes = nodes;
+  }
+
+  // As in Chrome, an element is in one place only: each element of `nodes` leaves the
+  // children of its parent, also of this element, so an append moves it to the end.
+  #adopt(nodes: Child[]) {
+    for (const node of nodes) {
+      if (typeof node === "string") continue;
+      const parent = node.#parent;
+      if (parent !== null) parent.nodes = parent.nodes.filter((child) => child !== node);
+      node.#parent = this;
+    }
+  }
+
+  // The children leave this element.
+  #release() {
+    for (const node of this.nodes) if (typeof node !== "string") node.#parent = null;
+  }
+
+  // A bare tag name only: the fake has no selector parser.
+  querySelectorAll(selector: string): FakeElement[] {
+    if (!/^[a-z][a-z0-9]*$/.test(selector)) throw new Error(`querySelectorAll takes a tag name, not ${selector}`);
+    return elements(this).slice(1).filter(({ tag }) => tag === selector);
   }
 
   addEventListener(type: string, listener: Listener) {
@@ -125,7 +161,7 @@ export type PopupSize = { outerHeight?: number; innerHeight?: number; innerWidth
 // The window of a page in the prompt window, for the fit of #332. It starts as the window of
 // the record of #332: 420 by 320, with 32 px of title bar and 56 px of debugger infobar.
 // Unlike Chrome's, its ResizeObserver reports only when a test calls bodyResized, not when
-// it starts to observe, so a test sets the body first.
+// it starts to observe, so a test sets the heights of the parts first (#464).
 export class FakePopup {
   innerWidth = 420;
   innerHeight = 232;
@@ -157,7 +193,7 @@ export class FakePopup {
     if (type === "resize") this.#resizes.push(listener);
   }
 
-  // A new layout of the body: each observer reports.
+  // A new layout of the page: each observer reports.
   bodyResized() {
     for (const report of this.#reports) report();
   }

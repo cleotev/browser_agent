@@ -11,6 +11,7 @@ import { FIT_SETTLE_MS } from "../dist/prompt_size.js";
 import { ALERT_VIEWS, PROMPT_VIEWS, promptPainter, renderAlertRecord, renderPrompt } from "../dist/prompt_view.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import {
+  answerMessage,
   bindPrompt,
   bindRecord,
   bindResult,
@@ -36,7 +37,7 @@ import {
   tick,
   WAITER,
 } from "./fake_chrome.ts";
-import { allTags, FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
+import { allTags, elements, FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 
 const OTHER_CLIENT = "777";
 const RECORD = bindRecord();
@@ -161,14 +162,34 @@ test("the window entry boots on document", async (t) => {
   assert.equal(page.closes, 1);
 });
 
-// The spec 17.4, Prompt page, item 7: 311 px of body and 88 px of furniture give 399.
-test("the window entry fits its window to the body of the page", async (t) => {
-  const env = bootPage(t, fakeChrome(), true);
+// The parts of an open window (#464; spec 17.4, Prompt page, item 7): the body has the class
+// prompt-window, the scroll part, and then the answer area. The one inner box of the scroll
+// part holds h1 "LBA", the alert area, and the prompt area.
+function openParts(body: FakeElement) {
+  assert.equal(body.className, "prompt-window");
+  assert.deepEqual(shape(body), ["div.scroll-area", "div.answer-area"]);
+  const [scroll, answer] = body.nodes as FakeElement[];
+  assert.deepEqual(shape(scroll), ["div"]);
+  const [inner] = scroll.nodes as FakeElement[];
+  assert.deepEqual(shape(inner), ["h1", "div", "div"]);
+  const [, alerts, prompt] = inner.nodes as FakeElement[];
+  return { scroll, answer, inner, alerts, prompt };
+}
+
+// The spec 17.4, Prompt page, item 7: 311 px of content and 88 px of furniture give 399. The
+// body has the height of the view (#464), 232 px here, and a fit to it would send nothing.
+test("the window entry observes the inner box and the answer area and fits its window to them, not to the body", async (t) => {
+  const env = bootPage(t, fakeChrome({ storage: { session: { prompts: promptsOf(RECORD) } } }), true);
   const windowId = 300;
   env.chrome.windows.addPopup(windowId);
   const page = await openEntry(t, env, "prompt");
-  assert.deepEqual(page.popup.observed, [page.doc.body]);
-  page.doc.body.boxHeight = 311;
+  const { inner, answer } = openParts(page.doc.body);
+  assert.equal(page.popup.observed.length, 2);
+  assert.equal(page.popup.observed[0], inner);
+  assert.equal(page.popup.observed[1], answer);
+  page.doc.body.boxHeight = page.popup.innerHeight;
+  inner.boxHeight = 246;
+  answer.boxHeight = 41;
   page.popup.bodyResized();
   await tick({ t }, FIT_SETTLE_MS);
   assert.deepEqual(env.chrome.windows.updates.at(-1), { windowId, properties: { height: 399 } });
@@ -588,4 +609,146 @@ test("the panel shows its oldest prompt, the next after the answer, and a repain
   t.mock.timers.tick(100);
   button(doc.body, "Allow").click();
   assert.equal(sent.length, 1);
+});
+
+// --- The answer area of the window (#464; spec 17.4, Prompt page, item 7)
+
+// The buttons of each kind of CASES, in the order of its view.
+const ANSWERS: Record<string, string[]> = {
+  bind: ["Confirm", "Decline"],
+  site: ["Allow once", "Allow for this session", "Always allow", "Decline"],
+  protected: ["Allow", "Decline"],
+  download: ["Allow download", "Decline"],
+  tab_add: ["Add tab", "Decline"],
+};
+
+for (const [kind, record] of CASES) {
+  test(`UC31 the window shows the ${kind} prompt with the scroll part and then the answer area, each button of the kind in the answer area in its order and none in the scroll part, and Decline there sends nothing before 500 ms and the decline after`, async (t) => {
+    const { chrome, sent } = recordedPage(t, { prompts: promptsOf(record as { key: string }) });
+    const page = await openPromptPage({ chrome });
+    const { scroll, answer } = openParts(page.doc.body);
+    assert.deepEqual(textsOf(answer), ANSWERS[kind]);
+    assert.deepEqual(findAll(scroll, "button"), []);
+
+    button(answer, "Decline").click();
+    assert.deepEqual(sent, [], "no answer inside the press delay");
+    pass(t);
+    button(answer, "Decline").click();
+    assert.deepEqual(sent, [answerMessage((record as { id: string }).id, "decline")]);
+  });
+}
+
+// An injection alert of tab 12 in the window.
+const WINDOW_MODE = { ...MODE, surface: "window" };
+const windowAlert = () => ({ 12: { state: "agent", mode: WINDOW_MODE, sticky: [], masked: [] } });
+
+test("UC31 (a) a write of a panel record, a new window alert, and a write of the clients keep the row element in the answer area, each child of the block, and the press delay", async (t) => {
+  const { chrome, sent } = recordedPage(t, { prompts: promptsOf(OLDER) });
+  const page = await openPromptPage({ chrome });
+  const before = openParts(page.doc.body);
+  const [row] = before.answer.nodes;
+  const [block] = before.prompt.nodes as FakeElement[];
+  const children = [...block.nodes];
+  t.mock.timers.tick(300);
+
+  const panel = kindRecord("protected", { id: "panel", key: "protected:panel", surface: "panel", panel_window_id: FIRST_WINDOW });
+  const client = { client_name: "hermes", client_path: "/bin/hermes", label: null, profile_directory: null, paired: false };
+  for (const write of [{ prompts: promptsOf(OLDER, panel) }, { tab_safety: windowAlert() }, { clients: { [CLIENT]: client } }]) {
+    await chrome.storage.session.set(write);
+    await flush();
+  }
+
+  const after = openParts(page.doc.body);
+  assert.ok(find(after.alerts, "button", "Clear"), "the alert shows");
+  assert.equal(after.answer.nodes.length, 1);
+  assert.equal(after.answer.nodes[0], row, "the same row element");
+  assert.equal(after.prompt.nodes.length, 1);
+  assert.equal(after.prompt.nodes[0], block, "the same block");
+  assert.equal(block.nodes.length, children.length);
+  block.nodes.forEach((child, index) => assert.equal(child, children[index], `child ${index} of the block`));
+  t.mock.timers.tick(300);
+  button(after.answer, "Allow").click();
+  assert.deepEqual(sent, [answerMessage("older", "allow")]);
+});
+
+test("UC31 (b) after record A is answered and record B shows, the answer area holds only the buttons of B, a press on the old row of A sends nothing, and B has a new delay", async (t) => {
+  const later = kindRecord("site", { id: "later-site", key: "site:later", opened_at: 5, rules: ["site"] });
+  const { chrome, sent } = recordedPage(t, { prompts: promptsOf(OLDER, later) });
+  const page = await openPromptPage({ chrome });
+  const [old] = openParts(page.doc.body).answer.nodes as FakeElement[];
+  pass(t);
+  button(old, "Allow").click();
+  assert.deepEqual(sent, [answerMessage("older", "allow")]);
+  await chrome.storage.session.set({ prompts: promptsOf(later) }); // What the worker does.
+  await flush();
+
+  const { answer } = openParts(page.doc.body);
+  assert.deepEqual(textsOf(answer), ANSWERS.site);
+  button(old, "Allow").click();
+  button(old, "Decline").click();
+  assert.equal(sent.length, 1, "the old row of A sends nothing");
+  t.mock.timers.tick(100);
+  button(answer, "Decline").click();
+  assert.equal(sent.length, 1, "B takes no press in its own delay");
+  t.mock.timers.tick(400);
+  button(answer, "Decline").click();
+  assert.deepEqual(sent.at(-1), answerMessage("later-site", "decline"));
+});
+
+// With an alert left the window keeps its class and shows the alert in the scroll part, with no
+// answer area. With nothing left it shows that the request ended, with no class.
+const alertLeft = () => ["LBA", ...texts(renderAlertRecord(new FakeDocument(), { tab_id: 12, mode: WINDOW_MODE }, "window"))];
+for (const [left, session, className, form, shown] of [
+  ["an alert left", { tab_safety: windowAlert() }, "prompt-window", ["div.scroll-area"], alertLeft],
+  ["nothing left", {}, "", ["p", "button"], () => WITHDRAWN],
+] as const) {
+  test(`UC31 (c) a prompt that goes with ${left} leaves the answer area empty`, async (t) => {
+    const { chrome, sent } = recordedPage(t, { prompts: promptsOf(OLDER), ...session });
+    const page = await openPromptPage({ chrome });
+    const { answer } = openParts(page.doc.body);
+    const [row] = answer.nodes as FakeElement[];
+    pass(t);
+    await chrome.storage.session.set({ prompts: {} });
+    await flush();
+
+    assert.deepEqual(answer.nodes, []);
+    assert.equal(page.doc.body.className, className);
+    assert.deepEqual(shape(page.doc.body), form);
+    assert.deepEqual(textsOf(page.doc.body), shown());
+    button(row, "Allow").click();
+    button(row, "Decline").click();
+    assert.deepEqual(sent, [], "the row that left sends nothing");
+  });
+}
+
+// Q5, Q6, and Q7 of M4 (plan 8.2) and the tab picker with no tab (T2) end their blocks the same
+// way, so the window puts their buttons in the answer area too.
+const VIEW_CASES: [string, object][] = [
+  ...CASES.map(([kind, record]): [string, object] => [kind, record]),
+  [
+    "Q5 file_upload",
+    kindRecord("protected", {
+      rules: ["file_upload"],
+      show: { action: "file_upload", file_name: "note.txt", file_line: "~/Documents/note.txt \u00b7 42 bytes" },
+    }),
+  ],
+  ["Q6 clipboard_read", kindRecord("protected", { rules: ["clipboard_read"], show: { action: "clipboard_read" } })],
+  ["Q7 Meta+V", kindRecord("protected", { rules: ["clipboard_read"], show: { action: "key", key: "Meta+V" } })],
+  [
+    "T2 tab_add with no tab",
+    bindRecord({ id: "prompt-tab_add", kind: "tab_add", key: "tab_add:x", rules: ["tab_add"], show: { tabs: [] } }),
+  ],
+];
+
+test("UC31 each view of PROMPT_VIEWS returns one block whose last child is its one .buttons row", () => {
+  const doc = new FakeDocument();
+  for (const [name, record] of VIEW_CASES) {
+    const block = renderPrompt(doc, record, QUEUE);
+    const rows = elements(block).filter(({ className }) => className.split(" ").includes("buttons"));
+    assert.equal(`${block.tag}.${block.className}`, "section.block", name);
+    assert.equal(rows.length, 1, name);
+    assert.equal(block.lastElementChild, rows[0], name);
+  }
+  const kinds = new Set(VIEW_CASES.map(([, record]) => (record as { kind: string }).kind));
+  assert.deepEqual([...kinds].toSorted(), Object.keys(PROMPT_VIEWS).toSorted());
 });

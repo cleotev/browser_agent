@@ -85,9 +85,11 @@ const TOKEN_USE = new RegExp(`^var\\((?:${COLOR_TOKENS.join("|")})\\)$`);
 // UI states A1 to A4, B1 to B8, and C1). A value undefined means that the rule must not
 // set the property.
 const DESIGN: [string, Record<string, string | undefined>][] = [
-  // The prompt window fits its height to the body (spec 17.4, Prompt page, item 7; #332). A
-  // body height that follows the view would start a new fit at each fit.
-  ["body", { height: undefined, "min-height": undefined, "max-height": undefined }],
+  // The prompt window fits its height to its content (spec 17.4, Prompt page, item 7; #332).
+  // The body of an open window gets the height of the view only through its class
+  // prompt-window, and the fit measures the parts in it, not the body (#464). BODY_PADDING
+  // of prompt_fit.ts counts this padding above and below the parts.
+  ["body", { height: undefined, "min-height": undefined, "max-height": undefined, padding: "12px" }],
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],
@@ -105,10 +107,19 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   // The stop area (spec 17.3, UI states A1 to A4, and the decision of 2026-11-20, #204:
   // it stays in view at the bottom). A min-height lets the body grow past the panel, so
   // the stop area leaves the view. A sticky or fixed stop area covers content that keeps
-  // a visible frame, so a gate click on that content can press Stop.
+  // a visible frame, so a gate click on that content can press Stop. The open prompt window
+  // has the same column, and its answer area holds the buttons of the shown prompt as the
+  // stop area holds Stop, in view below the text (#464).
   [
-    ".panel",
-    { display: "flex", "flex-direction": "column", "box-sizing": "border-box", height: "100vh", "min-height": undefined },
+    ".panel, .prompt-window",
+    {
+      position: undefined,
+      display: "flex",
+      "flex-direction": "column",
+      "box-sizing": "border-box",
+      height: "100vh",
+      "min-height": undefined,
+    },
   ],
   [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto", display: "flex", "flex-direction": "column" }],
   // The call log (UI state C1, changed 2026-11-22, #224). The frame takes the free height
@@ -163,7 +174,7 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
     { overflow: "hidden", direction: "rtl", "text-align": "left", "text-overflow": "ellipsis", "white-space": "nowrap" },
   ],
   [
-    ".stop-area",
+    ".stop-area, .answer-area",
     {
       position: undefined,
       flex: "none",
@@ -344,6 +355,17 @@ test("the stylesheet has the design values of the side panel", () => {
       assert.equal(rules.get(selector)?.get(property), value, `${selector} { ${property} }`);
     }
   }
+});
+
+// #464: the body of the open prompt window and its answer area get their layout only from the
+// rules of the side panel, so M4 adds no rule, and no rule is sticky or fixed, so no part
+// covers a control that keeps a visible frame (#204). The DESIGN rows give the values.
+test("UC31 the window body shares the rule .panel and its answer area the rule .stop-area, and no rule is sticky or fixed", () => {
+  const css = read("lba.css");
+  const selectors = [...cssRules(css).keys()];
+  assert.deepEqual(selectors.filter((selector) => /\.prompt-window\b/.test(selector)), [".panel, .prompt-window"]);
+  assert.deepEqual(selectors.filter((selector) => /\.answer-area\b/.test(selector)), [".stop-area, .answer-area"]);
+  assert.doesNotMatch(css, /position:\s*(sticky|fixed)/);
 });
 
 // #224: each cell class that the panel writes (panel_view.ts, callRow) names one area of

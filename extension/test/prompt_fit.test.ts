@@ -14,8 +14,9 @@ const POPUP = 300;
 const TITLE_BAR = 32;
 const INFOBAR = 56;
 const FURNITURE = TITLE_BAR + INFOBAR;
-// The heights of the body in the record of #332: a protected prompt with a reason, a site
-// prompt, a tab picker with two tabs, and an injection alert above a protected prompt.
+// The heights of the body in the record of #332, the content of the page: a protected prompt
+// with a reason, a site prompt, a tab picker with two tabs, and an injection alert above a
+// protected prompt.
 const PROTECTED = 311;
 const SITE = 321;
 const PICKER = 333;
@@ -26,12 +27,15 @@ const VIEW = OPEN.height - FURNITURE;
 const AREA = { top: 30, height: 1000 };
 
 // The prompt window POPUP as it opened in the record, with `fields` over it, and its page,
-// which fits it. The popup of the page follows each update of the window, as in Chrome: the
-// new outer height with the same furniture, then the resize event.
+// which fits it to the inner box of the scroll part and the answer area (#464). The popup of
+// the page follows each update of the window, as in Chrome: the new outer height with the
+// same furniture, then the resize event.
 function openFit(t: TestContext, fields: object = {}) {
   const { chrome } = bootPage(t, fakeChrome(), true);
   chrome.windows.addPopup(POPUP, fields);
-  const fit = { chrome, popup: new FakePopup(), body: new FakeDocument().body };
+  const doc = new FakeDocument();
+  const [inner, answer] = [doc.createElement("div"), doc.createElement("div")];
+  const fit = { chrome, popup: new FakePopup(), body: doc.body, inner, answer };
   const update = chrome.windows.update;
   chrome.windows.update = async (windowId: number, properties: { height?: number; top?: number }) => {
     const updated = await update(windowId, properties);
@@ -42,7 +46,7 @@ function openFit(t: TestContext, fields: object = {}) {
     }
     return updated;
   };
-  fitPromptWindow(fit.popup, fit.body);
+  fitPromptWindow(fit.popup, { inner, answer });
   return fit;
 }
 
@@ -50,10 +54,18 @@ type Fit = ReturnType<typeof openFit>;
 
 const settle = (t: TestContext) => tick({ t }, FIT_SETTLE_MS);
 
-// The body gets a new height, and the check after it ends.
-async function layout(t: TestContext, { popup, body }: Fit, height: number) {
-  body.boxHeight = height;
-  popup.bodyResized();
+// The content gets the height `content`, as a prompt splits it: the 24 px padding of the
+// body, an answer area of 41 px (one row of buttons, with the border and the padding of the
+// area), and the inner box.
+function setContent({ inner, answer }: Fit, content: number) {
+  answer.boxHeight = Math.min(41, content - 24);
+  inner.boxHeight = content - 24 - answer.boxHeight;
+}
+
+// The content gets a new height, and the check after it ends.
+async function layout(t: TestContext, fit: Fit, content: number) {
+  setContent(fit, content);
+  fit.popup.bodyResized();
   await settle(t);
 }
 
@@ -124,7 +136,7 @@ test("the page grows its window to the body after the first paint, with one upda
 test("a burst of body changes in the settle time gives one update with the last height, and a change during a fit gives one more fit after it", async (t) => {
   const fit = openFit(t);
   for (const height of [PROTECTED, SITE, PICKER]) {
-    fit.body.boxHeight = height;
+    setContent(fit, height);
     fit.popup.bodyResized();
     t.mock.timers.tick(FIT_SETTLE_MS - 1);
     await flush();
@@ -142,6 +154,31 @@ test("a burst of body changes in the settle time gives one update with the last 
   await flush();
   await settle(t);
   assert.deepEqual(sent(fit.chrome), [{ height: 421 }, { height: 571 }, { height: 399 }]);
+});
+
+// #464: the body of an open window has the height of the view, so the fit reads the inner box
+// and the answer area. With the heights of the record of #332 it gives the windows of before,
+// and neither the resize of a fit nor a report with the same heights starts a fit.
+test("UC31 the fit measures the inner box and the answer area, not the body: 311, 321, 333, and 483 give 399, 409, 421, and 571, and the resize of each fit and a report with the same heights start no second fit", async (t) => {
+  const fit = openFit(t);
+  for (const content of [PROTECTED, SITE, PICKER, ALERT]) {
+    fit.body.boxHeight = fit.popup.innerHeight; // The body has the height of the view.
+    await layout(t, fit, content);
+    await settle(t); // The resize of the fit.
+    fit.popup.bodyResized(); // A report with the same heights.
+    await settle(t);
+  }
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }, { height: 409 }, { height: 421 }, { height: 571 }]);
+});
+
+// The sum is rounded up, not each part: 247 and 41 would give 312.
+test("UC31 the fit adds the heights of the two parts, rounds up, and adds the 24 px padding of the body", async (t) => {
+  const fit = openFit(t);
+  fit.inner.boxHeight = 246.4;
+  fit.answer.boxHeight = 40.2;
+  fit.popup.bodyResized();
+  await settle(t);
+  assert.deepEqual(sent(fit.chrome), [{ height: 399 }]);
 });
 
 test("the debugger infobar that comes after the open makes the window 56 px taller, and the infobar that goes makes it 56 px shorter", async (t) => {
@@ -215,7 +252,9 @@ test("a fit that Chrome refused is due again at the next trigger", async (t) => 
   assert.equal(fit.chrome.windows.entry(POPUP).height, 399);
 });
 
-test("a body taller than the work area gets the height of the area, and the window moves up to the top of the area", async (t) => {
+// That the answer area stays in view in such a window comes from the stylesheet (pages.test.ts)
+// and from the rows D1-long-window and D1-zoom-window (#464): the fake has no layout.
+test("a content taller than the work area gets the height of the area, and the window moves up to its top", async (t) => {
   const fit = openFit(t, { top: 300 });
   fit.popup.screen = { availTop: 40, availHeight: 700 };
   await layout(t, fit, 900);
