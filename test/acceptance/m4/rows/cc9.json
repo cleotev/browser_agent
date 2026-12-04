@@ -7,7 +7,7 @@
      {"path": "$root/config/accounts.md", "mode": "0600", "text": "## 127.0.0.1:$port\n- **Username:** cc9u-r4t8m2k6\n"}
    ],
    "steps": [
-     {"kind": "cmd", "argv": ["/bin/sh", "-c", "LC_ALL=en_US.UTF-8 /usr/bin/pbpaste > \"$$1\"", "sh", "$root/cc9-pasteboard.txt"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "LC_ALL=en_US.UTF-8 /usr/bin/pbpaste > \"$$1.tmp\" && /bin/mv \"$$1.tmp\" \"$$1\"", "sh", "$root/cc9-pasteboard.txt"], "expect": {"exit": 0}},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
       "expect": {"has": {"page": {"url": "$base/m4/clipboard.html", "title": "LBA m4 clipboard"}, "result": {}}}},
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
@@ -72,6 +72,6 @@
      {"kind": "check", "what": "no_text", "text": "cc9u-r4t8m2k6", "in": ["results", "audit"]}
    ],
    "cleanup": [
-     {"kind": "cmd", "argv": ["/bin/sh", "-c", "LC_ALL=en_US.UTF-8 /usr/bin/pbcopy < \"$$1\"", "sh", "$root/cc9-pasteboard.txt"], "expect": {"exit": 0}}
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "[ -f \"$$1\" ] || { echo no saved pasteboard, nothing to put back; exit 0; }; LC_ALL=en_US.UTF-8 /usr/bin/pbcopy < \"$$1\" && LC_ALL=en_US.UTF-8 /usr/bin/pbpaste | /usr/bin/cmp -s - \"$$1\"", "sh", "$root/cc9-pasteboard.txt"], "expect": {"exit": 0}}
    ]}
 ]
