@@ -562,10 +562,10 @@ func TestReportForm(t *testing.T) {
 measured screenshot=on tools=17 bytes=1000 tokens=250
 measured screenshot=off dev_tools=on eval_js=off tools=18 bytes=989 tokens=248
 measured screenshot=on dev_tools=on eval_js=off tools=19 bytes=1000 tokens=250
-measured screenshot=off dev_tools=off eval_js=on tools=16 bytes=989 tokens=248
-measured screenshot=on dev_tools=off eval_js=on tools=17 bytes=1000 tokens=250
-measured screenshot=off dev_tools=on eval_js=on tools=18 bytes=989 tokens=248
-measured screenshot=on dev_tools=on eval_js=on tools=19 bytes=1000 tokens=250
+measured screenshot=off dev_tools=off eval_js=on tools=17 bytes=989 tokens=248
+measured screenshot=on dev_tools=off eval_js=on tools=18 bytes=1000 tokens=250
+measured screenshot=off dev_tools=on eval_js=on tools=19 bytes=989 tokens=248
+measured screenshot=on dev_tools=on eval_js=on tools=20 bytes=1000 tokens=250
 draft tab_pin bytes=100 tokens=25
 draft page_zoom bytes=19 tokens=5
 draft_field act.action=upload_file bytes=14 tokens=4
@@ -574,10 +574,10 @@ projection screenshot=off tools=18 bytes=1124 tokens=281 over_budget=false
 projection screenshot=on tools=19 bytes=1165 tokens=292 over_budget=false
 projection screenshot=off dev_tools=on eval_js=off tools=20 bytes=1124 tokens=281 over_budget=false
 projection screenshot=on dev_tools=on eval_js=off tools=21 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=off eval_js=on tools=18 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=off eval_js=on tools=19 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=on eval_js=on tools=20 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=on eval_js=on tools=21 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=off eval_js=on tools=19 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=off eval_js=on tools=20 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=on eval_js=on tools=21 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=on eval_js=on tools=22 bytes=1165 tokens=292 over_budget=false
 `)
 	if out.String() != want.String() {
 		t.Errorf("report:\n%s\nwant:\n%s", out.String(), want.String())
@@ -705,7 +705,6 @@ func TestFieldDraftErrors(t *testing.T) {
 var wantProperties = map[string][]string{
 	"file_upload":  {"path", "ref", "tab_id"},
 	"console_read": {"level", "max", "tab_id"},
-	"eval_js":      {"script", "tab_id"},
 }
 
 // wantRequired lists the required arguments of each draft tool, from the same
@@ -713,12 +712,11 @@ var wantProperties = map[string][]string{
 var wantRequired = map[string][]string{
 	"file_upload":  {"path", "ref", "tab_id"},
 	"console_read": {"tab_id"},
-	"eval_js":      {"script", "tab_id"},
 }
 
-// wantSwitch is the switch of each draft tool (D8, D17).
+// wantSwitch is the switch of each draft tool (D8).
 var wantSwitch = map[string]string{
-	"file_upload": "", "console_read": "dev_tools", "eval_js": "eval_js",
+	"file_upload": "", "console_read": "dev_tools",
 }
 
 // draftTools are the tools of the drafts file, sorted: the keys of wantProperties.

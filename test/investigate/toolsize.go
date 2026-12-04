@@ -113,10 +113,10 @@ type realTool struct{ name, sw string }
 // TestToolsizeRealList runs that check on a real lba. Each tool issue of M4 adds its
 // row with its switch and removes its draft from drafts.json (AM42).
 var realTools = []realTool{
-	{"act", ""}, {"browser_launch", ""}, {"browser_status", ""}, {"clipboard", ""}, {"downloads_list", ""}, {"find", ""},
-	{"form_fill", ""}, {"hand_over", ""}, {"navigate", ""}, {"network_read", "dev_tools"}, {"page_text", ""}, {"read_page", ""},
-	{"record_gif", "dev_tools"}, {screenshotTool, "screenshots"}, {"tab_add", ""}, {"tab_close", ""}, {"tab_list", ""},
-	{"tab_open", ""}, {"wait_for", ""},
+	{"act", ""}, {"browser_launch", ""}, {"browser_status", ""}, {"clipboard", ""}, {"downloads_list", ""},
+	{"eval_js", "eval_js"}, {"find", ""}, {"form_fill", ""}, {"hand_over", ""}, {"navigate", ""}, {"network_read", "dev_tools"},
+	{"page_text", ""}, {"read_page", ""}, {"record_gif", "dev_tools"}, {screenshotTool, "screenshots"}, {"tab_add", ""},
+	{"tab_close", ""}, {"tab_list", ""}, {"tab_open", ""}, {"wait_for", ""},
 }
 
 // toolsIn returns the names of the tools of realTools that are in the list k.
