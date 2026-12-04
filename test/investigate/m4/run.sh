@@ -1,6 +1,7 @@
 #!/bin/bash
-# The M4 investigation kit (#400): rows J1 to J10 of gate step INV (plan 9.3, spec 17.5) on
-# scratch Chromes beside the real Chrome, and no person acts (plan D4). README.md in this
+# The M4 investigation kit (#400): rows J1 to J10 of gate step INV (plan 9.3, spec 17.5), and
+# row J11 of #416 (the clipboard read that the person chose in #528), on scratch Chromes
+# beside the real Chrome, and no person acts (plan D4). README.md in this
 # folder has the rows, the record form, the shell help, the pasteboard rule, and the
 # snippets.
 #
@@ -52,7 +53,7 @@ INV4_HOST='http://127.0.0.1/*'
 # The files of the kit beside this script that the README check requires.
 INV4_FILES='inv4_boot.js'
 # The rows that touch the pasteboard (D35), and the two fixed texts that they use.
-INV4_CLIP='J2 J3'
+INV4_CLIP='J2 J3 J11'
 INV4_CLIP1=lba-inv-clip-1
 INV4_CLIP2=lba-inv-clip-2
 INV4_PB_SAVED=0 # 1 after inv4_pb_save, in the main shell.
@@ -84,7 +85,8 @@ J6|start|s:main|60|#414|The headers that Network shows
 J7|start|s:main|90|#404|DOM.setFileInputFiles with the gate extension
 J8|start|s:main|90|#415|Page.captureScreenshot on a background tab
 J9|start+ui|s:main|90|#404|The file chooser intercept
-J10|start|s:main|90|#406, #416|Runtime.evaluate with no Runtime.enable'
+J10|start|s:main|90|#406, #416|Runtime.evaluate with no Runtime.enable
+J11|start+ui|s:j11+,o:j11b|150|#416|The clipboard read through the offscreen document in a background agent window'
 
 inv4_column() { printf '%s\n' "$INV4_ITEMS" | cut -d'|' -f"$1"; }
 
@@ -251,7 +253,7 @@ inv4_call_limit() {
 inv4_prereqs() {
   printf 'PREREQ tool rsync: for the test copy of the extension\n'
   printf 'PREREQ tools perl, base64, shasum, stat: in /usr/bin, for the shell help, the result, and the file of J7\n'
-  printf 'PREREQ tools pbpaste, pbcopy: in /usr/bin, for the pasteboard rule of J2 and J3 (D35)\n'
+  printf 'PREREQ tools pbpaste, pbcopy: in /usr/bin, for the pasteboard rule of J2, J3, and J11 (D35)\n'
   printf 'PREREQ network: none, no row leaves the computer\n'
   inv4_call_limit
   inv4_check_readme
@@ -435,19 +437,24 @@ inv4_pb_class() {
 # === The test copy and the server ===
 
 # inv4_rows_file prints the rows file of the test copy: the start fences, in the order
-# of the rows. Each fence registers the parts of its row with inv4.row.
+# of the rows. Each fence registers the parts of its row with inv4.row. It first imports
+# the shipped read of the clipboard for J11 (#416): a module worker has no import().
 inv4_rows_file() {
   local dir=$1 name
   printf '// The start snippets of test/investigate/m4/README.md (#400), written by run.sh.\n'
+  printf 'import { readClipboard } from "./clipboard_read.js";\n'
+  printf 'globalThis.inv4_read_clipboard = readClipboard;\n'
   for name in $(inv4_start_names); do
     printf '\n'
     cat -- "$dir/$name.js"
   done
 }
 
-# inv4_copy makes the test copy of README.md, "The test copy". Only the copy changes.
+# inv4_copy makes the test copy of README.md, "The test copy". Only the copy changes. The
+# rows file imports dist/clipboard_read.js, and J11 opens offscreen.html.
 inv4_copy() {
   local dest=$1 tmp base
+  [ -f "$dest/offscreen.html" ] && [ -f "$dest/dist/offscreen.js" ] && [ -f "$dest/dist/clipboard_read.js" ] || return 1
   tmp=$dest/manifest.json.inv4
   /usr/bin/jq --arg host "$INV4_HOST" '.host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/manifest.json"

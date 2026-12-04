@@ -610,5 +610,5 @@ const bootLogged = () => {
 };
 bootLogged();
 // A new window of a person (scratch second) reads the plan again, also in a worker that
-// lived through an earlier step: the open step of J2 starts there.
+// lived through an earlier step: the open steps of J2 and J11 start there.
 chrome.windows.onCreated.addListener(bootLogged);
