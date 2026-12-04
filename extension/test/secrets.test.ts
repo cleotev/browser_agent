@@ -401,7 +401,9 @@ test("HOP UC32 type_secret with Username and Password puts each value into the f
 });
 
 // #550 (AM82): an insert of "\n" into a single-line field submits its form on Chrome 158, so the
-// text INPUT gets the value with no newline, and the editor keeps it.
+// text INPUT gets the value with no newline, and the editor keeps it. A second test of #550 beside
+// the one in form_fill.test.ts (spec 10.1, rule 7): the secret goes in through secretFill and its
+// one insertWhole, and a form_fill value through replaceText and typeText, two code paths.
 test("#550 type_secret of a secret with a \\r into the text field User name sends one Input.insertText with no \\r and no key event, and into the editor Notes the insert keeps it", async (t) => {
   const run = await bootSecrets(t);
   const value = "LBA-US\rER-7";
