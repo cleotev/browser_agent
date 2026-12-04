@@ -180,6 +180,15 @@ var toolTable = []toolDef{
 		},
 	},
 	{
+		name:    toolRecordGIF,
+		desc:    "Record a GIF, one frame for each call. stop saves it and returns the path.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			{name: "op", kind: kindEnum, required: true, words: []string{"start", "stop"}, desc: "start or stop.", log: true},
+		},
+	},
+	{
 		name:     "wait_for",
 		desc:     "Wait for a text, a ref, an idle page, or the user. Returns in 20 seconds at most.",
 		variants: &untilVariants,
@@ -204,8 +213,9 @@ var toolTable = []toolDef{
 }
 
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
-// setting in s is off: Launch false leaves out browser_launch, and Screenshots
-// false leaves out screenshot (spec 17.3, Screenshots).
+// setting in s is off: Launch false leaves out browser_launch, Screenshots false
+// leaves out screenshot (spec 17.3, Screenshots), and DevTools false leaves out
+// record_gif (D8).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {

@@ -82,11 +82,11 @@ type fakeBed struct {
 
 // newFakeBed writes the scripts. Run N of the probe logs its arguments, its
 // environment, and its call list to $0.args.N, $0.env.N, and $0.calls.N, and the
-// config file of its root, if there is one, to $0.config.N. It prints replyOn if its
-// arguments hold --screenshots, else replyOff, and exits with code. So the lists with
-// dev_tools or eval_js on get the same replies, because no tool of lba has those
-// switches yet. The lba holds the seam string only if tagged.
-func newFakeBed(t *testing.T, tagged bool, replyOff, replyOn string, code int) fakeBed {
+// config file of its root, if there is one, to $0.config.N. It prints reply(k) for the
+// list k that its run selects: screenshots and dev_tools by the flags in its
+// arguments, and eval_js by the config file of its root, the only config that toolsize
+// writes. Then it exits with code. The lba holds the seam string only if tagged.
+func newFakeBed(t *testing.T, tagged bool, reply func(listKey) string, code int) fakeBed {
 	t.Helper()
 	dir := t.TempDir()
 	bed := fakeBed{dir, filepath.Join(dir, "lba"), filepath.Join(dir, "probe")}
@@ -95,8 +95,9 @@ func newFakeBed(t *testing.T, tagged bool, replyOff, replyOn string, code int) f
 		body = "# " + seamName + "\n" + body
 	}
 	writeScript(t, bed.lba, body)
-	for name, reply := range map[string]string{"reply.off": replyOff, "reply.on": replyOn} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(reply), 0o600); err != nil {
+	for _, k := range listKeys {
+		name := "reply." + onOff(k.shots) + "." + onOff(k.devTools) + "." + onOff(k.evalJS)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(reply(k)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -105,12 +106,13 @@ while [ -e "$0.args.$n" ]; do n=$((n + 1)); done
 printf '%s\n' "$@" > "$0.args.$n"
 env > "$0.env.$n"
 cat "$2" > "$0.calls.$n"
-if [ -e "$LBA_TEST_ROOT/config/config" ]; then cp "$LBA_TEST_ROOT/config/config" "$0.config.$n"; fi
-reply=off
+shots=off dev=off js=off
+if [ -e "$LBA_TEST_ROOT/config/config" ]; then cp "$LBA_TEST_ROOT/config/config" "$0.config.$n"; js=on; fi
 for arg in "$@"; do
-  if [ "$arg" = `+screenshotsFlag+` ]; then reply=on; fi
+  if [ "$arg" = `+screenshotsFlag+` ]; then shots=on; fi
+  if [ "$arg" = `+devToolsFlag+` ]; then dev=on; fi
 done
-cat "$(dirname "$0")/reply.$reply"
+cat "$(dirname "$0")/reply.$shots.$dev.$js"
 echo probe-stderr-line >&2
 exit `+strconv.Itoa(code))
 	return bed
@@ -170,11 +172,26 @@ func resultOf(t *testing.T, names []string) string {
 	return `{"tools":[` + strings.Join(tools, ",") + `]}`
 }
 
-// goodReplies returns the probe lines of a good default list and of a good list
-// with the screenshots on.
-func goodReplies(t *testing.T) (off, on string) {
+// goodReplies returns the probe line of a good list for each list.
+func goodReplies(t *testing.T) func(listKey) string {
 	t.Helper()
-	return replyLine(t, resultOf(t, offTools())), replyLine(t, resultOf(t, shotTools()))
+	return func(k listKey) string { return replyLine(t, resultOf(t, toolsIn(k))) }
+}
+
+// m22Replies returns off for the default list and on for the list with only the
+// screenshots on, the two lists of M2.2, and the good line for each other list.
+func m22Replies(t *testing.T, off, on string) func(listKey) string {
+	t.Helper()
+	good := goodReplies(t)
+	return func(k listKey) string {
+		switch k {
+		case listKey{}:
+			return off
+		case listKey{shots: true}:
+			return on
+		}
+		return good(k)
+	}
 }
 
 var (
@@ -303,8 +320,7 @@ func wantProjection(t *testing.T, label string, got []string, tools, size int) {
 }
 
 func TestToolsizeRefusesUntagged(t *testing.T) {
-	off, on := goodReplies(t)
-	bed := newFakeBed(t, false, off, on, 0)
+	bed := newFakeBed(t, false, goodReplies(t), 0)
 	temp := shortTemp(t)
 	code, stdout, stderr := runMain(bed.args()...)
 	if code != 1 || stdout != "" {
@@ -323,8 +339,7 @@ func TestToolsizeRefusesUntagged(t *testing.T) {
 // arguments, their environment, their config file, and absolute paths from relative
 // flags. An outer gate run sets these variables, so none may leak through.
 func TestToolsizeChildCall(t *testing.T) {
-	off, on := goodReplies(t)
-	bed := newFakeBed(t, true, off, on, 0)
+	bed := newFakeBed(t, true, goodReplies(t), 0)
 	temp := shortTemp(t)
 	t.Setenv("LBA_HOME", "/outer/home")
 	t.Setenv(rootName, "/outer/root")
@@ -335,7 +350,8 @@ func TestToolsizeChildCall(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	// Each run got its own reply.
-	for _, want := range []string{"measured screenshot=off tools=14 ", "measured screenshot=on tools=15 "} {
+	for _, want := range []string{"measured screenshot=off tools=14 ", "measured screenshot=on tools=15 ",
+		"measured screenshot=off dev_tools=on eval_js=off tools=15 "} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output has no %q:\n%s", want, stdout)
 		}
@@ -401,7 +417,7 @@ func TestToolsizeChildCall(t *testing.T) {
 }
 
 func TestToolsizeMissingBinary(t *testing.T) {
-	bed := newFakeBed(t, true, "", "", 0)
+	bed := newFakeBed(t, true, m22Replies(t, "", ""), 0)
 	temp := shortTemp(t)
 	missing := filepath.Join(bed.dir, "missing")
 	for name, args := range map[string][]string{
@@ -422,8 +438,7 @@ func TestToolsizeMissingBinary(t *testing.T) {
 }
 
 func TestToolsizeProbeFails(t *testing.T) {
-	off, on := goodReplies(t)
-	bed := newFakeBed(t, true, off, on, 1)
+	bed := newFakeBed(t, true, goodReplies(t), 1)
 	temp := shortTemp(t)
 	code, stdout, stderr := runMain(bed.args()...)
 	if code != 1 || stdout != "" {
@@ -446,7 +461,8 @@ func TestToolsizeBadReply(t *testing.T) {
 		}
 		return string(data) + "\n"
 	}
-	goodOff, goodOn := goodReplies(t)
+	good := goodReplies(t)
+	goodOff, goodOn := good(listKey{}), good(listKey{shots: true})
 	off, on := offTools(), shotTools()
 	// One tool of the default list has another object than in the list with the
 	// screenshots on.
@@ -474,7 +490,7 @@ func TestToolsizeBadReply(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			bed := newFakeBed(t, true, tc.off, tc.on, 0)
+			bed := newFakeBed(t, true, m22Replies(t, tc.off, tc.on), 0)
 			shortTemp(t)
 			code, stdout, stderr := runMain(bed.args()...)
 			if code != 1 || stdout != "" {
@@ -544,24 +560,24 @@ func TestReportForm(t *testing.T) {
 	}
 	want.WriteString(`measured screenshot=off tools=14 bytes=989 tokens=248
 measured screenshot=on tools=15 bytes=1000 tokens=250
-measured screenshot=off dev_tools=on eval_js=off tools=14 bytes=989 tokens=248
-measured screenshot=on dev_tools=on eval_js=off tools=15 bytes=1000 tokens=250
+measured screenshot=off dev_tools=on eval_js=off tools=15 bytes=989 tokens=248
+measured screenshot=on dev_tools=on eval_js=off tools=16 bytes=1000 tokens=250
 measured screenshot=off dev_tools=off eval_js=on tools=14 bytes=989 tokens=248
 measured screenshot=on dev_tools=off eval_js=on tools=15 bytes=1000 tokens=250
-measured screenshot=off dev_tools=on eval_js=on tools=14 bytes=989 tokens=248
-measured screenshot=on dev_tools=on eval_js=on tools=15 bytes=1000 tokens=250
+measured screenshot=off dev_tools=on eval_js=on tools=15 bytes=989 tokens=248
+measured screenshot=on dev_tools=on eval_js=on tools=16 bytes=1000 tokens=250
 draft downloads_list bytes=100 tokens=25
 draft clipboard bytes=19 tokens=5
 draft_field act.action=upload_file bytes=14 tokens=4
 draft_field screenshot.format bytes=30 tokens=8
 projection screenshot=off tools=16 bytes=1124 tokens=281 over_budget=false
 projection screenshot=on tools=17 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=on eval_js=off tools=16 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=on eval_js=off tools=17 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=on eval_js=off tools=17 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=on eval_js=off tools=18 bytes=1165 tokens=292 over_budget=false
 projection screenshot=off dev_tools=off eval_js=on tools=16 bytes=1124 tokens=281 over_budget=false
 projection screenshot=on dev_tools=off eval_js=on tools=17 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=on eval_js=on tools=16 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=on eval_js=on tools=17 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=on eval_js=on tools=17 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=on eval_js=on tools=18 bytes=1165 tokens=292 over_budget=false
 `)
 	if out.String() != want.String() {
 		t.Errorf("report:\n%s\nwant:\n%s", out.String(), want.String())
@@ -631,7 +647,7 @@ func TestProjectionOverBudgetExitsZero(t *testing.T) {
 		big := `{"name":"tab_list","x":"` + strings.Repeat("a", 12100) + `"}`
 		return replyLine(t, strings.Replace(resultOf(t, names), `{"name":"tab_list"}`, big, 1))
 	}
-	bed := newFakeBed(t, true, padded(offTools()), padded(shotTools()), 0)
+	bed := newFakeBed(t, true, func(k listKey) string { return padded(toolsIn(k)) }, 0)
 	shortTemp(t)
 	code, stdout, stderr := runMain(bed.args()...)
 	if code != 0 || stderr != "" {
@@ -692,7 +708,6 @@ var wantProperties = map[string][]string{
 	"clipboard":      {"op", "tab_id", "text"},
 	"console_read":   {"level", "max", "tab_id"},
 	"network_read":   {"id", "max", "tab_id"},
-	"record_gif":     {"op", "tab_id"},
 	"eval_js":        {"script", "tab_id"},
 }
 
@@ -703,14 +718,13 @@ var wantRequired = map[string][]string{
 	"clipboard":    {"op", "tab_id"},
 	"console_read": {"tab_id"},
 	"network_read": {"tab_id"},
-	"record_gif":   {"op", "tab_id"},
 	"eval_js":      {"script", "tab_id"},
 }
 
 // wantSwitch is the switch of each draft tool (D8, D17).
 var wantSwitch = map[string]string{
 	"file_upload": "", "downloads_list": "", "clipboard": "",
-	"console_read": "dev_tools", "network_read": "dev_tools", "record_gif": "dev_tools", "eval_js": "eval_js",
+	"console_read": "dev_tools", "network_read": "dev_tools", "eval_js": "eval_js",
 }
 
 // draftTools are the tools of the drafts file, sorted: the keys of wantProperties.

@@ -17,6 +17,7 @@ import {
   onClientGone,
   onClientUpdate,
   onDaemonHello,
+  registerCallEnd,
   registerChecks,
   registerControl,
   registerTool,
@@ -68,6 +69,7 @@ import {
   withdrawClient,
 } from "./prompt_router.js";
 import { registerKind } from "./prompts.js";
+import { dropRecording, frameAtEnd, moveRecording, recordingsGone, teardownRecordings } from "./recording.js";
 import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
@@ -83,6 +85,7 @@ import { handOver } from "./tools/handOver.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
+import { recordGif } from "./tools/recordGif.js";
 import { screenshot } from "./tools/screenshot.js";
 import { secretSite } from "./tools/secretSite.js";
 import { browserStatus } from "./tools/status.js";
@@ -102,6 +105,7 @@ registerTool("read_page", readPage);
 registerTool("find", find);
 registerTool("act", act);
 registerTool("form_fill", formFill);
+registerTool("record_gif", recordGif);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
@@ -111,6 +115,8 @@ registerControl("bind_prompt", handleBindPrompt);
 // The mode of the injection detector of the daemon (spec 17.4, Injection, modes, categories).
 registerControl("set_tab_mode", handleSetTabMode);
 registerChecks(runChecks);
+// The frame of a recording at the end of each call on its tab (spec 17.5, record_gif; D26).
+registerCallEnd(frameAtEnd);
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
 registerKind("download", DOWNLOAD_KIND);
@@ -154,6 +160,9 @@ onTeardown(syncRules);
 // The signals of a download name the tabs of the old sets (spec 17.4, Downloads). The held
 // downloads and their prompts stay (A22, A31).
 onTeardown(forgetDownloads);
+// A teardown ends each recording with no file, for both reasons (spec 17.5, record_gif, item 5;
+// AM63).
+onTeardown(teardownRecordings);
 onDaemonHello(({ client, lists }) => setClientLists(client, lists));
 onBlocksChange(syncRules);
 // The block entries of the blocked categories and category_state follow each change of the
@@ -165,13 +174,17 @@ onClientGone(endClientHandovers);
 onClientGone(dropClientLists);
 // After withdrawClient: a download prompt of the client stays for the person, with `exited`.
 onClientGone(downloadsGone);
-// A tab that leaves its set ends its waiters and its handover, and a replaced tab moves
-// them and the notification (plan R17).
+// After dropClient, which takes the tab set first: the recordings of the client id go, by the id.
+onClientGone(recordingsGone);
+// A tab that leaves its set ends its waiters, its handover, and its recording, and a replaced tab
+// moves them and the notification (plan R17, AM47).
 onTabDropped(dropTabWaiters);
 onTabDropped(dropTabHandover);
+onTabDropped(dropRecording);
 onTabReplaced(moveWaiters);
 onTabReplaced(moveHandoverTab);
 onTabReplaced(moveDownloads);
+onTabReplaced(moveRecording);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);

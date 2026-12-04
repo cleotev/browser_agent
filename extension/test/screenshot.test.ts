@@ -15,6 +15,7 @@ import {
   type FakeChrome,
   FIRST_ATTACH,
   flush,
+  metrics,
   openBlank,
   readFixture,
   request,
@@ -34,14 +35,6 @@ const PNG: string = FIXTURE.result.data;
 
 function noAnswer(what: string) {
   return { code: "cdp_error", message: `Chrome gave no ${what} for the screenshot.`, fix: RETRY_FIX, source: "builtin" };
-}
-
-function metrics(width: number, height: number, dpr: number, pageX = 0, pageY = 0) {
-  const zoom = { offsetX: 0, offsetY: 0, scale: 1, zoom: 1 };
-  return {
-    cssVisualViewport: { ...zoom, pageX, pageY, clientWidth: width, clientHeight: height },
-    visualViewport: { ...zoom, pageX, pageY, clientWidth: width * dpr, clientHeight: height * dpr },
-  };
 }
 
 function setView(chrome: FakeChrome, view: unknown) {

@@ -145,17 +145,17 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 14 tools with screenshots on, and 13 with them off
-// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs
-// in its own subtest, because each needs its own root.
+// TestMCPInitializeAndList: 16 tools with every setting on, and 14 with screenshots
+// and dev_tools off (spec 17.3, Screenshots, spec 17.4, Requests and results, and D8).
+// Each daemon runs in its own subtest, because each needs its own root.
 func TestMCPInitializeAndList(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		settings config.Settings
 		want     []string
 	}{
-		{"screenshots on", allOn, allTools},
-		{"screenshots off", settingsWithLaunch(), toolsWithout("screenshot")},
+		{"every setting on", allOn, allTools},
+		{"screenshots and dev_tools off", settingsWithLaunch(), toolsWithout("screenshot", "record_gif")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})

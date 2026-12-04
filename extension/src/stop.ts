@@ -10,6 +10,7 @@ import { stopDownloads } from "./downloads.js";
 import { stopHandovers } from "./handover.js";
 import { releaseAll } from "./input.js";
 import { stopPrompts } from "./prompt_router.js";
+import { stopRecordings } from "./recording.js";
 import type { StopMessage } from "./store.js";
 import { STOP_COMMAND, clearStopped, isStopped, setShortcut, setStopped, shortcutOf } from "./store.js";
 
@@ -51,7 +52,8 @@ function settled(sends: Promise<void>[], limitMs: number): Promise<void> {
 // slow prompt step cannot hold this chain. A handover ends with no event, and its tab stays
 // open (spec 17.4, Hand over and CAPTCHA, item 5; UC44). The answer `stopped` of each
 // download prompt cancels its item, and stopDownloads then ends a held download whose prompt
-// is gone, so no held download is left (D15).
+// is gone, so no held download is left (D15). Each recording ends with no file after the abort,
+// so a capture that ends later writes nothing (spec 17.5, record_gif, item 5).
 async function stopStep(): Promise<void> {
   await setStopped(Date.now()).catch(console.error);
   const released = releaseAll(sendRaw);
@@ -59,6 +61,7 @@ async function stopStep(): Promise<void> {
   stopPrompts().catch(console.error);
   stopDownloads().catch(console.error);
   stopHandovers().catch(console.error);
+  stopRecordings().catch(console.error);
   await settled(released, RELEASE_LIMIT_MS);
   await detachAll("stop");
   await setTitle(RESUME_TITLE);

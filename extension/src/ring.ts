@@ -2,17 +2,22 @@
 // never the path, the query, or the args.
 
 import type { CallEvent, ToolCall } from "./dispatch.js";
-import type { ActAction, ProtocolError, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
+import type { ProtocolError, RecordGifArgs, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
 import { ACT_ACTIONS } from "./proto.js";
 import type { PromptOutcome } from "./prompts.js";
-import type { CallEntry, Clients } from "./store.js";
+import type { CallAction, CallEntry, Clients } from "./store.js";
 import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 
 export const RING_SIZE = 200;
 
-// The ring keeps only a listed action, so a panel cell never shows other text.
-function actionOf({ tool, args }: ToolCall): ActAction | undefined {
-  return tool === "act" ? ACT_ACTIONS.find((listed) => listed === args.action) : undefined;
+const RECORD_OPS: readonly RecordGifArgs["op"][] = ["start", "stop"];
+
+// The ring keeps only a listed action, so a panel cell never shows other text: the action of an
+// act, and the op of a record_gif, for the tool cell "record_gif start" (plan 8.2, C2).
+function actionOf({ tool, args }: ToolCall): CallAction | undefined {
+  if (tool === "act") return ACT_ACTIONS.find((listed) => listed === args.action);
+  if (tool === "record_gif") return RECORD_OPS.find((op) => op === args.op);
+  return undefined;
 }
 
 // The form of a key name of the secrets file (spec 17.4, Secrets, item 15; D55), as the daemon
@@ -26,7 +31,7 @@ const isKeyName = (field: unknown): field is string => typeof field === "string"
 // secret fields in field order, joined with ", ", for the row `form_fill` with the site cell
 // "127.0.0.1:8371 · Username, Password", and none with no secret field (plan 8.2, C2; AM3). An
 // entry never holds `secret`, a `value`, or an `option`.
-function fieldOf(call: ToolCall, action: ActAction | undefined): string | undefined {
+function fieldOf(call: ToolCall, action: CallAction | undefined): string | undefined {
   const { field, fields } = call.args;
   if (call.tool === "form_fill") {
     const keys = (Array.isArray(fields) ? fields : []).map((item: unknown) => (item as { field?: unknown } | null)?.field).filter(isKeyName);

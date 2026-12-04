@@ -52,6 +52,17 @@ export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, fl
 // Chrome's text for a message to a gone frame session (devtools_session.cc).
 export const SESSION_GONE_TEXT = "Session with given id not found.";
 
+// An answer of Page.getLayoutMetrics, hand-written from the CDP docs (spec 17.3, Screenshots):
+// `cssVisualViewport` in CSS pixels and the deprecated `visualViewport` in device pixels, so the
+// ratio of the two widths is the dpr. screenshot.test.ts and record_gif.test.ts use it.
+export function metrics(width: number, height: number, dpr: number, pageX = 0, pageY = 0) {
+  const zoom = { offsetX: 0, offsetY: 0, scale: 1, zoom: 1 };
+  return {
+    cssVisualViewport: { ...zoom, pageX, pageY, clientWidth: width, clientHeight: height },
+    visualViewport: { ...zoom, pageX, pageY, clientWidth: width * dpr, clientHeight: height * dpr },
+  };
+}
+
 // A refusal of chrome.tabs.group in a window (D20). The text is from general knowledge;
 // I10 saw no refusal.
 export const GROUP_REFUSED = "Grouping is not supported by tabs in this window.";
@@ -1350,6 +1361,7 @@ export type Modules = {
   promptRouter: any;
   prompts: any;
   quiet: any;
+  recording: any; // recording.js (#415)
   replace: any;
   ring: any;
   rules: any;
@@ -1409,9 +1421,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "recording", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);

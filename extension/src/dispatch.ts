@@ -181,8 +181,15 @@ interface OpenRequest {
   decidedAt?: number;
 }
 
+// The end of a call whose handler ran (spec 17.5, record_gif, items 1 and 3; D26): a frame of a
+// recording, before the answer goes. It gives undefined for a call that takes no frame, so such a
+// call waits for nothing. worker.ts registers it, so this module does not import the recording,
+// which imports it.
+export type CallEndHook = (call: ToolCall) => Promise<void> | undefined;
+
 const tools = new Map<string, ToolHandler>();
 let checks: Checks | null = null;
+let callEnd: CallEndHook | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
 const helloHooks: HelloHook[] = [];
@@ -204,6 +211,17 @@ export function registerTool(name: string, handler: ToolHandler): void {
 
 export function registerChecks(run: Checks): void {
   checks = run;
+}
+
+export function registerCallEnd(hook: CallEndHook): void {
+  callEnd = hook;
+}
+
+// True while the call has no answer. A recording writes nothing for a call after it ended (spec
+// 17.5, record_gif; AM47). The flight is taken at once also for an answer that settles later, as
+// the one of a dialog, so this is false from then on.
+export function callOpen(call: ToolCall): boolean {
+  return openRequests.get(call)?.flight.finished() === false;
 }
 
 export function registerControl(name: Exclude<ControlName, "ping">, handler: ControlHandler): void {
@@ -473,6 +491,27 @@ function noChecksError(): ProtocolError {
   return { code: "cdp_error", message: "no checks are registered", fix: RETRY_FIX, source: "builtin" };
 }
 
+// The end hook of a call whose flight is open, or undefined. A hook that throws is logged and
+// changes nothing.
+function endOf(call: ToolCall, flight: Flight): Promise<void> | undefined {
+  if (callEnd === null || flight.finished()) return undefined;
+  try {
+    return callEnd(call);
+  } catch (thrown) {
+    console.error(thrown);
+    return undefined;
+  }
+}
+
+// After a hook that sent commands, an answer that carries its own cdp list gets a new copy, so
+// the commands of the capture are on the response and on the audit end line (spec 17.5,
+// record_gif, item 3; AM48). An answer with no list gets call.cdp in withSentCdp.
+async function withEndCommands(call: ToolCall, answer: Answer, ending: Promise<void>): Promise<Answer> {
+  const sent = call.cdp.length;
+  await ending.catch(console.error);
+  return call.cdp.length === sent || answer.cdp === undefined ? answer : { ...answer, cdp: [...call.cdp] };
+}
+
 async function runTool(
   call: ToolCall,
   tabId: number | null,
@@ -498,7 +537,18 @@ async function runTool(
       });
       return;
     }
-    flight.finish(await handler(call));
+    // A handler that throws, also with an AskError, has an end too. The end hook runs before
+    // finish, because finish takes a promise at once, and the hook would then find the call
+    // ended. A call that takes no frame waits for nothing more.
+    let answer: Answer;
+    try {
+      answer = await handler(call);
+    } catch (thrown) {
+      answer = thrownAnswer(thrown);
+    }
+    const ending = endOf(call, flight);
+    if (ending !== undefined) answer = await withEndCommands(call, answer, ending);
+    flight.finish(answer);
   } catch (thrown) {
     flight.finish(thrownAnswer(thrown));
   }

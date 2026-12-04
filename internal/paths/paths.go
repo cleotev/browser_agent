@@ -114,6 +114,10 @@ func PairingPath() (string, error) { return child(StateDir, "pairing.json") }
 // of Home.
 func PairingLockPath() (string, error) { return child(StateDir, "pairing.lock") }
 
+// RecordingsDir returns the folder of the GIF files of record_gif (spec 17.5,
+// record_gif; D27). It returns the error of Home.
+func RecordingsDir() (string, error) { return child(StateDir, "recordings") }
+
 // LocalStatePath returns Chrome's Local State file. It returns the error of Home.
 func LocalStatePath() (string, error) { return child(chromeDataDir, "Local State") }
 

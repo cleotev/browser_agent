@@ -21,12 +21,12 @@ import (
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
 var allTools = []string{"act", "browser_launch", "browser_status", "find", "form_fill", "hand_over", "navigate", "page_text",
-	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
+	"read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "network_read", "record_gif"}
+var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "network_read"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -80,10 +80,11 @@ func TestToolNames(t *testing.T) {
 // action but type_secret, and callTab for both steps of type_secret:
 // TestTypeSecretBlockedTab proves it. The form_fill override uses callTabInner for
 // each secret_site step and callTab for its request: TestFormFillBlockedTab proves it.
+// The record_gif override uses forward for both ops: TestRecordGIFBlockedTab proves it.
 func TestTabToolsUseForward(t *testing.T) {
 	for _, def := range toolTable {
 		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
-		if hasTab && toolOverrides[def.name] != nil && def.name != "act" && def.name != toolFormFill {
+		if hasTab && toolOverrides[def.name] != nil && def.name != "act" && def.name != toolFormFill && def.name != toolRecordGIF {
 			t.Errorf("%s has a tab_id and an override: the override must use callTab, and this test must then change", def.name)
 		}
 	}
@@ -183,21 +184,24 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 	}
 }
 
-// TestBuildToolsSettings is spec 17.3 (Screenshots) and the launch switch of M1:
-// 15 tools with both on, 14 with one off, and 13 with both off.
+// TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, and
+// dev_tools (D8): 16 tools with the three on, 15 with one off, 14 with two off, and 13
+// with the three off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
-		launch, screenshots bool
-		want                []string
+		launch, screenshots, devTools bool
+		want                          []string
 	}{
-		{true, true, allTools},
-		{true, false, toolsWithout("screenshot")},
-		{false, true, toolsWithout("browser_launch")},
-		{false, false, toolsWithout("browser_launch", "screenshot")},
+		{true, true, true, allTools},
+		{true, false, true, toolsWithout("screenshot")},
+		{false, true, true, toolsWithout("browser_launch")},
+		{false, false, true, toolsWithout("browser_launch", "screenshot")},
+		{true, true, false, toolsWithout("record_gif")},
+		{false, false, false, toolsWithout("browser_launch", "screenshot", "record_gif")},
 	} {
-		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots})))
+		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots, DevTools: tt.devTools})))
 		if !slices.Equal(got, tt.want) {
-			t.Errorf("launch %v, screenshots %v: tools = %v, want %v", tt.launch, tt.screenshots, got, tt.want)
+			t.Errorf("launch %v, screenshots %v, dev_tools %v: tools = %v, want %v", tt.launch, tt.screenshots, tt.devTools, got, tt.want)
 		}
 	}
 }
@@ -321,6 +325,13 @@ func TestFormFillEqualsDraft(t *testing.T) {
 	if !ok {
 		t.Fatal("the default list has no form_fill")
 	}
+	wantDraft(t, def, draftFormFill)
+}
+
+// wantDraft fails the test unless the name, description, and input schema of def equal
+// the tool object draft.
+func wantDraft(t *testing.T, def *toolDef, draft string) {
+	t.Helper()
 	raw, err := proto.EncodeValue(map[string]any{"name": def.name, "description": def.desc, "inputSchema": def.schema})
 	if err != nil {
 		t.Fatal(err)
@@ -329,10 +340,28 @@ func TestFormFillEqualsDraft(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(draftFormFill), &want); err != nil {
+	if err := json.Unmarshal([]byte(draft), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("form_fill = %s\nwant the draft %s", raw, draftFormFill)
+		t.Errorf("%s = %s\nwant the draft %s", def.name, raw, draft)
 	}
+}
+
+// draftRecordGIF is the tool object of the draft record_gif of #398, word for word as
+// test/investigate/drafts.json had it before #415 removed it (AM42, AM64).
+const draftRecordGIF = `{"description":"Record a GIF, one frame for each call. stop saves it and returns the path.","inputSchema":{"additionalProperties":false,"properties":{"op":{"description":"start or stop.","enum":["start","stop"],"type":"string"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id","op"],"type":"object"},"name":"record_gif"}`
+
+// TestRecordGIFEqualsDraft: with dev_tools on, the list has record_gif, and its name,
+// description, and input schema equal the draft. The default list has no record_gif
+// (D8).
+func TestRecordGIFEqualsDraft(t *testing.T) {
+	if _, ok := buildTools(config.Settings{})[toolRecordGIF]; ok {
+		t.Error("the default list has record_gif")
+	}
+	def, ok := buildTools(config.Settings{DevTools: true})[toolRecordGIF]
+	if !ok {
+		t.Fatal("the list with dev_tools has no record_gif")
+	}
+	wantDraft(t, def, draftRecordGIF)
 }

@@ -47,8 +47,9 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
-  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session, with no reader and no writer
-  // here. #407 writes download_log, #406 page_scripts, #414 network_tabs, #415 recording_tabs.
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #407 writes download_log, #406
+  // page_scripts, and #414 network_tabs, with no reader and no writer here yet. #415 writes
+  // recording_tabs (recording.ts), and the panel reads it.
   downloadLog: "download_log",
   pageScripts: "page_scripts",
   networkTabs: "network_tabs",
@@ -82,6 +83,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
   STORAGE_KEYS.tabSafety, // The alerts of a handover (#254) and of an injection mode (#262).
   STORAGE_KEYS.categoryState, // The block "Categories" (#262).
+  STORAGE_KEYS.recordingTabs, // The rows "Recording" of the client block (#415, AM43).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -167,17 +169,21 @@ export function labelOk(label: string): boolean {
   return length >= 1 && length <= LABEL_MAX;
 }
 
-// `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
-// `type_secret` and never its value (plan 6.2, V), or the key names of the secret fields of a
-// `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry still holds no args. A call
-// that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds the
-// prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
+// The action of an act (spec 17.3, UI state C1), or the op of a record_gif, for the tool cell
+// "record_gif start" (plan 8.2, C2). read and write are the ops of clipboard (#416, AM17).
+export type CallAction = ActAction | "start" | "stop" | "read" | "write";
+
+// `action` is only on an act and a record_gif (spec 17.3, UI state C1; plan 8.2, C2). `field` is
+// the key name of a `type_secret` and never its value (plan 6.2, V), or the key names of the
+// secret fields of a `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry still holds no
+// args. A call that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds
+// the prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
-  action?: ActAction;
+  action?: CallAction;
   field?: string;
   // file_upload only: the file name, 80 characters at most, for the site cell (plan 8.2, C2;
   // AM25). #404 writes it.
@@ -370,7 +376,8 @@ export interface HeldDownload {
   event?: true;
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
-// The value types of the M4 keys (spec 17.5, AM7, AM10). No code reads or writes them here.
+// The value types of the M4 keys (spec 17.5, AM7, AM10). Only recording_tabs has a reader and a
+// writer here (#415).
 // tab_id and at stay in the store only: #407 writes them (the tab of the source signal, and
 // Date.now() at the hold) and reads them to drop the entries of a gone tab; the page entry
 // (DownloadEntry) has neither.
@@ -422,12 +429,12 @@ interface SessionItems {
   [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
   [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
   [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
+  [STORAGE_KEYS.recordingTabs]: RecordingTabs; // recording.ts writes it, the panel reads it (#415).
   // M4 (spec 17.5, AM7, AM10), by the string value, because no code reads or writes them here.
   // The tool issue that adds the reader moves its entry to the computed form of the key.
   download_log: DownloadLog; // #407.
   page_scripts: PageScripts; // #406.
   network_tabs: NetworkTabs; // #414.
-  recording_tabs: RecordingTabs; // #415.
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
