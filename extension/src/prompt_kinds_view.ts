@@ -131,7 +131,7 @@ export function renderSitePrompt(
 // action clipboard_read is a clipboard read (Q6); a paste chord is a key, so it keeps Q4. The
 // action file_upload with `file_name` (Q5) names the file with no quotes. The click of a
 // file_upload control that a rule such as `pattern` matches asks with the action file_upload
-// and the name of the control and no `file_name`, so it keeps the form of a click.
+// and the name of the control and no `file_name`, so it reads as the click that it is.
 function actionText({ client_name, site, action, name, key, target, file_name }: ProtectedView): string {
   const wants = `${client_name} wants to`;
   if (action === "clipboard_read") return `${wants} read the clipboard on ${site}.`;
@@ -139,7 +139,7 @@ function actionText({ client_name, site, action, name, key, target, file_name }:
   if ((action === "navigate" || action === "tab_open") && target !== undefined) {
     return `${wants} open ${target}.`;
   }
-  const verb = key !== undefined ? `press ${key}` : action;
+  const verb = key !== undefined ? `press ${key}` : action === "file_upload" ? "click" : action;
   if (name === undefined || name === "") return `${wants} ${verb} on ${site}.`;
   // The word before the name: "press Enter on", "type into", "click".
   const link = key !== undefined ? " on" : action === "type" ? " into" : "";

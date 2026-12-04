@@ -210,6 +210,8 @@ test("Q the first text has a form for each action, with and with no name", () =>
     text({ action: "file_upload", file_name: "note.txt" }),
     "Claude Code wants to upload note.txt to shop.example.",
   );
+  // The protected step on the control of a file_upload has no file_name: a click (#404).
+  assert.equal(text({ action: "file_upload", name: "Delete file" }), 'Claude Code wants to click "Delete file" on shop.example.');
 });
 
 test("Q each rule has its reason line, and each source its source line", () => {
