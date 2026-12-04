@@ -75,7 +75,7 @@
      {"kind": "call", "client": "a", "tool": "network_read", "args": {"tab_id": "$tab_id"}, "as": "first",
       "expect": {"has": {"page": {"requests": []}, "result": {"listening": true}}}},
      {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
-      "expect": {"has": {"page": {"title": "LBA m4 network"}}}},
+      "expect": {"has": {"page": {"title": "LBA m4 network", "items": [{"role": "button", "name": "Load data"}]}}}},
      {"kind": "save", "name": "load", "from": "read", "path": "page.items.0.ref"},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$load"}, "as": "click",
       "expect": {"has": {"result": {"ok": true}}}},
