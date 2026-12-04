@@ -32,6 +32,9 @@ interface ClientView {
   dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   leftGroup: number | null; // The last tab that left the group of the client (#227).
+  // One row "Network" for each listening tab of the client, by tab id (board X; spec 17.5, Copy,
+  // item 2; #414).
+  listening: number[];
   // One row "Recording" for each recording tab of the client, with its frame count (board X;
   // spec 17.5, Copy, item 2; #415).
   recordings: { tab: number; frames: number }[];
@@ -81,17 +84,20 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     tab_safety: safety = {},
     category_state: categoryState = {},
     recording_tabs: recordingTabs = {},
+    network_tabs: networkTabs = {},
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
   const dialogsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in dialogTabs ? [markTitle(tabId, dialogTabs[tabId])] : []));
-  // An integer key comes in ascending order, so the rows go by tab id.
+  // An integer key comes in ascending order, so the rows of both go by tab id.
   const recordingsOf = (id: string): ClientView["recordings"] =>
     Object.entries(recordingTabs).flatMap(([tab, { client, frames }]) =>
       client === id ? [{ tab: Number(tab), frames }] : [],
     );
+  const listeningOf = (id: string): number[] =>
+    Object.entries(networkTabs).flatMap(([tab, client]) => (client === id ? [Number(tab)] : []));
   const live = liveIds(clients, gone);
   const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
@@ -113,6 +119,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
       dialogs: dialogsOf(id),
       popups: hostsOf(id),
       leftGroup: leftGroup[id] ?? null,
+      listening: listeningOf(id),
       recordings: recordingsOf(id),
       exited: !isLive(id),
     })),
@@ -136,7 +143,14 @@ function recordingText(tab: number, frames: number): string {
   return `Tab ${tab} · ${frames} ${frames === 1 ? "frame" : "frames"}`;
 }
 
-// The rows "Recording" go where spec 17.5, Copy, item 2 (board X) puts them.
+// The value of a row "Network": the tab that listens (spec 17.5, Copy, item 2). The dot is U+00B7
+// with a space on each side, as in recordingText.
+function networkText(tab: number): string {
+  return `Tab ${tab} · listening`;
+}
+
+// The rows "Network" and then "Recording" go where spec 17.5, Copy, item 2 (board X) puts them:
+// after the rows "Tabs", "Dialog open", and "Popup", and before the row "Note" (#414, #415).
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
@@ -151,6 +165,7 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     termRow(doc, "Tabs", String(client.tabs)),
     ...client.dialogs.map((title) => termRow(doc, "Dialog open", title)),
     ...client.popups.map((host) => termRow(doc, "Popup", host)),
+    ...client.listening.map((tab) => termRow(doc, "Network", networkText(tab))),
     ...client.recordings.map(({ tab, frames }) => termRow(doc, "Recording", recordingText(tab, frames))),
     ...(client.leftGroup === null ? [] : [termRow(doc, "Note", leftGroupNote(client.leftGroup))]),
   );

@@ -21,12 +21,13 @@ import (
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
 var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "find", "form_fill", "hand_over",
-	"navigate", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
+	"navigate", "network_read", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open",
+	"wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "console_read", "eval_js", "file_upload", "network_read"}
+var contractOnly = []string{"secret_site", "console_read", "eval_js", "file_upload"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -185,8 +186,8 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, and
-// dev_tools (D8): 18 tools with the three on, 17 with one off, 16 with two off, and 15
-// with the three off.
+// dev_tools (D8): 19 tools with the three on, 18 with screenshots or launch off, 17 with
+// both off or with dev_tools off, and 15 with the three off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
 		launch, screenshots, devTools bool
@@ -196,8 +197,8 @@ func TestBuildToolsSettings(t *testing.T) {
 		{true, false, true, toolsWithout("screenshot")},
 		{false, true, true, toolsWithout("browser_launch")},
 		{false, false, true, toolsWithout("browser_launch", "screenshot")},
-		{true, true, false, toolsWithout("record_gif")},
-		{false, false, false, toolsWithout("browser_launch", "screenshot", "record_gif")},
+		{true, true, false, toolsWithout("record_gif", "network_read")},
+		{false, false, false, toolsWithout("browser_launch", "screenshot", "record_gif", "network_read")},
 	} {
 		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots, DevTools: tt.devTools})))
 		if !slices.Equal(got, tt.want) {
@@ -392,4 +393,22 @@ func TestDownloadsListEqualsDraft(t *testing.T) {
 		t.Fatal("the default list has no downloads_list")
 	}
 	wantDraft(t, def, draftDownloadsList)
+}
+
+// draftNetworkRead is the tool object of the draft network_read of #398, word for word as
+// test/investigate/drafts.json had it before #414 removed it (AM42).
+const draftNetworkRead = `{"description":"List the requests of a page, or the headers of one id. The first call starts the list. Load the page again or act, then call again.","inputSchema":{"additionalProperties":false,"properties":{"id":{"description":"From the list.","maxLength":200,"minLength":1,"type":"string"},"max":{"description":"Default 20.","maximum":100,"minimum":1,"type":"integer"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id"],"type":"object"},"name":"network_read"}`
+
+// TestNetworkReadEqualsDraft: with dev_tools on, the list has network_read, and its name,
+// description, and input schema equal the draft. The default list has no network_read
+// (D8).
+func TestNetworkReadEqualsDraft(t *testing.T) {
+	if _, ok := buildTools(config.Settings{})["network_read"]; ok {
+		t.Error("the default list has network_read")
+	}
+	def, ok := buildTools(config.Settings{DevTools: true})["network_read"]
+	if !ok {
+		t.Fatal("the list with dev_tools has no network_read")
+	}
+	wantDraft(t, def, draftNetworkRead)
 }

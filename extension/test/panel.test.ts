@@ -278,7 +278,8 @@ test("#223 each marked tab of a live client renders one Dialog open row with its
 // Board X of #415 (spec 17.5, Copy, item 2): one row "Recording" for each recording tab of a
 // client, with "Tab <id> · <n> frames" and "1 frame" for one. The dot is U+00B7 with a space on
 // each side. The rows come after Tabs, Dialog open, and Popup, and the Note stays the last row.
-// The row "Network" of #414 comes after them (X2); this tree has no such row.
+// The row "Network" of #414 comes before them (X2); this tree has no such row, and the X2 test
+// below has both.
 const recordingRow = (tab: number, frames: string) => `Tab ${tab} · ${frames}`;
 
 test("X1 X3 each recording tab of a client renders one Recording row with Tab <id> · <n> frames after Popup and before Note, 1 frame for one, in the block of its client only, and the row follows recording_tabs", async (t) => {
@@ -330,6 +331,60 @@ test("X1 X3 each recording tab of a client renders one Recording row with Tab <i
   await flush();
   assert.equal(find(doc.body, "dt", "Recording"), undefined, "X3: no row");
   assert.ok(find(doc.body, "dd", "hermes"), "the block stays");
+});
+
+// Board X of #414 (spec 17.5, Copy, item 2; AM43): one row "Network" for each listening tab of a
+// client, with "Tab <id> · listening", by tab id, from network_tabs. The rows come before the rows
+// "Recording", and the Note stays the last row.
+const networkRow = (tab: number) => `Tab ${tab} · listening`;
+
+test("X2 X3 each listening tab of a client renders one Network row with Tab <id> · listening after Tabs, Dialog open, and Popup and before Recording and Note, in the block of its client only, the row follows network_tabs, and an empty key leaves no row", async (t) => {
+  const { chrome, doc } = await panelWith(t, {
+    clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
+    tab_sets: { [CLIENT]: [12, 13, 15], [OTHER_CLIENT]: [14] },
+    dialog_tabs: { 13: "LBA dialog" },
+    popups: { 15: "127.0.0.1:8765" },
+    left_group: { [CLIENT]: 16 },
+    network_tabs: { 13: CLIENT, 12: CLIENT, 14: OTHER_CLIENT },
+    recording_tabs: { 12: { client: CLIENT, frames: 3, skipped: 0 } },
+  });
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block)), [
+    ["Client", "codex", "Path", "/bin/codex", "Browser", "not recorded", "Tabs", "1", "Network", networkRow(14)],
+    [
+      "Client",
+      "hermes",
+      "Path",
+      "/bin/hermes",
+      "Browser",
+      "Work",
+      "Tabs",
+      "3",
+      "Dialog open",
+      "LBA dialog",
+      "Popup",
+      "127.0.0.1:8765",
+      "Network",
+      networkRow(12),
+      "Network",
+      networkRow(13),
+      "Recording",
+      recordingRow(12, "3 frames"),
+      "Note",
+      "Tab 16 left the group: no agent call opened it.",
+    ],
+  ]);
+  const hermes = () => clientBlocks(doc.body)[1];
+  assert.equal(rowOf(hermes(), "Network").tag, "div", "one dl > div row");
+
+  await chrome.storage.session.set({ network_tabs: { 13: CLIENT } });
+  await flush();
+  assert.deepEqual(textsOf(rowOf(hermes(), "Network")), ["Network", networkRow(13)], "X2 follows the key");
+  assert.equal(findAll(doc.body, "dt").filter((term) => term.textContent === "Network").length, 1);
+
+  await chrome.storage.session.set({ network_tabs: {} });
+  await flush();
+  assert.equal(find(doc.body, "dt", "Network"), undefined, "X3: no row");
+  assert.deepEqual(textsOf(rowOf(hermes(), "Recording")), ["Recording", recordingRow(12, "3 frames")], "the row Recording stays");
 });
 
 test("#223 an exited client renders no Dialog open row, and a live client renders its own", async (t) => {

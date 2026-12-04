@@ -3,7 +3,8 @@
 // good as far as a running call knows, so a call that saw one never attaches again
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 // Each attach turns on Page and auto-attach, and one router takes the events of the
-// tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
+// tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP). The Network events go
+// to the hooks of network.ts, the list of network_read (#414).
 
 import {
   ToolError,
@@ -56,6 +57,10 @@ const ATTACH_COMMANDS: ReadonlyArray<readonly [string, object | undefined]> = [
 export type CdpDomain = "Runtime" | "Log" | "Network";
 
 export interface CdpSession {
+  // Attaches the tab with the mark rule of each tool, and refuses an ended call or a cut tab,
+  // with no command of its own. With `sessionId`, a frame session that the tab no longer has
+  // gives stale_ref.
+  ready(tabId: number, sessionId?: string): Promise<void>;
   // With `sessionId`, the command goes to that frame session of the tab.
   send<R = Record<string, unknown>>(
     tabId: number,
@@ -87,6 +92,22 @@ export interface WillBegin {
   tabUrl?: string;
 }
 export type WillBeginHook = (event: WillBegin) => void;
+
+// A Network event of a tab with a link (spec 17.5, network_read; #414): the tab, the state of its
+// link, the method and the params of the event, and the frame session that sent it, absent for
+// the top session. network.ts builds its list from it.
+export interface NetworkEvent {
+  tabId: number;
+  state: TabState;
+  method: string;
+  params: Record<string, unknown>;
+  sessionId?: string;
+}
+export type NetworkHook = (event: NetworkEvent) => void;
+
+// A new frame session of a tab with a link, after the commands of its attach went out (#414,
+// INV J5): network.ts turns Network on in it while the tab has a list.
+export type FrameSessionHook = (frame: { tabId: number; sessionId: string }) => void;
 
 // A first command that Chrome refused, with its method for the error label.
 class AttachFailure {
@@ -141,6 +162,8 @@ function holderKey(tabId: number, domain: CdpDomain, sessionId?: string): string
 
 const resetHooks: ResetHook[] = [];
 const willBeginHooks: WillBeginHook[] = [];
+const networkHooks: NetworkHook[] = [];
+const frameHooks: FrameSessionHook[] = [];
 
 function cut(tabId: number): void {
   cutAt.set(tabId, ++detaches);
@@ -185,6 +208,16 @@ export function onResetTab(hook: ResetHook): void {
 // downloads.ts joins the event to its DownloadItem (#260).
 export function onDownloadWillBegin(hook: WillBeginHook): void {
   willBeginHooks.push(hook);
+}
+
+// network.ts keeps the list of network_read from these events (#414).
+export function onNetworkEvent(hook: NetworkHook): void {
+  networkHooks.push(hook);
+}
+
+// network.ts turns Network on in a frame session that attaches while the tab has a list (#414).
+export function onFrameSession(hook: FrameSessionHook): void {
+  frameHooks.push(hook);
 }
 
 // A tab that has a link or is attaching. An agent tab with none (after Cancel on the debugger
@@ -393,7 +426,7 @@ async function domainOffFor(call: ToolCall, tabId: number, domain: CdpDomain, se
 }
 
 // `ready` attaches, and refuses a tab with a mark (spec 17.3, Dialogs, items 7 and 9).
-function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promise<void> } {
+function sessionFor(call: ToolCall): CdpSession {
   const since = arrivals.get(call) ?? detaches;
   const refuseEnded = (): void => {
     if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
@@ -555,6 +588,27 @@ export async function domainOff(tabId: number, domain: CdpDomain, sessionId?: st
   await rawDisable(current.get(tabId), tabId, domain, sessionId);
 }
 
+// A domain on with no call, the counterpart of domainOff: Network of network_read in a frame
+// session that attaches while the tab has a list (spec 17.5, network_read, item 1; INV J5; #414).
+// As for the commands of an attach (turnOn), it goes into the list of the call that last sent on
+// the tab if that call has no answer yet, and a tab with no link, a session that the tab no
+// longer has, and a domain that is on get nothing. The enable goes into the on set when it goes
+// out, and not after its reply as in send, so a send of a call in that session meanwhile sends
+// no second one (18.1, rule 3). A failure takes it out again and needs no other handling: the
+// session or the frame ended, and the domain with it.
+export async function domainOn(tabId: number, domain: CdpDomain, params?: object, sessionId?: string): Promise<void> {
+  const method = `${domain}.enable`;
+  const on = enabledIn(tabId, sessionId);
+  if (!links.has(tabId) || on === undefined || on.has(method)) return;
+  on.add(method);
+  listFor(current.get(tabId), method);
+  try {
+    await command(tabId, method, params, sessionId);
+  } catch {
+    on.delete(method);
+  }
+}
+
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do
 // not say, the listener then ignores it.
 export async function detachTab(tabId: number): Promise<void> {
@@ -654,6 +708,8 @@ function frameAttached(
   state.frames.set(targetId, { url: text(info.url), parentId, sessionId });
   // A session that goes away meanwhile refuses, and its detach event drops it.
   turnOn(tabId, sessionId, session.on).catch(() => {});
+  // In the same turn, so the commands of a hook come after the two of the attach (#414).
+  for (const hook of frameHooks) runHook(hook, { tabId, sessionId });
 }
 
 // The url of the root of a frame session has two writers: this event, from the session
@@ -792,6 +848,15 @@ export function handleEvent(
       return;
     case "Page.downloadWillBegin":
       downloadWillBegin(tabId, state, given);
+      return;
+    // The events of the list of network_read, which network.ts keeps (#414). It drops the event
+    // of a tab with no list.
+    case "Network.requestWillBeSent":
+    case "Network.requestWillBeSentExtraInfo":
+    case "Network.responseReceived":
+    case "Network.responseReceivedExtraInfo":
+    case "Network.loadingFailed":
+      for (const hook of networkHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
       return;
   }
 }
