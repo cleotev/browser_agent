@@ -120,10 +120,12 @@ function withReason(show: Record<string, unknown>, mode: ModeReason | null): Rec
 
 // The action of a prompt: the `action` of an act, type_secret for secret_site, whose act runs on
 // the same grant (A2), and form_fill for a secret_site step of a form_fill, which carries the list
-// `form_fill` and shares the grant of the form_fill request (AM41), else the tool, as `navigate`
-// for a link_click and `form_fill` for a form_fill.
+// `form_fill` and shares the grant of the form_fill request (AM41), click for a file_upload, whose
+// one protected step is the click of its control (its file prompt has its own show, Q5), else the
+// tool, as `navigate` for a link_click and `form_fill` for a form_fill.
 function actionOf(call: ToolCall): string {
   if (call.tool === "secret_site") return Array.isArray(call.args.form_fill) ? "form_fill" : "type_secret";
+  if (call.tool === "file_upload") return "click";
   return call.tool === "act" ? text(call.args.action) : call.tool;
 }
 

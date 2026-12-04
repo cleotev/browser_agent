@@ -29,7 +29,7 @@ var uploadGrant = proto.Grant{Kind: proto.PromptProtected, Rules: []string{proto
 func uploadOpts() daemonOpts { return daemonOpts{settings: config.Settings{QuietMS: 1500}} }
 
 // uploadHome makes a test home with docs/note.txt and makes the path check of file_upload
-// use it (D-A). Call it before the daemon starts, so its restore runs after the stop of the
+// use it (uploads.SetHomeForTest). Call it before the daemon starts, so its restore runs after the stop of the
 // daemon. It returns the home and the resolved path of the file.
 func uploadHome(t *testing.T) (home, resolved string) {
 	t.Helper()

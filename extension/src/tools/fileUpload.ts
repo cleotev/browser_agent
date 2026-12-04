@@ -68,18 +68,19 @@ async function setFiles(session: CdpSession, call: ToolCall, tabId: number, node
 function chooserOf(call: ToolCall, tabId: number): { opened: Promise<NodeRef | null>; remove: () => void } {
   const limit = Math.min(CHOOSER_MS, callTimeLeft(call) - CHOOSER_MARGIN_MS);
   if (limit <= 0) throw new ToolError(timeoutError("tool", call.tool));
-  let remove = (): void => {};
-  const opened = new Promise<NodeRef | null>((resolve) => {
-    const off = onFileChooser((event) => {
-      if (event.tabId === tabId) resolve({ backendNodeId: event.backendNodeId, ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }) });
-    });
-    const timer = setTimeout(() => resolve(null), limit);
-    remove = () => {
+  let resolve!: (node: NodeRef | null) => void;
+  const opened = new Promise<NodeRef | null>((done) => (resolve = done));
+  const off = onFileChooser((event) => {
+    if (event.tabId === tabId) resolve({ backendNodeId: event.backendNodeId, ...(event.sessionId === undefined ? {} : { sessionId: event.sessionId }) });
+  });
+  const timer = setTimeout(() => resolve(null), limit);
+  return {
+    opened,
+    remove: () => {
       off();
       clearTimeout(timer);
-    };
-  });
-  return { opened, remove };
+    },
+  };
 }
 
 // A control (D23): the click of act with each check, the chooser, and the file to its node, which
@@ -99,7 +100,7 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
 }
 
 // The daemon sends tab_id, ref, path (resolved), shown, size, and quiet_ms. The input path has no
-// aim and no protected step (D-N): it sends no input event, and the prompt file_upload is the word
+// aim and no protected step: it sends no input event, and the prompt file_upload is the word
 // of the person for that file. The control path runs the click of act with each check, inside the
 // intercept in the session of the control.
 export const fileUpload: ToolHandler = (call) =>

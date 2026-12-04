@@ -275,7 +275,7 @@ test("Chain #404 a request with only {tab_id, ref, path, shown, size, quiet_ms} 
   assert.ok(done.cdp.includes(DESCRIBE) && done.cdp.includes(SET_FILES));
 });
 
-// --- The control path (spec 17.5, file_upload, item 4; D23, D-K)
+// --- The control path (spec 17.5, file_upload, item 4; D23)
 
 test("a ref of a button: after the allow the focus goes on, then the intercept, the aim, the click, DOM.setFileInputFiles to the node of the chooser event, and the intercept off before the quiet wait, the focus off, and the response", async (t) => {
   const run = await bootUpload(t);
@@ -340,7 +340,7 @@ test("no chooser event in 2 s: at 1,999 ms after the click no answer, at 2,000 m
   assert.deepEqual(named(run, SET_FILES), []);
 });
 
-test("D-L the chooser wait ends 1 s before the call limit: a click at 27,500 ms gives bad_args at 29,000 ms, not timeout, and with 1 s left at the aim the call ends with timeout before any mouse event, with the intercept off", async (t) => {
+test("the chooser wait ends 1 s before the call limit: a click at 27,500 ms gives bad_args at 29,000 ms, not timeout, and with 1 s left at the aim the call ends with timeout before any mouse event, with the intercept off", async (t) => {
   const run = await bootUpload(t);
   const { "Choose file": choose } = await read(run);
 
@@ -482,7 +482,7 @@ test("a ref that is not in the stored tree gives stale_ref, and a disabled input
   assert.deepEqual(logged(run).slice(after), [], "no command after the second read");
 });
 
-test("D-K a button in the frame s1 gets the intercept on and off in s1, the chooser of s1, and DOM.setFileInputFiles in s1, and nothing of the intercept goes to the top session; an input in s1 gets DOM.setFileInputFiles in s1", async (t) => {
+test("a button in the frame s1 gets the intercept on and off in s1, the chooser of s1, and DOM.setFileInputFiles in s1, and nothing of the intercept goes to the top session; an input in s1 gets DOM.setFileInputFiles in s1", async (t) => {
   const run = await bootUpload(t);
   await attachFrame(run);
   run.opener = { sessionId: "s1", backend: 62 };
