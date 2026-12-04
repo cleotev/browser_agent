@@ -31,6 +31,11 @@ const (
 
 	clipboardMessage = "LBA has no clipboard."
 	clipboardFix     = "Do not copy or paste. Use act with action type, or type_secret for a secret."
+
+	clipReadFix  = "clipboard read takes tab_id."
+	clipWriteFix = "clipboard write takes tab_id and text (1 to 10000 characters)."
+	clipTextBad  = "text must be a string of 1 to 10000 characters"
+	clipTextFix  = "Set text to a string of 1 to 10000 characters."
 )
 
 // variantCase is one call that the variant rule refuses, with its exact texts.
@@ -39,7 +44,8 @@ type variantCase struct {
 }
 
 // variantCases are the cells of the action table (spec 17.3): a missing target, two
-// targets, a missing field, and an unused field for each row, and the until rows.
+// targets, a missing field, and an unused field for each row, the until rows, and the
+// op rows of clipboard (spec 17.5, clipboard, items 1 and 2).
 // A cell that does not apply to a row is in TestActionTableRefusals. The rows of
 // type_secret and until user_done are in m22Cases. args leave out tab_id, which each
 // call adds.
@@ -74,6 +80,11 @@ var variantCases = func() []variantCase {
 		{"until ref no value", "wait_for", `"until":"ref"`, "until ref needs value", untilRef},
 		{"until ref selector", "wait_for", `"until":"ref","value":"button.buy"`, "value must be a ref such as e5 from read_page or find", refFix},
 		{"until idle value", "wait_for", `"until":"idle","value":"x"`, "until idle does not use value", idleFix},
+		{"clipboard read with text", "clipboard", `"op":"read","text":"a"`, "read does not use text", clipReadFix},
+		{"clipboard write no text", "clipboard", `"op":"write"`, "write needs text", clipWriteFix},
+		{"clipboard write empty text", "clipboard", `"op":"write","text":""`, clipTextBad, clipTextFix},
+		{"clipboard write long text", "clipboard", `"op":"write","text":"` + strings.Repeat("a", maxClipboardText+1) + `"`, clipTextBad, clipTextFix},
+		{"clipboard read unknown field", "clipboard", `"op":"read","x":1`, `unknown field "x"`, `Remove "x". ` + clipReadFix},
 	}
 	for _, action := range []string{"click", "double_click", "right_click", "hover"} {
 		fix := strings.Replace(clickFix, "click", action, 1)
@@ -180,6 +191,16 @@ func TestWaitForUntilRefusals(t *testing.T) {
 	}
 }
 
+// TestClipboardOpForms keeps the good forms of op, with text at both bounds. Its
+// refusals are rows of variantCases, which TestActionTableRefusals runs.
+func TestClipboardOpForms(t *testing.T) {
+	for _, body := range []string{`"op":"read"`, `"op":"write","text":"a"`, `"op":"write","text":"` + strings.Repeat("a", maxClipboardText) + `"`} {
+		if _, refusal := checkArgs(toolNamed(t, "clipboard"), json.RawMessage(callArgs(body))); refusal != nil {
+			t.Errorf("%.40s: %v", body, refusal)
+		}
+	}
+}
+
 // TestVariantFixNamesItsFields: the fix of each row names, as whole words, the fields
 // of the row and the common fields, apart from the selector, and no other field of
 // the tool. Only the note of type_secret is left out, because it says "the key name",
@@ -188,7 +209,7 @@ func TestWaitForUntilRefusals(t *testing.T) {
 func TestVariantFixNamesItsFields(t *testing.T) {
 	word := regexp.MustCompile(`[a-z_0-9]+`)
 	note := regexp.MustCompile(`\(the key name[^)]*\)`)
-	for _, vt := range []*variantTable{&actVariants, &untilVariants} {
+	for _, vt := range []*variantTable{&actVariants, &untilVariants, &clipboardVariants} {
 		def := toolNamed(t, vt.tool)
 		for i := range vt.rows {
 			row := &vt.rows[i]
@@ -213,7 +234,7 @@ func TestVariantFixNamesItsFields(t *testing.T) {
 
 // TestVariantRowsMatchFields keeps each variant table on the fields of its tool.
 func TestVariantRowsMatchFields(t *testing.T) {
-	for _, vt := range []*variantTable{&actVariants, &untilVariants} {
+	for _, vt := range []*variantTable{&actVariants, &untilVariants, &clipboardVariants} {
 		def := toolNamed(t, vt.tool)
 		if def.variants != vt {
 			t.Errorf("%s does not use its table", vt.tool)
@@ -246,6 +267,9 @@ func TestVariantRowsMatchFields(t *testing.T) {
 	}
 	if want := []string{"text", "ref", "idle", "user_done"}; !slices.Equal(untilVariants.values(), want) {
 		t.Errorf("until = %v, want %v", untilVariants.values(), want)
+	}
+	if want := []string{"read", "write"}; !slices.Equal(clipboardVariants.values(), want) {
+		t.Errorf("clipboard ops = %v, want %v", clipboardVariants.values(), want)
 	}
 }
 

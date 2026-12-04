@@ -209,6 +209,17 @@ var toolTable = []toolDef{
 			{name: "reason", kind: kindText, required: true, low: 1, high: 200, desc: "What the user must do."},
 		},
 	},
+	{
+		name:     "clipboard",
+		desc:     "Write text to the clipboard, or read it. A read asks the user first.",
+		variants: &clipboardVariants,
+		fields: []field{
+			tabIDField,
+			{name: "op", kind: kindEnum, required: true, words: clipboardVariants.values(), desc: "read or write.", log: true},
+			// text has no log, so the audit log masks it (plan D15).
+			{name: "text", kind: kindText, low: 1, high: maxClipboardText, desc: "write: the text."},
+		},
+	},
 	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 

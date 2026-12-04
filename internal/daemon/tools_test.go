@@ -20,13 +20,13 @@ import (
 
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "find", "form_fill", "hand_over", "navigate", "page_text",
-	"read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
+var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "find", "form_fill", "hand_over", "navigate",
+	"page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "network_read"}
+var contractOnly = []string{"secret_site", "console_read", "downloads_list", "eval_js", "file_upload", "network_read"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -185,7 +185,7 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, and
-// dev_tools (D8): 16 tools with the three on, 15 with one off, 14 with two off, and 13
+// dev_tools (D8): 17 tools with the three on, 16 with one off, 15 with two off, and 14
 // with the three off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
@@ -364,4 +364,18 @@ func TestRecordGIFEqualsDraft(t *testing.T) {
 		t.Fatal("the list with dev_tools has no record_gif")
 	}
 	wantDraft(t, def, draftRecordGIF)
+}
+
+// draftClipboard is the tool object of the draft clipboard of #398, word for word as
+// test/investigate/drafts.json had it before #416 removed it (AM42, AM64).
+const draftClipboard = `{"description":"Write text to the clipboard, or read it. A read asks the user first.","inputSchema":{"additionalProperties":false,"properties":{"op":{"description":"read or write.","enum":["read","write"],"type":"string"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"},"text":{"description":"write: the text.","maxLength":10000,"minLength":1,"type":"string"}},"required":["tab_id","op"],"type":"object"},"name":"clipboard"}`
+
+// TestClipboardEqualsDraft: the default list has clipboard, and its name, description,
+// and input schema equal the draft (D8, AM42, AM64).
+func TestClipboardEqualsDraft(t *testing.T) {
+	def, ok := buildTools(config.Settings{})["clipboard"]
+	if !ok {
+		t.Fatal("the default list has no clipboard")
+	}
+	wantDraft(t, def, draftClipboard)
 }

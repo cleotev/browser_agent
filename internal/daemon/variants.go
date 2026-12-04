@@ -39,10 +39,12 @@ type variantTable struct {
 }
 
 // maxActText and maxWaitValue are the character limits of act text and wait_for
-// value (spec 17.3, Tool inputs). The field rows and the row fixes both use them.
+// value (spec 17.3, Tool inputs), and maxClipboardText of clipboard text (spec 17.5,
+// clipboard, item 1). The field rows and the row fixes both use them.
 const (
-	maxActText   = 10_000
-	maxWaitValue = 200
+	maxActText       = 10_000
+	maxWaitValue     = 200
+	maxClipboardText = 10_000
 )
 
 // refOrPoint is the target of most actions.
@@ -122,6 +124,21 @@ var untilVariants = variantTable{
 		{values: []string{"ref"}, required: []string{"value"}, rule: valueIsRef, takes: "tab_id, value (a ref such as e5), and optional timeout_ms"},
 		{values: []string{"idle"}, takes: "tab_id and optional timeout_ms"},
 		{values: []string{"user_done"}, takes: "tab_id and optional timeout_ms"},
+	},
+}
+
+// clipboardVariants is the op rule of clipboard (spec 17.5, clipboard, items 1 and 2;
+// AM64). op is in common, as action is for actVariants, because unused refuses each
+// key that is not in common or in the fields of the row. The rows are in the order
+// of the draft enum, read then write, so values() equals it. No fix names op: the
+// selector is no field of a row (TestVariantFixNamesItsFields).
+var clipboardVariants = variantTable{
+	tool:     "clipboard",
+	selector: "op",
+	common:   []string{"tab_id", "op"},
+	rows: []variantRow{
+		{values: []string{"read"}, takes: "tab_id"},
+		{values: []string{"write"}, required: []string{"text"}, takes: "tab_id and text (1 to " + strconv.Itoa(maxClipboardText) + " characters)"},
 	},
 }
 
