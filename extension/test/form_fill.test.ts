@@ -366,6 +366,27 @@ test("UC2 a covered field gets covered, and the next field runs", async (t) => {
   assert.equal(run.fields.get(33), "Hi");
 });
 
+test("UC2 a CDP command of a field that Chrome refuses gives cdp_error for that field, and the next field runs", async (t) => {
+  const run = await bootFill(t);
+  await read(run);
+  run.chrome.debugger.failMethod("DOM.focus", "Input refused"); // The focus of the first field.
+
+  const response = await fill(run, [
+    { ref: "e2", value: "Ada" },
+    { ref: "e6", value: "Hi" },
+  ]);
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  validateResult("form_fill", response.result);
+  const [first, second] = response.result.result.fields;
+  assert.deepEqual(Object.keys(first).sort(), ["error", "index", "ok", "ref"]);
+  assert.equal(first.ok, false);
+  assert.equal(first.error.code, "cdp_error");
+  assert.deepEqual(second, okEntry(1, "e6"));
+  assert.equal(run.fields.get(30), "old");
+  assert.equal(run.fields.get(33), "Hi");
+});
+
 test("AM2 AM64 each field fails: ok true with three errors, and each entry has exactly index, ref, ok, and error, and error has exactly code and message", async (t) => {
   const run = await bootFill(t);
   await read(run);

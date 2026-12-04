@@ -62,8 +62,10 @@ interface LiveField {
 
 // The errors that belong to one field (spec 17.5, form_fill, item 6): the ref and its frame, the
 // node, the checks of type, select, and type_secret, the aim, both site keys, the attempt count,
-// and the not-chosen check. Each other error, an AskError, and a dialog end the call or the fill.
-const FIELD_CODES: ReadonlySet<string> = new Set(["stale_ref", "covered", "bad_args", "use_type_secret", "secret_site_mismatch", "secret_attempts"]);
+// the not-chosen check, and a CDP command of the field that Chrome refused (cdp_error), so the
+// fields before it keep their outcome and the next field runs. Each other error, an AskError, and
+// a dialog end the call or the fill.
+const FIELD_CODES: ReadonlySet<string> = new Set(["stale_ref", "covered", "bad_args", "use_type_secret", "secret_site_mismatch", "secret_attempts", "cdp_error"]);
 
 // The fields of the request, as the daemon sends them (the schema args_form_fill).
 function fieldsOf(call: ToolCall): RequestField[] {

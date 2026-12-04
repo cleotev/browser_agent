@@ -299,15 +299,17 @@ export async function pressText(session: CdpSession, tabId: number, value: strin
 // table, with Shift for an upper-case letter or a shifted symbol, and Input.insertText
 // for each other character. Text over LONG_TEXT code points goes in one insertText. With
 // `insertNewlines` (form_fill), "\n" and "\r" go in through Input.insertText too, so no Enter
-// key goes out and nothing submits (spec 17.5, form_fill, item 5; AM24). act type keeps Enter.
+// key goes out and nothing submits (spec 17.5, form_fill, item 5; AM24). A "\r\n" pair is one
+// line break there, as the value of a textarea holds it, so it goes in as one "\n" and not as
+// two inserts. act type keeps Enter.
 export async function typeText(
   session: CdpSession,
   tabId: number,
   value: string,
   { insertNewlines = false }: { insertNewlines?: boolean } = {},
 ): Promise<void> {
-  const chars = [...value];
-  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: value });
+  const chars = [...(insertNewlines ? value.replaceAll("\r\n", "\n") : value)];
+  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: chars.join("") });
   for (const char of chars) {
     const found = insertNewlines && (char === "\n" || char === "\r") ? undefined : CHARS.get(char);
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });
