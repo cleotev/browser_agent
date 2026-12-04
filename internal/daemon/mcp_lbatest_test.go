@@ -109,6 +109,20 @@ func (f *fakeHost) nextTool(t *testing.T, tool string) proto.Envelope {
 	return req
 }
 
+// nextToolArgs reads the next request for tool and fails unless its args are exactly want,
+// with no inner, as the daemon forwards the args of a P1 tool as the client gave them.
+func (f *fakeHost) nextToolArgs(t *testing.T, tool, want string) proto.Envelope {
+	t.Helper()
+	req := f.nextTool(t, tool)
+	if req.Inner != nil {
+		t.Errorf("the %s request has inner: %+v", tool, req)
+	}
+	if string(req.Args) != want {
+		t.Errorf("args = %s, want %s", req.Args, want)
+	}
+	return req
+}
+
 // answer reads the next request for tool and gives it an empty good answer.
 func (f *fakeHost) answer(t *testing.T, tool string) { f.ok(t, f.nextTool(t, tool).ID) }
 
@@ -145,7 +159,7 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 20 tools with every setting on, and 16 with screenshots,
+// TestMCPInitializeAndList: 21 tools with every setting on, and 16 with screenshots,
 // dev_tools, and eval_js off (spec 17.3, Screenshots, spec 17.4, Requests and results,
 // and D8, D17).
 // Each daemon runs in its own subtest, because each needs its own root.
@@ -157,7 +171,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 	}{
 		{"every setting on", allOn, allTools},
 		{"screenshots, dev_tools, and eval_js off", settingsWithLaunch(),
-			toolsWithout("screenshot", "record_gif", "network_read", "eval_js")},
+			toolsWithout("screenshot", "record_gif", "network_read", "console_read", "eval_js")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})

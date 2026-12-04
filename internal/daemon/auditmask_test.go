@@ -167,6 +167,7 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"clipboard", `{"op":"read","tab_id":12}`, `{"op":"read","tab_id":12}`},
 		{"downloads_list", `{"max":5}`, `{"max":5}`},
 		{"network_read", `{"id":"1000.12","max":5,"tab_id":12}`, `{"id":"***","max":5,"tab_id":12}`},
+		{"console_read", `{"level":"error","max":20,"tab_id":12}`, `{"level":"error","max":20,"tab_id":12}`},
 		{"eval_js", `{"script":"document.title","tab_id":12}`, `{"script":"***","tab_id":12}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
@@ -261,9 +262,9 @@ func TestLogAllowList(t *testing.T) {
 	}
 	slices.Sort(rows)
 	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] clipboard:[tab_id op] " +
-		"downloads_list:[max] eval_js:[tab_id] find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] network_read:[tab_id max] " +
-		"page_text:[tab_id max_chars] read_page:[tab_id filter max_items] record_gif:[tab_id op] screenshot:[tab_id max_width] tab_add:[] " +
-		"tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
+		"console_read:[tab_id level max] downloads_list:[max] eval_js:[tab_id] find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] " +
+		"navigate:[tab_id url] network_read:[tab_id max] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] record_gif:[tab_id op] " +
+		"screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

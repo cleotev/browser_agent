@@ -17,20 +17,6 @@ const (
 	clipReadArgs  = `{"tab_id":12,"op":"read"}`
 )
 
-// nextClipboard reads the clipboard request and fails unless its args are exactly want,
-// with no inner.
-func (f *fakeHost) nextClipboard(t *testing.T, want string) proto.Envelope {
-	t.Helper()
-	req := f.nextTool(t, "clipboard")
-	if req.Inner != nil {
-		t.Errorf("the clipboard request has inner: %+v", req)
-	}
-	if string(req.Args) != want {
-		t.Errorf("args = %s, want %s", req.Args, want)
-	}
-	return req
-}
-
 // TestChainClipboardWriteReachesHost is the hop test of the ## Chain of issue 416, daemon
 // side: an MCP write passes the op rule and reaches the host as one clipboard request
 // with exactly op, tab_id, and text (AM64). Its answer gives the header and ok, the start
@@ -39,7 +25,7 @@ func TestChainClipboardWriteReachesHost(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "clipboard", clipWriteArgs)
-	req := f.nextClipboard(t, `{"op":"write","tab_id":12,"text":"lba-clip-test"}`)
+	req := f.nextToolArgs(t, "clipboard", `{"op":"write","tab_id":12,"text":"lba-clip-test"}`)
 	cdp := []string{"Runtime.evaluate"}
 	f.sendInnerCDP(t, req.ID, string(fixtureFile(t, "results", "clipboard_write.json")), cdp)
 	block := mcpBlock(t, ch)
@@ -70,14 +56,14 @@ func TestChainClipboardReadPromptThenAllow(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
 	ch := mcpSend(t.Context(), cs, "clipboard", clipReadArgs)
-	first := f.nextClipboard(t, `{"op":"read","tab_id":12}`)
+	first := f.nextToolArgs(t, "clipboard", `{"op":"read","tab_id":12}`)
 	grant := proto.Grant{Kind: proto.PromptProtected, Rules: []string{proto.RuleClipboardRead}, Source: proto.SourceBuiltin, Site: "127.0.0.1:8765"}
 	f.sendPrompt(t, first.ID, "p1", grant)
 	time.Sleep(promptQuiet)
 	h.wantNoLines(t, f)
 
 	f.promptResult(t, "p1", proto.AnswerAllow, nil)
-	second := f.nextClipboard(t, `{"op":"read","tab_id":12}`)
+	second := f.nextToolArgs(t, "clipboard", `{"op":"read","tab_id":12}`)
 	if second.ID == first.ID {
 		t.Errorf("the second request has the id %s of the first", second.ID)
 	}
