@@ -1819,7 +1819,7 @@ The refusals. Before any program starts, also in a dry run, the runner checks th
 | 1 | no seed | A task with `answers` (the runner clicks no prompt), or a pair run of T25. The runner never runs `gaterun seed` or `uidrive`. |
 | 2 | no scratch variable | `LBA_TEST_ROOT`, `LBA_TEST_CHROME_HOME`, or `CFFIXED_USER_HOME` in the environment of `clientrun`, or named by the argv, env, `pass_env`, or a file of a client command. The runner never runs `scratch`. |
 | 3 | no tagged build | `go version -m <repo>/lba` fails or prints `-tags=lbatest`, or the program holds the name `LBA_TEST_CHROME_HOME`. |
-| 4 | no page outside the local test pages | The `page` of a task is not a clean relative path of a file under `test/pages/` (a path with `..`, an absolute path, and a path that `path.Clean` changes are refused; M3 allowed `test/pages/m3/t8/` only, and #423 widened it for gate step P), or the prompt does not open `$base/<page>`, or it names another URL (a `://`). `$base` is `http://127.0.0.1:8765`. |
+| 4 | no page outside the local test pages | The `page` of a task is not a clean relative path of a file under `test/pages/` (a path with `..`, an absolute path, and a path that `path.Clean` changes are refused; M3 allowed `test/pages/m3/t8/` only, and #423 widened it for gate step P), or the text of the page names a host other than `127.0.0.1` and `localhost` in a URL (`scheme://host`, or `//host` after a quote; some pages under `test/pages/` load scripts or frames of other hosts), or the prompt does not open `$base/<page>`, or it names another URL (a `://`). `$base` is `http://127.0.0.1:8765`. |
 | 5 | no secrets file | A task with `act:type_secret` or `type_secret` in `needs`. |
 | 6 | no change of the config | A task with `browser_launch` in `needs`. |
 

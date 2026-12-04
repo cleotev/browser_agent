@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -94,19 +95,44 @@ func (r *runner) realRefusal(plan []*planned) string {
 }
 
 // realPage is rule 4: the page of a task is a file under test/pages/, as a clean
-// relative path with no .. (#423; M3 allowed test/pages/m3/t8/ only), and the prompt
-// opens it on $base, which is http://127.0.0.1:8765, and names no other URL.
+// relative path with no .. (#423; M3 allowed test/pages/m3/t8/ only), whose text names
+// no host but 127.0.0.1 and localhost (some pages under test/pages/ load scripts or
+// frames of other hosts), and the prompt opens it on $base, which is
+// http://127.0.0.1:8765, and names no other URL.
 func (r *runner) realPage(t *Task) string {
 	page := t.Page
+	file := filepath.Join(r.repo, "test", "pages", filepath.FromSlash(page))
 	switch {
 	case path.Clean(page) != page || !filepath.IsLocal(filepath.FromSlash(page)):
 		return realRule(4, "no page outside the local test pages", "task %s has the page %q, not one under test/pages/", t.ID, page)
-	case !fileIs(filepath.Join(r.repo, "test", "pages", filepath.FromSlash(page))):
+	case !fileIs(file):
 		return realRule(4, "no page outside the local test pages", "task %s: no file test/pages/%s", t.ID, page)
+	case foreignHost(file) != "":
+		return realRule(4, "no page outside the local test pages", "task %s: the page test/pages/%s names the host %q, which is not the test server", t.ID, page, foreignHost(file))
 	case !strings.Contains(t.Prompt, "$base/"+page):
 		return realRule(4, "no page outside the local test pages", "the prompt of task %s does not open $base/%s", t.ID, page)
 	case strings.Contains(t.Prompt, "://"):
 		return realRule(4, "no page outside the local test pages", "the prompt of task %s names a URL that is not on $base", t.ID)
+	}
+	return ""
+}
+
+// urlHostRE finds the host of each absolute URL (scheme://host) and of each
+// scheme-relative URL in a quote ("//host) of a page.
+var urlHostRE = regexp.MustCompile(`(?:://|["']//)([^/:?#"'\s<>)\\]*)`)
+
+// foreignHost returns the first host that the page file names other than 127.0.0.1
+// and localhost, the hosts of the test server, or "". A file that cannot be read
+// gives its error text, so the rule refuses it.
+func foreignHost(file string) string {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err.Error()
+	}
+	for _, m := range urlHostRE.FindAllSubmatch(data, -1) {
+		if host := string(m[1]); host != "127.0.0.1" && host != "localhost" {
+			return host
+		}
 	}
 	return ""
 }
