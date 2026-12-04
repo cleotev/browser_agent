@@ -296,18 +296,18 @@ for (const [name, change, generation] of CHANGES) {
 // The same nodes in each read (spec 17.3, Quiet wait, decision of 2026-12-04): a button, a text
 // field, and an ignored node, by fixed backend ids. The focus is on the button unless `focus`
 // moves it to the field.
-type Same = { name?: string; value?: string; disabled?: boolean; focus?: "button" | "field"; hidden?: string };
+type Same = { name: string; value: string; disabled: boolean; focus: "button" | "field"; hidden: string };
+const SAME: Same = { name: "A", value: "x", disabled: false, focus: "button", hidden: "H" };
 
-function sameNodes({ name = "A", value = "x", disabled = false, focus = "button", hidden = "H" }: Same = {}): Shape {
-  const focused = [prop("focused", true)];
+function sameNodes({ name, value, disabled, focus, hidden }: Same): Shape {
   return root(
-    node("button", { name, backend: 11, props: [...(focus === "button" ? focused : []), ...(disabled ? [prop("disabled", true)] : [])] }),
-    node("textbox", { name: "Name", value, backend: 12, props: focus === "field" ? focused : [] }),
+    node("button", { name, backend: 11, props: [prop("focused", focus === "button"), prop("disabled", disabled)] }),
+    node("textbox", { name: "Name", value, backend: 12, props: [prop("focused", focus === "field")] }),
     node("generic", { name: hidden, backend: 13, ignored: true }),
   );
 }
 
-const SAME_NODES: [string, Same, boolean][] = [
+const SAME_NODES: [string, Partial<Same>, boolean][] = [
   ["a new name", { name: "B" }, true],
   ["a new value", { value: "y" }, true],
   ["a new state disabled", { disabled: true }, true],
@@ -317,19 +317,20 @@ const SAME_NODES: [string, Same, boolean][] = [
 
 for (const [name, after, changed] of SAME_NODES) {
   test(`the same nodes with ${name} give page_changed ${changed} and the same generation`, async (t) => {
-    const trees: Record<string, SessionTree> = { top: sameNodes() };
+    const want = { ...SAME, ...after };
+    const trees: Record<string, SessionTree> = { top: sameNodes(SAME) };
     const env = await bootQuiet(t, trees);
     await quietWait(env);
     const mark = env.mods.quiet.quietMark(TAB);
-    trees.top = sameNodes(after);
+    trees.top = sameNodes(want);
 
     const result = await quietWait(env, LIMIT, mark);
 
     assert.deepEqual(result, { pageChanged: changed, generation: 1 });
     const button = env.mods.tree.resolveRef(TAB, "e1");
-    assert.equal(button.name, after.name ?? "A", "the old ref gives the name of the last read");
-    assert.equal(button.state.includes("disabled"), after.disabled === true);
-    assert.equal(table(env).byRef.get("e2").value, after.value ?? "x");
+    assert.equal(button.name, want.name, "the old ref gives the name of the last read");
+    assert.equal(button.state.includes("disabled"), want.disabled);
+    assert.equal(table(env).byRef.get("e2").value, want.value);
   });
 }
 

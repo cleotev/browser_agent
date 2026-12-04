@@ -127,7 +127,7 @@ export interface NodesRead {
   events: number; // The frame event count before the read.
   url: string;
   count: number;
-  hash: number; // hashOf of the units: the names, values, and states (#521).
+  hash: number; // hashOf of the units: the roles, names, values, and states (#521).
   units: readonly UnitTree[];
 }
 
@@ -456,21 +456,26 @@ function mixText(hash: number, value: unknown): number {
   return mix(hash, 0);
 }
 
+// One bit for each state of HASH_STATES that the node has.
+function stateBits(node: AXNode): number {
+  let bits = 0;
+  for (let index = 0; index < HASH_STATES.length; index++) if (hasState(node, HASH_STATES[index])) bits |= 1 << index;
+  return bits;
+}
+
 // The hash of a read (spec 17.3, Quiet wait, decision of 2026-12-04): a 32-bit FNV-1a over the
 // role, the name, and the value of each node that is not ignored, in the order of the units and
-// of each reply, and one unit with a bit for each state of HASH_STATES. It reads only the
-// replies, so it sends nothing. The number stays in the worker: no result, log, or store has it.
+// of each reply, and one unit with its state bits. It reads only the replies, so it sends
+// nothing. The number stays in the memory of the worker, so no result or log has it.
 function hashOf(units: readonly UnitTree[]): number {
   let hash = FNV_OFFSET;
   for (const { nodes } of units) {
     for (const node of nodes) {
       if (node.ignored) continue;
-      hash = mixText(mixText(mixText(hash, node.role?.value), node.name?.value), node.value?.value);
-      let bits = 0;
-      HASH_STATES.forEach((state, index) => {
-        if (hasState(node, state)) bits |= 1 << index;
-      });
-      hash = mix(hash, bits);
+      hash = mixText(hash, node.role?.value);
+      hash = mixText(hash, node.name?.value);
+      hash = mixText(hash, node.value?.value);
+      hash = mix(hash, stateBits(node));
     }
   }
   return hash >>> 0;
@@ -481,7 +486,6 @@ function hashOf(units: readonly UnitTree[]): number {
 // none, the top read makes the link (as in screenshot), and the frames read after it.
 // The frame event count, the top loader id, and with a link the frame loader ids are
 // taken before the sends, so a navigation during the read leans toward stale_ref.
-// `hash` is hashOf of the units (#521).
 export async function readNodes(session: CdpSession, tabId: number): Promise<NodesRead> {
   const before = stateOf(tabId);
   const events = before?.frameEvents ?? 0;
