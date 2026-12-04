@@ -1390,7 +1390,7 @@ The evidence cell of a row that passed is `m22/<row id>/`. For a failed row it i
 
 ### The test
 
-`test/gate/gaterun/gaterun_test.go` has `TestWrongResultFailsTheRun`, the one test that spec 10.1, rule 4, gives the runner. It runs the live engine with no Chrome, on rows with `chrome: false`. Its `lba` is a shell wrapper around `test/fakeserver`.
+`test/gate/gaterun/gaterun_test.go` has `TestWrongResultFailsTheRun`, the one test that spec 10.1, rule 4, gives the runner. It runs the live engine with no Chrome, on rows with `chrome: false`, and it calls `axVerdict` directly for the check `ax`. Its `lba` is a shell wrapper around `test/fakeserver`.
 
 - A row with one call of the tool `echo` and the right `expect` gives exit 0 and `PASS ECHO`. With one wrong value in `expect` the run gives exit 1 and a `FAIL ECHO` line.
 - A row saves two times: the `ts` of an audit line, which comes in through `files`, and the `ms` of a tap line, which a `cmd` step adds to the server log. The second is 3,000 ms after the first. The check `within_ms` with `ms: 2000` fails the run, and with `ms: 4000` it passes.

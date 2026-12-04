@@ -325,7 +325,7 @@ func (rr *rowRun) checkBadge(k *CkBadge) error {
 	return nil
 }
 
-// checkAX reads the texts of one scope of the window. The list goes to step-<n>.ax.
+// checkAX reads the window, keeps the list in step-<n>.ax, and lets axVerdict judge it.
 func (rr *rowRun) checkAX(n int, k *CkAX) error {
 	u, err := rr.needUI()
 	if err != nil {

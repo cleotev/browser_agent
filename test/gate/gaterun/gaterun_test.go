@@ -63,9 +63,8 @@ const (
 // TestWrongResultFailsTheRun is the one test that spec 10.1, rule 4, gives the runner
 // (issue 242). It runs the live engine on rows with no Chrome: a row with the right
 // expect passes the run, and one wrong value fails it and names the row. The same
-// holds for the two saved times, which come in two units. It also gives the verdict
-// of the check ax a read with no panel and no extension window, and one with both
-// (#559).
+// holds for the two saved times, which come in two units. It also gives axVerdict a
+// read with no panel and no extension window, and one with both (#559).
 func TestWrongResultFailsTheRun(t *testing.T) {
 	// A row with chrome: false has no ax check, so these cases have no row.
 	bare, full := axtree.ParseDump(axBare), axtree.ParseDump(axFull)
