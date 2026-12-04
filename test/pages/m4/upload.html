@@ -43,6 +43,7 @@ var choose = document.getElementById("choose");
 var params = new URLSearchParams(location.search);
 var plain = params.get("plain") === "1";
 var two = params.get("two") === "1";
+var dead = params.get("dead") === "1";
 if (plain) {
   choose.hidden = true;
   file.hidden = false;
@@ -56,8 +57,12 @@ if (two) {
   second.hidden = true;
   form.appendChild(second);
 }
-window.addEventListener("load", function () { report("load", null, plain ? "plain" : two ? "two" : "button"); });
-choose.addEventListener("click", function () { file.click(); });
+var mode = (plain ? "plain" : two ? "two" : "button") + (dead ? "-dead" : "");
+window.addEventListener("load", function () { report("load", null, mode); });
+// With dead=1, Choose file opens no file chooser: a control whose click gives no chooser.
+if (!dead) {
+  choose.addEventListener("click", function () { file.click(); });
+}
 document.getElementById("send").addEventListener("click", function () {
   fetch("/upload?page=upload&ev=submit", {method: "POST", body: new FormData(form)});
 });
