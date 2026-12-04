@@ -1613,7 +1613,7 @@ No message and no fix names a file, a path, or a list (section 17, Refusal text)
 | `session` | `site_session` | site keys | Remove, a Chrome quit, the close of the last window of the profile (J8), a reload or an update of the extension |
 | `session` | `prompts` | the open prompts of each kind (it replaces the bind-only record) | the row "Open prompt" of **Teardown and failure** |
 | `session` | `grants` | the once grants and the kept declines, each with its end time | the rows "Grant" and "Kept decline" of **Teardown and failure** |
-| `session` | `tab_safety` | for each tab: the state, the mode, the sticky ids, the masked nodes (each with `password: true` when its node was an `<input type="password">` at a `type_secret`, PR for #309), and the handover, and `captcha_done` after Done on a CAPTCHA handover (PR for #257) | the rows of **Teardown and failure** |
+| `session` | `tab_safety` | for each tab: the state, the mode, the sticky ids, the masked nodes (each with `password: true` when its node was an `<input type="password">` at a `type_secret`, PR for #309), and the handover, and `captcha_done` after Done on a CAPTCHA handover (PR for #257), and `secret_in_page` after a `type_secret` in the document until the next commit of the top frame (17.5, **`eval_js`**, item 4; #544, AM80) | the rows of **Teardown and failure** |
 | `session` | `declined_targets` | the scheme, host, port, and path of each URL, with no query | a Chrome quit |
 | `session` | `secret_attempts` | the count for each site key | a Chrome quit |
 | `session` | `held_downloads` | by download id: the tab, the client, the prompt id, and `event` once `download_pending` went out (PR for #260) | the answer, Stop |
