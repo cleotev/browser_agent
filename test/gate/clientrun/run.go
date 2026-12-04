@@ -510,7 +510,7 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 	rs.ev.stoppedCalls, rs.ev.calls = stoppedCalls, counts.Calls
 	if rs.ev.hasModel && rs.ev.hasServed {
 		switch src := &l.served[0]; {
-		case src.Lookup != nil:
+		case isLookup(l.served):
 			if model, why := lookupServed(src, filepath.Join(rs.dir, "home")); why != "" {
 				rs.ev.servedErr = why
 			} else {

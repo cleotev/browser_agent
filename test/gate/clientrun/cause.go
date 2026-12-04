@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
@@ -20,7 +19,8 @@ import (
 
 // This file holds the cause of a failed run (plan 5.2, rule 2; CC4; #360), the void
 // tests that read only the files of a run folder (#470), and the verb cause, which
-// computes them again from a run folder. run and grid use the same functions.
+// computes them again from a run folder. run and grid use the same audit tests and
+// the same cause rule; their tests of a lookup source read the lookup that they make.
 
 // The causes of a record with result fail (plan 5.1).
 const (
@@ -104,10 +104,11 @@ func auditVoid(file string, timedOut bool) (reason, text string) {
 			continue
 		}
 		at := fmt.Sprintf("%s:%d end %s %s", filepath.Base(file), l.n, l.Tool, l.Code)
-		switch {
-		case slices.Contains(browserLost, proto.ErrorCode(l.Code)):
+		switch proto.ErrorCode(l.Code) {
+		case proto.CodeNoBrowser, proto.CodeExtensionMissing, proto.CodeExtensionAsleep:
 			return voidChromeFailed, at
-		case timedOut && gaveUp(&auditRec{End: l.End}):
+		}
+		if timedOut && gaveUp(&auditRec{End: l.End}) {
 			return voidPromptUnanswered, fmt.Sprintf("%s with rules %s, at the time limit", at, strings.Join(l.Rules, ","))
 		}
 		return "", ""
@@ -115,16 +116,15 @@ func auditVoid(file string, timedOut bool) (reason, text string) {
 	return "", ""
 }
 
-// browserLost are the codes of an end line for a browser that LBA cannot reach.
-var browserLost = []proto.ErrorCode{proto.CodeNoBrowser, proto.CodeExtensionMissing, proto.CodeExtensionAsleep}
-
 // fileVoid gives the void tests of the verb cause that read only the files of a run
 // folder and the tables (#470), in this order: (a) auditVoid with timed_out of the
 // record; (b) for a cell whose endpoint has a lookup source, a refusal line of
 // client.log by the refusal sources of the endpoint gives endpoint_failed, unless it
 // is a limit refusal after the served answer (model_served of the record); (c) a
 // record that is void with model_mismatch and has no served model, of such a cell,
-// gives lookup_failed: the verb makes no lookup, so it reads the record. It cannot see
+// gives lookup_failed: the verb makes no lookup, so it reads the record. A record of a
+// run before #470 has model_mismatch for a failed lookup; run and grid now write
+// lookup_failed or endpoint_failed, which (c) leaves to the record. It cannot see
 // the live tests that leave no file (a scratch Chrome that stopped, an answer that
 // failed). reason is "" when no test gives a void.
 func fileVoid(rec *Record, t *tables, dir string) (reason, text string) {
