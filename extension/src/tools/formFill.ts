@@ -12,8 +12,10 @@
 // checks of each field before any input (the field checks of type, select, and type_secret), then
 // the fill of each field in request order, each addressed by its backend node id. A text field
 // gets the aim, DOM.focus, a select-all, and the keys of the value, with a newline as text
-// (AM24). An option gets the keys of select, with no aim. A secret gets the fill of type_secret
-// with the select-all. The bodies are those of act (act.ts), so act and form_fill run one code.
+// (AM24), and with no newline in a single-line field (#550, AM82). An option gets the keys of
+// select, with no aim. A secret gets the fill of type_secret with the select-all: one
+// Input.insertText of the whole value (#546, AM81). The bodies are those of act (act.ts), so act
+// and form_fill run one code.
 // form_fill never presses Enter and never submits.
 //
 // The result is the act result with `fields`, one entry for each field of the request in its
@@ -31,6 +33,7 @@ import type { ErrorCode } from "../proto.js";
 import { runSteps } from "../quiet.js";
 import type { Secret } from "../secrets.js";
 import { checkSites, noSecretError, takeFieldSecrets } from "../secrets.js";
+import type { FieldKind } from "../tab_safety.js";
 import { generationOf } from "../tree.js";
 import type { ActBody, SecretMark, Target } from "./act.js";
 import { actResult, checkChosen, checkField, optionLabel, replaceText, secretCheck, secretFill, targetOf, typeOption } from "./act.js";
@@ -57,6 +60,7 @@ interface LiveField {
   secret?: Secret;
   label?: string;
   mark?: SecretMark;
+  kind?: FieldKind; // The kind of a value field, for the single-line rule (#550).
 }
 
 // The errors that belong to one field (spec 17.5, form_fill, item 6): the ref and its frame, the
@@ -105,7 +109,7 @@ async function checkOne(session: CdpSession, call: ToolCall, live: LiveField): P
   const { field, target } = live;
   if (field.option !== undefined) live.label = await optionLabel(session, call, target, field.option);
   else if (field.field !== undefined) live.mark = await secretCheck(session, call, target, target.node!, field.field);
-  else await checkField(session, call, target, target.node!, false);
+  else live.kind = (await checkField(session, call, target, target.node!, false)).kind;
 }
 
 // The input of a field after the checks of each field, by its backend node id.
@@ -118,7 +122,7 @@ async function fillOne(session: CdpSession, call: ToolCall, live: LiveField): Pr
     await secretFill(session, call, target, target.node!, live.secret!, live.mark!, { replace: true });
   } else {
     const { node } = await target.aim(session);
-    await replaceText(session, tabId, node, field.value ?? "");
+    await replaceText(session, tabId, node, field.value ?? "", live.kind!);
   }
 }
 

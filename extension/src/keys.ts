@@ -1,7 +1,8 @@
 // The key events of act type and key (spec 17.3, Type and key, items 4 and 5, D12 and
 // D14). One keyDown with `key`, `code`, `windowsVirtualKeyCode`, and `text`, then one
 // keyUp, from a US layout table. Every key event and insertText goes out on the top
-// session through `sendInput` (spec 17.3, Frames, and Dialogs, record item 10).
+// session through `sendInput` (spec 17.3, Frames, and Dialogs, record item 10). A secret
+// goes in as one insertText of the whole value, with no key event (insertWhole, #546).
 //
 // The layout rows come from the code rows of Puppeteer's USKeyboardLayout.ts
 // (packages/puppeteer-core/src/common/USKeyboardLayout.ts, main at e82d6560, fetched
@@ -329,6 +330,14 @@ export async function typeText(
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });
     else await pressKey(session, tabId, found.def, found.shift ? SHIFT : 0);
   }
+}
+
+// A whole text in one Input.insertText on the top session (#546, AM81): the page gets one input
+// event and no key event, so it never holds a part of the text. It is no key press, so it sets no
+// time of the type-ahead pause (spec 17.3, Select, the record of #199, item 1). An empty text sends
+// nothing, as for typeText.
+export async function insertWhole(session: CdpSession, tabId: number, text: string): Promise<void> {
+  if (text !== "") await sendInput(session, tabId, INSERT_METHOD, { text });
 }
 
 // The select-all of a form_fill field before its text, so the field ends with only its value
