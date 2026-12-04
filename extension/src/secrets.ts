@@ -5,6 +5,7 @@
 // of type_secret and of form_fill: takeSecret and takeFieldSecrets take it out of the args before
 // any other step, and no store, prompt, grant, log line, error, or response holds it.
 
+import { tabGone } from "./cdp_errors.js";
 import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
 import { ToolError, objectOf } from "./dispatch.js";
@@ -13,7 +14,6 @@ import type { ProtocolError } from "./proto.js";
 import { siteKey } from "./site_key.js";
 import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession, getTabs, safetyWithDefaults } from "./store.js";
-import { liveTabs } from "./tab_read.js";
 import type { FieldKind } from "./tab_safety.js";
 import { masksAll, safetyEntries, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
@@ -195,16 +195,18 @@ function holdsSecret(tabId: number, entry: TabSafety): boolean {
 // is the site of the secret (checkSites). The calls of two tabs run at the same time (tabChains),
 // so a type_secret on another tab can end between the two checks of the handler: each check reads
 // the entries, the set, and the tabs again and keeps no copy. It reads the tabs only when another
-// tab of the set holds a secret. liveTabs skips a tab that is gone at the read, whose entry and set
-// place go at onRemoved; "No tab with id" is the only known failure of that read.
+// tab of the set holds a secret. It skips a tab that is gone at the read ("No tab with id"), whose
+// entry and set place go at onRemoved; any other failure of that read refuses (the safe side).
 export async function checkScript(client: string, tabId: number): Promise<void> {
   const [entries, tabs] = await Promise.all([safetyEntries(), getTabs(client)]);
   const holds = (id: number) => holdsSecret(id, safetyWithDefaults(entries[id]));
   if (holds(tabId)) throw new ToolError(scriptSecretError());
   const others = tabs.filter((id) => id !== tabId && holds(id));
   if (others.length === 0) return;
-  const [site, live] = await Promise.all([topSite(tabId), liveTabs(others)]);
-  if (live.some(({ tab }) => site === null || siteKey(tab.url ?? "") === site)) throw new ToolError(scriptSecretError());
+  const [site, reads] = await Promise.all([topSite(tabId), Promise.allSettled(others.map((id) => chrome.tabs.get(id)))]);
+  const reaches = (read: PromiseSettledResult<chrome.tabs.Tab>) =>
+    read.status === "fulfilled" ? site === null || siteKey(read.value.url ?? "") === site : !tabGone(read.reason);
+  if (reads.some(reaches)) throw new ToolError(scriptSecretError());
 }
 
 // A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
