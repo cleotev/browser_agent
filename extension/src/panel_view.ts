@@ -194,8 +194,12 @@ function toolCell(entry: CallEntry): string {
 
 // The site cell of a `type_secret` row names the key too, as "example.com · Password"
 // (plan section 6, state V2), and the one of a `form_fill` row the key of each secret field, as
-// "127.0.0.1:8371 · Username, Password" (plan 8.2, C2; AM3). The row keeps its five cells.
+// "127.0.0.1:8371 · Username, Password" (plan 8.2, C2; AM3), and the one of a file_upload row the
+// file name, as "127.0.0.1:8765 · note.txt" (plan 8.2, C2; AM25). A file_upload row that has no
+// site yet, while it waits on its prompt or after a decline, shows the file name alone. The row
+// keeps its five cells.
 function siteCell(entry: CallEntry): string {
+  if (entry.file !== undefined) return [entry.site, entry.file].filter((part) => part !== "").join(" · ");
   return entry.field === undefined || entry.field === "" ? entry.site : `${entry.site} · ${entry.field}`;
 }
 

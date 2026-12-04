@@ -675,6 +675,33 @@ test("C2 a clipboard row shows clipboard read or clipboard write in the tool cel
   assert.deepEqual(tools.map((cell) => cell.getAttribute("title")), ["clipboard read", "clipboard read", "clipboard write"]);
 });
 
+// Plan 8.2, state C2 (AM25; #404; spec 17.5, Copy, item 4): the tool cell of a file_upload row has
+// no op word, and its site cell names the file, as "127.0.0.1:8765 · note.txt". A row with no
+// site yet, while it waits on its prompt or after a decline, shows the file name alone.
+test("C2 a file_upload row shows the tool cell file_upload and the site cell 127.0.0.1:8765 · note.txt, and the file name alone while it has no site", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("ok", { tool: "file_upload", site: "127.0.0.1:8765", file: "note.txt" }),
+      call("waiting", { tool: "file_upload", site: "", file: "note.txt", status: "waiting", ended_at: null }),
+      call("declined", { tool: "file_upload", site: "", file: "note.txt", status: "error", code: "protected_action_declined" }),
+      call("blank", { tool: "file_upload", site: "127.0.0.1:8765", file: "" }),
+    ],
+  });
+  assert.deepEqual(rows(doc), [
+    ["09:07:03", "hermes", "file_upload", "note.txt", "waiting"],
+    ["09:07:03", "hermes", "file_upload", "127.0.0.1:8765", "ok"],
+    ["09:07:03", "hermes", "file_upload", "note.txt", "protected_action_declined"],
+    ["09:07:03", "hermes", "file_upload", "127.0.0.1:8765 · note.txt", "ok"],
+  ]);
+  const sites = findAll(doc.body, "td").filter(({ className }) => className === "site");
+  assert.deepEqual(
+    sites.map((cell) => cell.getAttribute("title")),
+    ["note.txt", "127.0.0.1:8765", "note.txt", "127.0.0.1:8765 · note.txt"],
+    "the title holds the full value of each site cell",
+  );
+});
+
 test("V2 a log row with no field or an empty field shows only the site", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one"), call("two", { field: "" })] });
   assert.deepEqual(rows(doc), [

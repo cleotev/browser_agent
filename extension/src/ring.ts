@@ -1,6 +1,8 @@
 // The call log. The ring is what the side panel shows, so it holds the host and
-// never the path, the query, or the args.
+// never the path, the query, or the args; only the file name of a file_upload
+// (CallEntry.file).
 
+import { cutTo, fileNameOf } from "./caps.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
 import type { ClipboardArgs, ProtocolError, RecordGifArgs, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
 import { ACT_ACTIONS } from "./proto.js";
@@ -43,6 +45,17 @@ function fieldOf(call: ToolCall, action: CallAction | undefined): string | undef
   return action === "type_secret" && isKeyName(field) ? field : undefined;
 }
 
+// CallEntry.file (plan 8.2, C2; AM25): 80 code points at most, cut at a code point border.
+const FILE_MAX = 80;
+
+// The file name of a file_upload, for the site cell "127.0.0.1:8765 · note.txt" (plan 8.2, C2;
+// AM25), and only that: the entry never holds the folders of the path.
+function fileOf({ tool, args }: ToolCall): string | undefined {
+  if (tool !== "file_upload" || typeof args.path !== "string") return undefined;
+  const name = cutTo(fileNameOf(args.path), FILE_MAX);
+  return name === "" ? undefined : name;
+}
+
 export function hostOf(url: unknown): string {
   if (typeof url !== "string") return "";
   try {
@@ -67,6 +80,7 @@ export function ringStart(
 ): CallEntry[] {
   const action = actionOf(call);
   const field = fieldOf(call, action);
+  const file = fileOf(call);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
@@ -74,6 +88,7 @@ export function ringStart(
     tool: call.tool,
     ...(action === undefined ? {} : { action }),
     ...(field === undefined ? {} : { field }),
+    ...(file === undefined ? {} : { file }),
     site: hostOf(call.args.url),
     started_at: now,
     ended_at: null,
