@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/config"
+	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
@@ -56,8 +57,15 @@ func (f *fakeHost) nextRecordGIF(t *testing.T, op string) proto.Envelope {
 	return req
 }
 
-// recordingsDir returns the folder of the GIF files of h.
-func (h *testDaemon) recordingsDir() string { return filepath.Join(h.root, "state", "recordings") }
+// recordingsDir returns the folder of the GIF files of the current root.
+func recordingsDir(t *testing.T) string {
+	t.Helper()
+	dir, err := paths.RecordingsDir()
+	if err != nil {
+		t.Fatalf("recordings folder: %v", err)
+	}
+	return dir
+}
 
 // TestChainRecordGIFStopWritesGIF is the hop test of the ## Chain of issue 415, with the
 // criteria of the file and of the audit lines. An MCP stop sends one record_gif request
@@ -90,7 +98,7 @@ func TestChainRecordGIFStopWritesGIF(t *testing.T) {
 	if page, _ := block["page"].(map[string]any); block["tab_id"] != float64(12) || page["url"] != "http://127.0.0.1:8765/m4/steps.html" || page["title"] != "LBA m4 steps" {
 		t.Errorf("header = %v %v", block["tab_id"], block["page"])
 	}
-	dir := h.recordingsDir()
+	dir := recordingsDir(t)
 	if filepath.Dir(path) != dir || !gifName.MatchString(filepath.Base(path)) {
 		t.Fatalf("path = %s, want <time>-tab12.gif in %s", path, dir)
 	}
@@ -136,7 +144,7 @@ func TestRecordGIFStopNoFrames(t *testing.T) {
 	if want := map[string]any{"frames": float64(0), "skipped": float64(2)}; !reflect.DeepEqual(block["result"], want) {
 		t.Errorf("result = %v, want %v", block["result"], want)
 	}
-	if !fileGone(t, h.recordingsDir()) {
+	if !fileGone(t, recordingsDir(t)) {
 		t.Error("the recordings folder exists")
 	}
 }
@@ -170,9 +178,9 @@ func TestRecordGIFStartPromptWaits(t *testing.T) {
 	}
 }
 
-// TestRecordGIFBlockedTab: the override uses callTab for both ops, so a tab in the
-// blocked set gets debugger_detached and no line leaves. A refusal uses up the block, so
-// the tab leaves the debugger again before each op.
+// TestRecordGIFBlockedTab: the override sends both ops through forward, which uses
+// callTab, so a tab in the blocked set gets debugger_detached and no line leaves. A
+// refusal uses up the block, so the tab leaves the debugger again before each op.
 func TestRecordGIFBlockedTab(t *testing.T) {
 	h, cs := startMCPDaemon(t, gifOpts())
 	f := h.connect(t, "b1")
@@ -193,9 +201,7 @@ func TestRecordGIFBadArgs(t *testing.T) {
 	wantText := func(block map[string]any, message, fix string) {
 		t.Helper()
 		wantRefusal(t, block, proto.CodeBadArgs, proto.SourceBuiltin)
-		if block["message"] != message || block["fix"] != fix {
-			t.Errorf("block = %v, want %q and %q", block, message, fix)
-		}
+		wantBlockText(t, block, message, fix)
 	}
 	wantText(mcpCall(t, cs, toolRecordGIF, `{"tab_id":12}`), "op is required", "Add op: one of start, stop.")
 	const pause = `{"tab_id":12,"op":"pause"}`
@@ -252,7 +258,7 @@ func TestRecordGIFStopBounds(t *testing.T) {
 			if block["message"] != badResponse().Message {
 				t.Errorf("message = %v", block["message"])
 			}
-			if !fileGone(t, h.recordingsDir()) {
+			if !fileGone(t, recordingsDir(t)) {
 				t.Error("the recordings folder exists")
 			}
 		})

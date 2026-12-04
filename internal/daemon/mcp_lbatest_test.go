@@ -154,8 +154,8 @@ func TestMCPInitializeAndList(t *testing.T) {
 		settings config.Settings
 		want     []string
 	}{
-		{"screenshots on", allOn, allTools},
-		{"screenshots off", settingsWithLaunch(), toolsWithout("screenshot", "record_gif")},
+		{"every setting on", allOn, allTools},
+		{"screenshots and dev_tools off", settingsWithLaunch(), toolsWithout("screenshot", "record_gif")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})

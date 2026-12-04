@@ -11,8 +11,7 @@
 // tab_close, a leave), client_gone of its client, and each teardown. A replaced tab moves it to
 // the new id.
 
-import type { CdpSession } from "./cdp.js";
-import { callSession, isLinked, withinLimit } from "./cdp.js";
+import { isLinked, linkedSession, withinLimit } from "./cdp.js";
 import { siteAllows } from "./checks/site.js";
 import { dialogOf, isMarked, raceDialog } from "./dialog.js";
 import type { ToolCall } from "./dispatch.js";
@@ -40,12 +39,10 @@ export const FRAME_WAIT_MS = 3_000;
 // call limit (CALL_LIMIT_MS of dispatch.ts).
 export const FRAME_MARGIN_MS = 1_000;
 
-// `bytes` is the base64 length of the frames, which the budget reads.
 export interface Recording {
   client: string;
   frames: string[];
   skipped: number;
-  bytes: number;
 }
 
 const recordings = new Map<number, Recording>();
@@ -55,13 +52,14 @@ export function recordingOf(tabId: number): Recording | undefined {
 }
 
 // The cap of 200 frames, and the budget of 40 MB past which the recording acts as at the cap (D26,
-// AM48): the first frames stay, and the last place holds the newest frame.
+// AM48): the first frames stay, and the last place holds the newest frame. The budget counts the
+// base64 length of the frames.
 export function keepFrame(rec: Recording, data: string): void {
-  while (rec.frames.length > 0 && (rec.frames.length >= MAX_FRAMES || rec.bytes + data.length > MAX_FRAME_BYTES)) {
-    rec.bytes -= rec.frames.pop()!.length;
+  let bytes = rec.frames.reduce((sum, frame) => sum + frame.length, 0);
+  while (rec.frames.length > 0 && (rec.frames.length >= MAX_FRAMES || bytes + data.length > MAX_FRAME_BYTES)) {
+    bytes -= rec.frames.pop()!.length;
   }
   rec.frames.push(data);
-  rec.bytes += data.length;
 }
 
 // The key as the memory holds it, or undefined with no recording, so that the key goes.
@@ -79,36 +77,27 @@ function writeTabs(): Promise<void> {
 }
 
 // A new recording of the client of the call, with its key written before the first command of
-// the call (AM47). null when the tab has a recording of this client. A recording of another
-// client is replaced.
+// the call (AM47). null when the tab has a recording: recordGif has already ended one of another
+// client, so it is one of this client.
 export async function beginRecording(call: ToolCall, tabId: number): Promise<Recording | null> {
-  if (recordings.get(tabId)?.client === call.client) return null;
-  const rec: Recording = { client: call.client, frames: [], skipped: 0, bytes: 0 };
+  if (recordings.has(tabId)) return null;
+  const rec: Recording = { client: call.client, frames: [], skipped: 0 };
   recordings.set(tabId, rec);
   await writeTabs();
   return rec;
 }
 
-// The recording of the tab leaves the memory and the key, or only `only` when it is given. It
-// gives the recording that ended.
-export function endRecording(tabId: number, only?: Recording): Recording | undefined {
-  const rec = recordings.get(tabId);
-  if (rec === undefined || (only !== undefined && rec !== only)) return undefined;
+// `rec` leaves the memory and the key, if the tab still has it. False when the tab has another
+// recording or none, which then stays as it is.
+export function endRecording(tabId: number, rec: Recording): boolean {
+  if (recordings.get(tabId) !== rec) return false;
   recordings.delete(tabId);
   void writeTabs();
-  return rec;
-}
-
-// A send that refuses a tab with no link, with no command: the send of the session would attach it.
-function linkedOnly(session: CdpSession): Pick<CdpSession, "send"> {
-  return {
-    send: <R>(tabId: number, method: string, params?: object): Promise<R> =>
-      isLinked(tabId) ? session.send<R>(tabId, method, params) : Promise.reject(new Error(`tab ${tabId} has no link`)),
-  };
+  return true;
 }
 
 async function capture(call: ToolCall, tabId: number): Promise<string> {
-  const linked = linkedOnly(callSession(call));
+  const linked = linkedSession(call);
   const view = await measureView(linked, tabId);
   return (await captureView(linked, tabId, view, FRAME_WIDTH, FRAME_SHOT)).data;
 }
@@ -152,11 +141,12 @@ export async function takeFrame(call: ToolCall, tabId: number): Promise<void> {
 }
 
 // The end hook of each call (registerCallEnd): a frame of a call on a tab that the client of the
-// call records. record_gif takes its own frames, and the act of a type_secret takes the frame of
-// its inner secret_site (D26). Any other call gives undefined, so it waits for nothing.
+// call records. record_gif takes its own frames, and an inner request takes none: the act of a
+// type_secret takes the frame of its inner secret_site (D26). Any other call gives undefined, so
+// it waits for nothing.
 export function frameAtEnd(call: ToolCall): Promise<void> | undefined {
   const tabId = call.args.tab_id;
-  if (typeof tabId !== "number" || call.tool === "record_gif" || call.tool === "secret_site") return undefined;
+  if (typeof tabId !== "number" || call.tool === "record_gif" || call.inner) return undefined;
   if (recordings.get(tabId)?.client !== call.client) return undefined;
   return takeFrame(call, tabId);
 }

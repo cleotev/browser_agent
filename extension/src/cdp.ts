@@ -499,10 +499,14 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
   return { send, withFocus, withDomain, ready };
 }
 
-// The session of a call for a command after its handler, as the frame of a recording (record_gif,
-// D26). Its send attaches a tab with no link, so the caller checks isLinked before each send.
-export function callSession(call: ToolCall): CdpSession {
-  return sessionFor(call);
+// The send of a call for a command after its handler, as the frame of a recording (record_gif,
+// D26). It refuses a tab with no link, with no command: the send of the session would attach it.
+export function linkedSession(call: ToolCall): Pick<CdpSession, "send"> {
+  const session = sessionFor(call);
+  return {
+    send: <R>(tabId: number, method: string, params?: object): Promise<R> =>
+      isLinked(tabId) ? session.send<R>(tabId, method, params) : Promise.reject(new Error(`tab ${tabId} has no link`)),
+  };
 }
 
 // The list comes from `call.cdp`, because a handler past the limit can overlap

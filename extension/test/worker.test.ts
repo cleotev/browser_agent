@@ -306,8 +306,8 @@ test("the prompt core adds no storage key and no line to the tabs.onRemoved list
     "secret_attempts",
     "held_downloads",
     "category_state",
-    // The four session keys of spec 17.5 (AM7, AM10; #398), with no reader (#415 reads and writes
-    // recording_tabs).
+    // The four session keys of spec 17.5 (AM7, AM10; #398). Three have no reader yet, and #415
+    // reads and writes recording_tabs.
     "download_log",
     "page_scripts",
     "network_tabs",

@@ -64,7 +64,7 @@ func gradientImage(i int) image.Image {
 }
 
 // randomImage is w by h pixels of random colors, so a decoded frame has more colors than
-// colorCacheCap and the cache of paletted starts again.
+// colorCacheCap and paletted draws the rest of its rows with draw.Draw.
 func randomImage(w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	s := uint32(2463534242)

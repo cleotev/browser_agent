@@ -48,17 +48,13 @@ var errBadFrame = errors.New("record_gif: a frame is not a JPEG of the allowed s
 func init() { toolOverrides[toolRecordGIF] = (*Daemon).recordGIF }
 
 // gifInner is the inner result of a stop: the header keys as they came, and the frames.
+// saveGIF puts it back with no result, only the header keys: readSuccess takes the
+// result of the outcome in place of the inner one, so the frames there would only make
+// it decode up to 40 MB again.
 type gifInner struct {
-	TabID  json.RawMessage      `json:"tab_id"`
-	Page   json.RawMessage      `json:"page"`
-	Result *proto.RecordGIFStop `json:"result"`
-}
-
-// gifHeader is the inner result of a stop after the daemon took the frames out: only
-// the header keys, so no frame reaches compose, the audit, or the mask walk.
-type gifHeader struct {
-	TabID json.RawMessage `json:"tab_id,omitempty"`
-	Page  json.RawMessage `json:"page,omitempty"`
+	TabID  json.RawMessage      `json:"tab_id,omitempty"`
+	Page   json.RawMessage      `json:"page,omitempty"`
+	Result *proto.RecordGIFStop `json:"result,omitempty"`
 }
 
 // gifResult is the result of a stop for the model (D27): the path of the file, which a
@@ -69,21 +65,20 @@ type gifResult struct {
 	Skipped int    `json:"skipped"`
 }
 
-// recordGIF is the handler of record_gif. Both ops go to the extension through callTab,
-// so a tab in the blocked set sends nothing, and through sendWithPrompt, so a site
+// recordGIF is the handler of record_gif. Both ops go to the extension through forward:
+// callTab, so a tab in the blocked set sends nothing, and sendWithPrompt, so a site
 // prompt of start gets the prompt wait (AM48). The result of start passes as it is. The
 // result of stop becomes a GIF file (saveGIF). The encode runs after the response, so
 // the request limit does not hold it, and it does not stop for a cancelled call: the
 // extension has already ended the recording.
 func (d *Daemon) recordGIF(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
-	tab := *args.TabID
-	out := d.sendWithPrompt(ctx, req, func(ctx context.Context) Reply { return d.callTab(ctx, tab, toolRecordGIF, args.Raw) })
+	out := d.forward(ctx, args, req)
 	var call proto.RecordGIFArgs
 	_ = json.Unmarshal(args.Raw, &call) // checkArgs passed it.
 	if call.Op != "stop" {
 		return out
 	}
-	return d.saveGIF(out, tab)
+	return d.saveGIF(out, *args.TabID) // tab_id is required.
 }
 
 // saveGIF returns the outcome of a stop of tab, with the frames of its response in a GIF
@@ -103,13 +98,13 @@ func (d *Daemon) saveGIF(o toolOutcome, tab int) toolOutcome {
 		return toolOutcome{Reply: badReply(o.Reply)}
 	}
 	reply := o.Reply
-	reply.Envelope.Result, _ = proto.EncodeValue(gifHeader{TabID: inner.TabID, Page: inner.Page}) // Values of a decode always encode.
+	reply.Envelope.Result, _ = proto.EncodeValue(gifInner{TabID: inner.TabID, Page: inner.Page}) // Values of a decode always encode.
 	frames := inner.Result.Frames
 	result := gifResult{Frames: len(frames), Skipped: inner.Result.Skipped}
 	if len(frames) > 0 {
 		data, err := encodeGIF(frames)
 		if errors.Is(err, errBadFrame) {
-			return toolOutcome{Reply: badReply(o.Reply)}
+			return toolOutcome{Reply: badReply(reply)} // Not o.Reply, which holds the frames as they came.
 		}
 		if err == nil {
 			result.Path, err = writeRecording(tab, data)
@@ -143,7 +138,7 @@ func encodeGIF(frames [][]byte) ([]byte, error) {
 
 // palettedFrames returns the image of each frame (paletted), in the order of frames. The
 // frames go to GOMAXPROCS goroutines at most, and each goroutine writes only the slots of
-// the frames that it took.
+// the frames that it took. It clears each slot of frames that it drew.
 func palettedFrames(frames [][]byte) ([]*image.Paletted, error) {
 	n := len(frames)
 	images := make([]*image.Paletted, n)
@@ -154,6 +149,9 @@ func palettedFrames(frames [][]byte) ([]*image.Paletted, error) {
 		wg.Go(func() {
 			for i := int(next.Add(1) - 1); i < n; i = int(next.Add(1) - 1) {
 				images[i], errs[i] = paletted(frames[i])
+				// No caller reads frames after this call, so the JPEG of a drawn frame can be
+				// collected while the others are drawn.
+				frames[i] = nil
 			}
 		})
 	}

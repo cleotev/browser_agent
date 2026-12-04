@@ -13,12 +13,12 @@ import { withCall } from "../cdp.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, callOpen, timeoutError } from "../dispatch.js";
-import type { ProtocolError } from "../proto.js";
+import type { ProtocolError, RecordGifStop } from "../proto.js";
 import { beginRecording, endRecording, recordingOf, takeFrame } from "../recording.js";
 import type { PageHeader } from "../tab_read.js";
 
 // The texts of spec 17.5, Error codes.
-export function notRecordingError(): ProtocolError {
+function notRecordingError(): ProtocolError {
   return {
     code: "not_recording",
     message: "No recording is on for this tab.",
@@ -28,7 +28,7 @@ export function notRecordingError(): ProtocolError {
 }
 
 type Started = { tab_id: number; page: PageHeader; result: { recording: true } };
-type Stopped = { tab_id: number; page: PageHeader; result: { frames: string[]; skipped: number } };
+type Stopped = { tab_id: number; page: PageHeader; result: RecordGifStop };
 
 // The key goes before the first command (beginRecording, AM47). A throw after it, as from the rule
 // for the site where the call landed (landedPage), ends the recording that this call began. So
@@ -52,15 +52,16 @@ async function start(call: ToolCall, tabId: number): Promise<Started> {
 // the end of a call: the next stop gets the frames.
 async function stop(call: ToolCall, tabId: number): Promise<Stopped> {
   const rec = recordingOf(tabId);
-  if (rec === undefined || rec.client !== call.client) throw new ToolError(notRecordingError());
+  if (rec === undefined) throw new ToolError(notRecordingError());
   await takeFrame(call, tabId);
   const page = await landedPage(call, tabId);
   if (!callOpen(call)) throw new ToolError(timeoutError("tool", call.tool));
-  if (endRecording(tabId, rec) === undefined) throw new ToolError(notRecordingError());
+  if (!endRecording(tabId, rec)) throw new ToolError(notRecordingError());
   return { tab_id: tabId, page, result: { frames: rec.frames, skipped: rec.skipped } };
 }
 
-// The daemon sends only `start` or `stop`.
+// The daemon sends only `start` or `stop`. The recording of another client ends with no await
+// before the first read of start and of stop, so each reads a recording of this client or none.
 export const recordGif: ToolHandler = (call) =>
   withCall(call, async (): Promise<Started | Stopped> => {
     const tabId = call.args.tab_id as number;

@@ -136,8 +136,7 @@ function recordingText(tab: number, frames: number): string {
   return `Tab ${tab} · ${frames} ${frames === 1 ? "frame" : "frames"}`;
 }
 
-// The rows "Recording" come after the rows "Tabs", "Dialog open", and "Popup" (board X, X1),
-// and the Note stays the last row.
+// The rows "Recording" go where spec 17.5, Copy, item 2 (board X) puts them.
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";

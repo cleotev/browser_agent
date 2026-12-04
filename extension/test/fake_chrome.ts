@@ -52,6 +52,17 @@ export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, fl
 // Chrome's text for a message to a gone frame session (devtools_session.cc).
 export const SESSION_GONE_TEXT = "Session with given id not found.";
 
+// An answer of Page.getLayoutMetrics, hand-written from the CDP docs (spec 17.3, Screenshots):
+// `cssVisualViewport` in CSS pixels and the deprecated `visualViewport` in device pixels, so the
+// ratio of the two widths is the dpr. screenshot.test.ts and record_gif.test.ts use it.
+export function metrics(width: number, height: number, dpr: number, pageX = 0, pageY = 0) {
+  const zoom = { offsetX: 0, offsetY: 0, scale: 1, zoom: 1 };
+  return {
+    cssVisualViewport: { ...zoom, pageX, pageY, clientWidth: width, clientHeight: height },
+    visualViewport: { ...zoom, pageX, pageY, clientWidth: width * dpr, clientHeight: height * dpr },
+  };
+}
+
 // A refusal of chrome.tabs.group in a window (D20). The text is from general knowledge;
 // I10 saw no refusal.
 export const GROUP_REFUSED = "Grouping is not supported by tabs in this window.";

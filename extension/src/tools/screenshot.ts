@@ -22,7 +22,7 @@ interface LayoutMetrics {
   visualViewport?: { clientWidth?: unknown };
 }
 
-export interface Viewport {
+interface Viewport {
   x: number;
   y: number;
   width: number;
@@ -34,7 +34,7 @@ export interface Viewport {
 export type ShotFormat = { format: "png" } | { format: "jpeg"; quality: number };
 
 // The image as base64, its scale against the CSS size, and its size in pixels.
-export interface Capture {
+interface Capture {
   data: string;
   scale: number;
   width: number;

@@ -1,8 +1,9 @@
 // record_gif in the extension (#415; spec 17.5, record_gif; plan D26 to D28, AM15, AM47, AM48,
 // AM63), driven by the frames that reach the worker. A stub act sends one command and answers
 // with its own copy of the cdp list, as every real handler does (withCall), so a test sees the
-// copy that the end of a call makes. The layout metrics are those of screenshot.test.ts: a
-// 1600 x 1000 CSS px view at dpr 2, so a frame of at most 800 px has the clip scale 0.25.
+// copy that the end of a call makes. The layout metrics come from metrics of fake_chrome.ts, as in
+// screenshot.test.ts: a 1600 x 1000 CSS px view at dpr 2, so a frame of at most 800 px has the
+// clip scale 0.25.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -15,6 +16,7 @@ import {
   type Env,
   FIRST_ATTACH,
   flush,
+  metrics,
   NOT_FOUND,
   openBlank,
   request,
@@ -43,14 +45,6 @@ const NOT_RECORDING = {
   fix: "Call record_gif with op start.",
   source: "builtin",
 };
-
-function metrics(width: number, height: number, dpr: number) {
-  const zoom = { offsetX: 0, offsetY: 0, scale: 1, zoom: 1 };
-  return {
-    cssVisualViewport: { ...zoom, pageX: 0, pageY: 0, clientWidth: width, clientHeight: height },
-    visualViewport: { ...zoom, pageX: 0, pageY: 0, clientWidth: width * dpr, clientHeight: height * dpr },
-  };
-}
 
 // The stub act: one command, then, `waitMs` later, the answer of a handler with its own cdp list.
 function stubAct(env: Env, waitMs = 0) {
@@ -245,19 +239,18 @@ test("AM47 after the tab commits a site with no saved answer, a gated call is re
 test("keepFrame: at 201 frames the recording holds 200, the first 199 and the newest", async (t) => {
   const { keepFrame, MAX_FRAMES } = (await bootWorker(t)).mods.recording;
   assert.equal(MAX_FRAMES, 200);
-  const rec = { client: CLIENT, frames: [] as string[], skipped: 0, bytes: 0 };
+  const rec = { client: CLIENT, frames: [] as string[], skipped: 0 };
   const frame = (n: number) => `/9j/${n}`;
   for (let n = 1; n <= 200; n++) keepFrame(rec, frame(n));
   assert.equal(rec.frames.length, 200, "200 fit");
   keepFrame(rec, frame(201));
   assert.deepEqual(rec.frames, [...Array.from({ length: 199 }, (_, i) => frame(i + 1)), frame(201)]);
-  assert.equal(rec.bytes, rec.frames.join("").length);
 });
 
 test("keepFrame: past 40 MB of base64 the recording keeps the first frames under the budget and the newest in the last place", async (t) => {
   const { keepFrame, MAX_FRAME_BYTES } = (await bootWorker(t)).mods.recording;
   assert.equal(MAX_FRAME_BYTES, 40_000_000);
-  const rec = { client: CLIENT, frames: [] as string[], skipped: 0, bytes: 0 };
+  const rec = { client: CLIENT, frames: [] as string[], skipped: 0 };
   const frame = (n: number) => String(n).repeat(10_000_000);
   const kept = () => rec.frames.map((data) => Number(data[0]));
   for (let n = 1; n <= 4; n++) keepFrame(rec, frame(n));
@@ -265,7 +258,7 @@ test("keepFrame: past 40 MB of base64 the recording keeps the first frames under
   keepFrame(rec, frame(5));
   keepFrame(rec, frame(6));
   assert.deepEqual(kept(), [1, 2, 3, 6]);
-  assert.equal(rec.bytes, MAX_FRAME_BYTES);
+  assert.equal(rec.frames.reduce((sum, data) => sum + data.length, 0), MAX_FRAME_BYTES);
 });
 
 // --- Start and stop

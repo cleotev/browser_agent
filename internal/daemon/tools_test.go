@@ -80,7 +80,7 @@ func TestToolNames(t *testing.T) {
 // action but type_secret, and callTab for both steps of type_secret:
 // TestTypeSecretBlockedTab proves it. The form_fill override uses callTabInner for
 // each secret_site step and callTab for its request: TestFormFillBlockedTab proves it.
-// The record_gif override uses callTab for both ops: TestRecordGIFBlockedTab proves it.
+// The record_gif override uses forward for both ops: TestRecordGIFBlockedTab proves it.
 func TestTabToolsUseForward(t *testing.T) {
 	for _, def := range toolTable {
 		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
@@ -325,6 +325,13 @@ func TestFormFillEqualsDraft(t *testing.T) {
 	if !ok {
 		t.Fatal("the default list has no form_fill")
 	}
+	wantDraft(t, def, draftFormFill)
+}
+
+// wantDraft fails the test unless the name, description, and input schema of def equal
+// the tool object draft.
+func wantDraft(t *testing.T, def *toolDef, draft string) {
+	t.Helper()
 	raw, err := proto.EncodeValue(map[string]any{"name": def.name, "description": def.desc, "inputSchema": def.schema})
 	if err != nil {
 		t.Fatal(err)
@@ -333,11 +340,11 @@ func TestFormFillEqualsDraft(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(draftFormFill), &want); err != nil {
+	if err := json.Unmarshal([]byte(draft), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("form_fill = %s\nwant the draft %s", raw, draftFormFill)
+		t.Errorf("%s = %s\nwant the draft %s", def.name, raw, draft)
 	}
 }
 
@@ -356,18 +363,5 @@ func TestRecordGIFEqualsDraft(t *testing.T) {
 	if !ok {
 		t.Fatal("the list with dev_tools has no record_gif")
 	}
-	raw, err := proto.EncodeValue(map[string]any{"name": def.name, "description": def.desc, "inputSchema": def.schema})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got, want any
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(draftRecordGIF), &want); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("record_gif = %s\nwant the draft %s", raw, draftRecordGIF)
-	}
+	wantDraft(t, def, draftRecordGIF)
 }
