@@ -48,8 +48,8 @@ export const STORAGE_KEYS = {
   heldDownloads: "held_downloads",
   categoryState: "category_state",
   // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #406 reads and writes page_scripts
-  // (pageScriptsOn and setPageScripts here): the pipeline step stop and the panel read it, and the
-  // panel message and stopStep write it. #407 writes download_log (downloads.ts, and addGone here)
+  // (pageScriptsOn and setPageScripts here): the pipeline step stop, eval_js before its send, and the
+  // panel read it, and the panel message and stopStep write it. #407 writes download_log (downloads.ts, and addGone here)
   // and reads it (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel
   // reads it. #415 writes recording_tabs (recording.ts), and the panel reads it.
   downloadLog: "download_log",

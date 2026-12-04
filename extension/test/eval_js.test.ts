@@ -6,9 +6,10 @@
 //
 // The reasons for the tests past the Chain test (spec 10.1, rule 7), by section:
 // - "The switch": the switch is new state that outlives a call; the gate rows reach only the panel
-//   press and Stop.
+//   press and Stop, and no row can time a Turn off inside a held attach.
 // - "Values" and "The time limit": the fake gives each reply form of Chrome on demand, which a
-//   scratch Chrome gives only for some (the -32603 of J10 at a time on the fake clock, #527).
+//   scratch Chrome gives only for some (the -32603 of J10 at a time on the fake clock, #527, a thrown
+//   primitive, and a held attach that uses the time of the call).
 // - "Secrets": AM44 for this tool.
 
 import assert from "node:assert/strict";
@@ -104,6 +105,25 @@ async function scriptOf(env: Env, id: string, reply: unknown) {
   return response.result.page.script;
 }
 
+// A request held at its attach, past the step stop and the header read, and the gate that lets the
+// attach go on.
+async function heldAtAttach(env: Env, id: string) {
+  const gate = Promise.withResolvers<void>();
+  env.chrome.debugger.attachGate = gate.promise;
+  env.port.deliver(request(id, "eval_js", { tab_id: TAB, ...TITLE_SCRIPT }));
+  await flush();
+  assert.equal(env.chrome.debugger.logged("attach").length, 1, "held at the attach");
+  assert.equal(answered(env, id), false, "no answer yet");
+  return gate;
+}
+
+// The response after the held attach goes on.
+async function released(env: Env, id: string, gate: PromiseWithResolvers<void>) {
+  gate.resolve();
+  for (let pass = 0; pass < 20 && !answered(env, id); pass++) await flush();
+  return responseTo(env.port, id);
+}
+
 // --- Chain
 
 test("Chain #406 with no page_scripts the request {tab_id, script: document.title} gets script_off with no attach and no CDP command; after the panel message {type: page_scripts, on: true} the same request sends one Runtime.evaluate with exactly {expression, returnByValue, awaitPromise, userGesture: false, timeout: 10000} and no Runtime.enable and answers {tab_id, page: {...PAGE, script: \"\\\"LBA m4 script\\\"\"}, result: {}}; after stop() the stored page_scripts is false and after resume() the next request gets script_off with no new command", async (t) => {
@@ -167,6 +187,21 @@ test("UC12 with page_scripts on, on a site with no answer, eval_js opens the sit
   assert.equal(ran.ok, true, JSON.stringify(ran.error));
   assert.equal(ran.result.page.script, '"LBA m4 script"');
   assert.deepEqual(evaluates(env), [EVALUATE], "the script ran once");
+});
+
+test("T15 a Turn off while the attach of a call is held, after the step stop passed with page_scripts true, gives script_off with the attach commands and no Runtime.evaluate", async (t) => {
+  const env = await bootEval(t);
+  await turn(env, true);
+
+  const gate = await heldAtAttach(env, "late-off");
+  await turn(env, false);
+  assert.equal(stored(env), false);
+  const off = await released(env, "late-off", gate);
+
+  assert.equal(off.ok, false);
+  assert.deepEqual(off.error, SCRIPT_OFF);
+  assert.deepEqual(off.cdp, FIRST_ATTACH);
+  assert.deepEqual(evaluates(env), [], "no Runtime.evaluate");
 });
 
 const CONTROLS: [string, (env: Env) => Promise<void>, (env: Env) => Promise<void>][] = [
@@ -339,7 +374,7 @@ test("unserializableValue NaN, -0, and 12n give Chrome's text", async (t) => {
   }
 });
 
-test("exceptionDetails gives ok: true with exception.description, and its text when there is no description", async (t) => {
+test("exceptionDetails gives ok: true with exception.description, and its text when the exception has no description and no value (throw undefined)", async (t) => {
   const env = await bootEval(t);
   await turn(env, true);
   const description = "Error: LBA-THROW-1\n    at <anonymous>:1:7";
@@ -350,10 +385,29 @@ test("exceptionDetails gives ok: true with exception.description, and its text w
   assert.equal(await scriptOf(env, "throw", thrown), description);
 
   const plain = {
-    result: { type: "string", value: "x" },
-    exceptionDetails: { exceptionId: 2, text: "Uncaught", lineNumber: 0, columnNumber: 0, exception: { type: "string", value: "x" } },
+    result: { type: "undefined" },
+    exceptionDetails: { exceptionId: 2, text: "Uncaught", lineNumber: 0, columnNumber: 0, exception: { type: "undefined" } },
   };
   assert.equal(await scriptOf(env, "throw-plain", plain), "Uncaught");
+});
+
+// The RemoteObject of a thrown primitive (from general knowledge of the CDP RemoteObject, not verified
+// live): a value, and for a number or a bigint also a description that restates it.
+const PRIMITIVES: [string, string, object, string][] = [
+  ['throw "boom"', "Uncaught", { type: "string", value: "boom" }, 'Uncaught "boom"'],
+  ["throw 42", "Uncaught", { type: "number", value: 42, description: "42" }, "Uncaught 42"],
+  ['Promise.reject("login failed")', "Uncaught (in promise)", { type: "string", value: "login failed" }, 'Uncaught (in promise) "login failed"'],
+  ["throw NaN", "Uncaught", { type: "number", unserializableValue: "NaN", description: "NaN" }, "Uncaught NaN"],
+  ["throw null", "Uncaught", { type: "object", subtype: "null", value: null }, "Uncaught null"],
+];
+
+test('a thrown primitive gives ok: true with the text of Chrome, one space, and its value: throw "boom" gives Uncaught "boom", throw 42 Uncaught 42, Promise.reject("login failed") Uncaught (in promise) "login failed", throw NaN Uncaught NaN, and throw null Uncaught null', async (t) => {
+  const env = await bootEval(t);
+  await turn(env, true);
+  for (const [index, [script, text, exception, want]] of PRIMITIVES.entries()) {
+    const reply = { result: exception, exceptionDetails: { exceptionId: 1, text, lineNumber: 0, columnNumber: 0, exception } };
+    assert.equal(await scriptOf(env, `primitive-${index}`, reply), want, script);
+  }
 });
 
 test("page.script is cut at 20,000 code points: a string value of 30,000 characters gives 20,000, and a surrogate pair at the border stays whole", async (t) => {
@@ -456,6 +510,23 @@ test("scriptWaitMs is 10,500 with 30,000 ms left, 10,000 with 11,000 left, and 0
   assert.equal(scriptWaitMs(11_000), 10_000);
   assert.equal(scriptWaitMs(1_000), 0);
 });
+
+// 1,000 ms left gives a wait of 0, and 500 ms left a wait under 0.
+for (const left of [1_000, 500]) {
+  test(`with ${left} ms of the call left after a held attach, eval_js sends no Runtime.evaluate and gets timeout with the attach commands`, async (t) => {
+    const env = await bootEval(t, { clock: true });
+    await turn(env, true);
+
+    const gate = await heldAtAttach(env, "late");
+    await tick(env, CALL_LIMIT_MS - left);
+    const late = await released(env, "late", gate);
+
+    assert.equal(late.ok, false);
+    assert.deepEqual(late.error, { code: "timeout", message: "tool eval_js did not finish in 30 seconds", fix: env.mods.dispatch.TIMEOUT_FIX, source: "builtin" });
+    assert.deepEqual(late.cdp, FIRST_ATTACH);
+    assert.deepEqual(evaluates(env), [], "no Runtime.evaluate");
+  });
+}
 
 // --- Secrets (AM44)
 
