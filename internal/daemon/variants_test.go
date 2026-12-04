@@ -9,8 +9,8 @@ import (
 )
 
 // The exact fixes of the rows of the action table and of until of wait_for (spec
-// 17.3, and type_secret and user_done of spec 17.4), the refusal of a bad key name,
-// and the clipboard refusal, which names no milestone (spec 17.4, Secrets, item 13).
+// 17.3, and type_secret and user_done of spec 17.4), and the refusal of a bad key
+// name.
 const (
 	clickFix  = "act click takes tab_id, ref or point (only one), and optional modifiers and quiet_ms."
 	typeFix   = "act type takes tab_id, ref or point (only one), text (1 to 10000 characters), and optional quiet_ms."
@@ -28,9 +28,6 @@ const (
 	keyNameForm   = "a key name of 1 to 40 letters, digits, spaces, _ or -, such as Password"
 	fieldMessage  = "field must be " + keyNameForm
 	fieldFix      = "Set field to " + keyNameForm + "."
-
-	clipboardMessage = "LBA has no clipboard."
-	clipboardFix     = "Do not copy or paste. Use act with action type, or type_secret for a secret."
 
 	clipReadFix  = "clipboard read takes tab_id."
 	clipWriteFix = "clipboard write takes tab_id and text (1 to 10000 characters)."
@@ -98,8 +95,8 @@ var variantCases = func() []variantCase {
 }()
 
 // m22Cases are the refusals of the M2.2 arguments (#247): hand_over, tab_add, act
-// type_secret with field, until user_done, secret from a client, and the clipboard
-// text (spec 17.4, Secrets, item 13). args are whole, because tab_add takes no tab_id.
+// type_secret with field, until user_done, and secret from a client. args are whole,
+// because tab_add takes no tab_id.
 var m22Cases = []variantCase{
 	{"hand_over no reason", "hand_over", `{"tab_id":12}`, "reason is required", "Add reason: a string of 1 to 200 characters."},
 	{"hand_over empty reason", "hand_over", `{"reason":"","tab_id":12}`,
@@ -120,7 +117,6 @@ var m22Cases = []variantCase{
 	{"type_secret secret", "act", `{"action":"type_secret","field":"Password","ref":"e1","secret":{"site":"a","value":"b"},"tab_id":12}`,
 		`unknown field "secret"`, `Remove "secret". ` + typeSecretFix},
 	{"user_done value", "wait_for", `{"tab_id":12,"until":"user_done","value":"x"}`, "until user_done does not use value", userDoneFix},
-	{"clipboard chord", "act", `{"action":"key","key":"c","modifiers":["Meta"],"tab_id":12}`, clipboardMessage, clipboardFix},
 }
 
 // TestM22Refusals is UC57: each M2.2 argument has a bad_args check with its exact
@@ -316,24 +312,26 @@ func TestActRefForms(t *testing.T) {
 	}
 }
 
-// TestClipboardChord is spec 17.3, field rule 5, with the text of spec 17.4 (Secrets,
-// item 13).
-func TestClipboardChord(t *testing.T) {
-	for _, body := range []string{
+// TestClipboardChordPasses is row 1 of the Field Migration Table of #419: the daemon
+// refuses no chord (spec 17.5, clipboard and the chords, item 4). Each body that the
+// daemon refused with bad_args before #419 passes checkArgs, and so does each body
+// that passed before. The extension asks for the paste chord and refuses a copy or a
+// cut of a secret.
+func TestClipboardChordPasses(t *testing.T) {
+	refusedBefore := []string{
 		`"action":"key","key":"c","modifiers":["Meta"]`,
 		`"action":"key","key":"x","modifiers":["Meta"]`,
 		`"action":"key","key":"V","modifiers":["Meta"]`,
 		`"action":"key","key":"c","modifiers":["Meta","Shift"]`,
 		`"action":"key","key":"v","modifiers":["Shift","Meta"],"ref":"e1"`,
-	} {
-		wantRefusalText(t, "act", callArgs(body), clipboardMessage, clipboardFix)
 	}
-	for _, body := range []string{
+	passedBefore := []string{
 		`"action":"key","key":"a","modifiers":["Meta"]`,
 		`"action":"key","key":"c","modifiers":["Control"]`,
 		`"action":"key","key":"v","modifiers":[]`,
 		`"action":"key","key":"x"`,
-	} {
+	}
+	for _, body := range slices.Concat(refusedBefore, passedBefore) {
 		if _, refusal := checkArgs(toolNamed(t, "act"), json.RawMessage(callArgs(body))); refusal != nil {
 			t.Errorf("%s: %v", body, refusal)
 		}

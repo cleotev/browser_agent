@@ -503,7 +503,7 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 			list = append(list, *refusal)
 		}
 	}
-	for _, c := range m22Cases { // Whole args, with the clipboard chord.
+	for _, c := range m22Cases { // Whole args.
 		if _, refusal := checkArgs(toolNamed(t, c.tool), json.RawMessage(c.args)); refusal != nil {
 			list = append(list, *refusal)
 		}
