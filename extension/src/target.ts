@@ -439,9 +439,16 @@ export async function readTargets(
 
 // --- The file input of a control (#554; spec 17.5, file_upload, item 4)
 
-// An INPUT with the type file, in any case, and no `disabled` attribute.
+// An INPUT with the type file, in any case, and no `disabled` attribute on it or on a FIELDSET above
+// it in its tree. A form does not submit a field under a disabled FIELDSET, except a field in the
+// first LEGEND of that FIELDSET (HTML, from general knowledge). Here a field in a LEGEND counts as
+// disabled too, the safe side: LBA never gives a file to an input that its form would not submit.
 function isFileField(doc: SnapshotDoc, index: number): boolean {
-  return doc.tag(index) === "INPUT" && typeOf(doc, index) === "file" && doc.attribute(index, "disabled") === undefined;
+  if (doc.tag(index) !== "INPUT" || typeOf(doc, index) !== "file" || doc.attribute(index, "disabled") !== undefined) return false;
+  for (let at = doc.parent(index); at >= 0 && !doc.endsTree(at); at = doc.parent(at)) {
+    if (doc.tag(at) === "FIELDSET" && doc.attribute(at, "disabled") !== undefined) return false;
+  }
+  return true;
 }
 
 // The root of the tree of a node: its document or its shadow root, or -1 for a broken link.
@@ -451,13 +458,16 @@ function treeOf(doc: SnapshotDoc, index: number): number {
   return at;
 }
 
-// Rule 1: a LABEL with a non-empty `for` stands for the first element with that id in its tree
-// (its document or its shadow root), when that element is a file input.
-function labelled(doc: SnapshotDoc, index: number): number[] {
-  if (doc.tag(index) !== "LABEL") return [];
+// Rule 1: a LABEL with a non-empty `for` stands only for the first element with that id in its
+// tree (its document or its shadow root). That element is the input when it is a file input; in
+// each other case the label stands for no input, and the list is empty. Undefined for a node that
+// is not such a label.
+function labelled(doc: SnapshotDoc, index: number): number[] | undefined {
+  if (doc.tag(index) !== "LABEL") return undefined;
   const id = doc.attribute(index, "for");
-  if (id === undefined || id === "") return [];
+  if (id === undefined || id === "") return undefined;
   const tree = treeOf(doc, index);
+  if (tree < 0) return []; // A broken parent link names no tree, so it matches no other node.
   for (let at = 0; at < doc.backends.length; at++) {
     if (doc.attribute(at, "id") === id && treeOf(doc, at) === tree) return isFileField(doc, at) ? [at] : [];
   }
@@ -492,19 +502,23 @@ function inForm(doc: SnapshotDoc, index: number): number[] {
   return found;
 }
 
+// The file inputs that the node stands for: rule 1 alone for a LABEL with a non-empty `for`, else
+// rule 2 when it finds an input, else rule 3.
+function fileInputsAt(doc: SnapshotDoc, index: number): number[] {
+  const label = labelled(doc, index);
+  if (label !== undefined) return label;
+  const within = inside(doc, index);
+  return within.length > 0 ? within : inForm(doc, index);
+}
+
 // The one file input that a control stands for (#554; spec 17.5, file_upload, item 4), from one
 // snapshot in the session of the node, or undefined (none, two or more, or a node that left the
-// page). The first rule with an input decides. Each input is in the document of the node, so it
-// has the session, the frame, and the site of the node, which targetOf checked. A failed send
-// fails the call, as in readTargets.
+// page). Each input is in the document of the node, so it has the session, the frame, and the site
+// of the node, which targetOf checked. A failed send fails the call, as in readTargets.
 export async function fileInputOf(session: CdpSession, tabId: number, node: NodeRef): Promise<NodeRef | undefined> {
   const found = findNode(await snapshotOf(session, tabId, node), node.backendNodeId);
   if (found === undefined) return undefined;
-  for (const rule of [labelled, inside, inForm]) {
-    const inputs = rule(found.doc, found.index);
-    if (inputs.length === 0) continue;
-    if (inputs.length > 1) return undefined;
-    return { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[inputs[0]] };
-  }
-  return undefined;
+  const inputs = fileInputsAt(found.doc, found.index);
+  if (inputs.length !== 1) return undefined;
+  return { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[inputs[0]] };
 }

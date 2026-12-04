@@ -469,17 +469,21 @@ test("#554 a control that is not a file input: after the allow one DOMSnapshot.c
     assertFound(run, await allowed(run, { ref: drop }), 72);
   });
 
-  await t.test("(c) the one input of the form of a button, and of a label whose for names a text input; the disabled input and the inputs outside the form do not count", async (t) => {
+  await t.test("(c) the one input of the form of a button: the disabled input, the inputs under a disabled fieldset (also in its legend), and the inputs outside the form do not count; a label whose for names a text input stands for no input, so its call takes the click path", async (t) => {
     const run = await bootUpload(t);
     addPage(
       run,
       [
-        { backend: 80, name: "FORM", kids: [81, 82, 83, 84, 85] },
+        { backend: 80, name: "FORM", kids: [81, 82, 83, 84, 85, 86] },
         { backend: 81, name: "BUTTON" },
         { backend: 82, name: "INPUT", attrs: { type: "file" } },
         { backend: 83, name: "INPUT", attrs: { type: "file", disabled: "" } },
-        { backend: 84, name: "LABEL", attrs: { for: "caption" } },
+        { backend: 84, name: "LABEL", attrs: { for: "caption" }, box: [500, 200, 120, 30] },
         { backend: 85, name: "INPUT", attrs: { id: "caption", type: "text" } },
+        { backend: 86, name: "FIELDSET", attrs: { disabled: "" }, kids: [87, 89] },
+        { backend: 87, name: "LEGEND", kids: [88] },
+        { backend: 88, name: "INPUT", attrs: { type: "file" } },
+        { backend: 89, name: "INPUT", attrs: { type: "file" } },
       ],
       node("button", { name: "Attach", backend: 81 }),
       node("LabelText", { name: "Caption", backend: 84 }),
@@ -488,7 +492,14 @@ test("#554 a control that is not a file input: after the allow one DOMSnapshot.c
     const refs = await read(run);
 
     assertFound(run, await allowed(run, { ref: refs.Attach }), 82);
-    assertFound(run, await allowed(run, { ref: refs.Caption }), 82);
+
+    const before = logged(run).length;
+    const caption = await allowed(run, { ref: refs.Caption });
+    assert.deepEqual(caption.error, NO_CHOOSER, "no input, so the click of the label opens no chooser");
+    const sentNow = logged(run).slice(before);
+    assert.deepEqual(sentNow.filter(({ method }) => method === INTERCEPT).map(({ params }) => params), [{ enabled: true }, { enabled: false }], "the intercept on and off");
+    assert.ok(sentNow.some(({ method }) => method === MOUSE), "the click went out");
+    assert.equal(sentNow.some(({ method }) => method === SET_FILES), false, "no DOM.setFileInputFiles");
   });
 
   await t.test("(d) two inputs in the form keep the click: the snapshot, then the intercept on, the click, DOM.setFileInputFiles to the node of the chooser event, and the intercept off", async (t) => {
