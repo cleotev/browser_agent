@@ -835,9 +835,7 @@ function isNew(item: Item): boolean {
 
 // The listener of chrome.downloads.onCreated, in the first turn of the worker. The join of a
 // single event and the claim of the call happen in this turn, so the call cannot answer first.
-// An item that is not new is the person's: it joins no event of the default signal, the
-// fallback does not see it, and it does not wait in `unjoined`, so an event of its url stays
-// for the next item.
+// An item that is not new is the person's, so an event of its url stays for the next item.
 export function handleDownloadCreated(item: Item): void {
   if (!isNew(item)) return;
   const now = Date.now();

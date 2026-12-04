@@ -497,15 +497,15 @@ async function clickBlank(env: Env) {
   return env.chrome.openFrom(TAB, { url: BLANK_URL });
 }
 
-function startBlank(env: Env, fields: object = {}) {
-  const id = start(env, { url: BLANK_URL, finalUrl: BLANK_URL, ...fields });
+function startBlank(env: Env) {
+  const id = start(env, { url: BLANK_URL, finalUrl: BLANK_URL });
   env.chrome.downloads.items.get(id).filename = BLANK_PATH; // Chrome has the path at the pause (J1).
   return id;
 }
 
-async function blankClick(env: Env, fields: object = {}) {
+async function blankClick(env: Env) {
   const newTab = await clickBlank(env);
-  return { newTab, id: startBlank(env, fields) };
+  return { newTab, id: startBlank(env) };
 }
 
 // The group step of the join of a new tab waits for the gate, so its follow decision runs.
@@ -1473,8 +1473,6 @@ test("#462 on the origin of an agent tab with no link and a recent call, only an
       await detached(env);
       const id = start(env, fields(workerStart(env)));
       await settle();
-      await tick(env, JOIN_MS); // The window of an item that waits for its event.
-      await settle();
       if (holds) {
         heldOn(env, id, TAB);
         return;
@@ -1526,8 +1524,7 @@ const HISTORY = [
 test("#462 CC3-new-tab: the four old items of the record that come after the click on a target=_blank link get no hold, and only the download of the new tab asks", async (t) => {
   const env = await bootDownloads(t);
   const ws = workerStart(env);
-  await tick(env, 10_000); // The click of the record came 9.8 s after the worker start.
-  const { newTab, id } = await blankClick(env, { startTime: iso(Date.now()) });
+  const { newTab, id } = await blankClick(env);
   const old = HISTORY.map(([url, before]) => start(env, { url, finalUrl: url, state: "complete", startTime: iso(ws - before) }));
   await settle();
 
