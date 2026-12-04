@@ -1,7 +1,7 @@
 // eval_js: one Runtime.evaluate in the top document of an agent tab (spec 17.5, eval_js; plan D17,
-// D18, AM5, AM44, AM57; #406, #527). The page header comes from one read of the tab before the script
-// (landedPage), so a landed ask comes before the script runs, an allow does not run it twice, and the
-// value belongs to the document that the header names.
+// D18, AM5, AM44, AM57, AM80; #406, #527, #544). The page header comes from one read of the tab before
+// the script (landedPage), so a landed ask comes before the script runs, an allow does not run it
+// twice, and the value belongs to the document that the header names.
 
 import type { CdpSession } from "../cdp.js";
 import { withCall, withinLimit } from "../cdp.js";
@@ -11,7 +11,7 @@ import { landedPage } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, callTimeLeft, text, timeoutError } from "../dispatch.js";
 import { scriptOffError } from "../page_scripts.js";
-import { checkShot, scriptSecretError } from "../secrets.js";
+import { checkScript } from "../secrets.js";
 import { pageScriptsOn } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 
@@ -80,12 +80,15 @@ function refusalText(thrown: unknown, elapsed: number): string {
   throw thrown;
 }
 
-// Both checks come after the attach, the last wait before the send.
+// The three checks come after the attach, the last wait before the send.
 async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<string> {
   await session.ready(tabId);
   // The switch again: a Turn off can come while the call waits for the attach or the header, and then
   // no script runs (spec 17.5, eval_js, item 1; T15).
   if (!(await pageScriptsOn())) throw new ToolError(scriptOffError());
+  // The secret check again: a type_secret can end on the tab while the call waits for the attach or
+  // the header, and then no script runs (spec 17.5, eval_js, item 4; #544).
+  await checkScript(tabId);
   // With no time left for the reply, no script goes: it would run on after NO_END, and a retry would
   // run it twice.
   const wait = scriptWaitMs(callTimeLeft(call));
@@ -113,7 +116,7 @@ async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<
 // The daemon checked the args: tab_id, and script of 1 to 10,000 characters, with no frame (AM5).
 export const evalJs: ToolHandler = async (call) => {
   const tabId = call.args.tab_id as number;
-  await checkShot(tabId, scriptSecretError());
+  await checkScript(tabId);
   return withCall(call, async (session): Promise<Answer> => {
     const page = await landedPage(call, tabId);
     const script = cutTo(await run(call, session, tabId), SCRIPT_MAX);

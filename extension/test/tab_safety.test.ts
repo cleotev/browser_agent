@@ -167,7 +167,7 @@ test("R17 a tab that leaves its agent set and stays open keeps its entry but its
   assert.equal(env.chrome.tabs.closed.has(tab), false);
   assert.equal(env.chrome.debugger.attached.has(tab), false);
   assert.deepEqual(stored(env)[tab], withoutHandover(before));
-  assert.deepEqual(before, { ...FILLED, secret_typed: true });
+  assert.deepEqual(before, { ...FILLED, secret_typed: true, secret_in_page: true });
 });
 
 // --- A worker start and a port loss (A22, A26, A31)
@@ -343,7 +343,7 @@ test("R7 (4) a history move on a tab with no secret_typed writes nothing", async
 });
 
 for (const [name, teardown] of TEARDOWNS) {
-  test(`R7 (4) ${name} keeps secret_typed and history_move with the masked nodes`, async (t) => {
+  test(`R7 (4) ${name} keeps secret_typed, history_move, and secret_in_page with the masked nodes`, async (t) => {
     const env = await bootSafety(t);
     await safety(env).markSecretTyped(TAB);
     env.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
@@ -358,7 +358,7 @@ for (const [name, teardown] of TEARDOWNS) {
 
     assert.deepEqual(stored(env), {
       [TAB]: { ...DEFAULT, masked: [FIELD], secret_typed: true, history_move: true },
-      [OTHER_TAB]: { ...DEFAULT, secret_typed: true },
+      [OTHER_TAB]: { ...DEFAULT, secret_typed: true, secret_in_page: true },
     });
     assert.equal(await safety(env).masksAllText(TAB), true);
   });
@@ -514,10 +514,10 @@ test("unmaskWhere removes the masked nodes that its test takes, in one write, an
   await s.unmaskWhere(TAB, (key: any) => (seen.push(key), key.frame === "F1"));
   assert.equal(writes(env), count + 1);
   assert.deepEqual(seen, [FIELD, IN_FRAME], "the test reads each stored key");
-  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, masked: [FIELD], secret_typed: true });
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, masked: [FIELD], secret_typed: true, secret_in_page: true });
 
   await s.unmaskWhere(TAB, () => true);
-  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true }, "secret_typed stays");
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true, secret_in_page: true }, "secret_typed and secret_in_page stay");
 });
 
 test("isSticky matches the frame and the node", async (t) => {

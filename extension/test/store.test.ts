@@ -835,7 +835,7 @@ test("ensureBrowserId returns one value and keeps it in local storage", async (t
 });
 
 // #255: a write of sticky ids only shows nothing, so the badge and the pages skip its repaint
-// (#254). The masked nodes and the two flags of a type_secret show nothing either (#259). Each
+// (#254). The masked nodes and the flags of a type_secret show nothing either (#259, #544). Each
 // other change of a watched key shows.
 test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type_secret flags only, and shows each other change of a watched key", () => {
   const entry = (fields: object = {}) => ({ state: "agent", mode: null, sticky: [], masked: [], ...fields });
@@ -849,7 +849,8 @@ test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type
     ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
     ["the last masked node goes", change({ 12: entry({ masked: [{ frame: "F1", node: 3 }] }) }, { 12: entry() })],
     ["the mark of a password field on a masked node (#309)", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ masked: [{ node: 3, password: true }] }) })],
-    ["secret_typed", change(undefined, { 12: entry({ secret_typed: true }) })],
+    ["secret_typed and secret_in_page", change(undefined, { 12: entry({ secret_typed: true, secret_in_page: true }) })],
+    ["secret_in_page goes at a commit (#544)", change({ 12: entry({ secret_typed: true, secret_in_page: true }) }, { 12: entry({ secret_typed: true }) })],
     ["history_move", change({ 12: entry({ secret_typed: true }) }, { 12: entry({ secret_typed: true, history_move: true }) })],
     ["a mask beside a mode", change({ 12: entry({ mode: { mode: "ask_each" } }) }, { 12: entry({ mode: { mode: "ask_each" }, masked: [{ node: 3 }] }) })],
   ];
