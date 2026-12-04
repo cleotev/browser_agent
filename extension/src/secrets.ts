@@ -165,17 +165,27 @@ export async function maskedRecord(tabId: number, node: NodeRef): Promise<Masked
   return (await safetyOf(tabId)).masked.find((key) => isKey(tabId, key, node.sessionId, node.backendNodeId));
 }
 
-// eval_js while a mask holds (spec 17.5, eval_js, item 4; AM44, AM57), as
-// schema/fixtures/valid/response_error_secret_visible_eval_js.json has it.
-export function scriptSecretError(): ProtocolError {
+// The error of checkScript, as schema/fixtures/valid/response_error_secret_visible_eval_js.json
+// has it (AM57).
+function scriptSecretError(): ProtocolError {
   return { ...secretVisibleError(), fix: "A page script works again after the page changes." };
 }
 
+// eval_js while a secret can be in the page (spec 17.5, eval_js, item 4; AM44, AM57, AM80; #544): a
+// mask holds (maskOf: a masked node, or R7 (4)), or the document got a type_secret
+// (secret_in_page), whose value can stay in the page after its masked node ended. The mask also
+// covers the moment between the record and the flag of secretFill. A script can read a secret and
+// return it in a form that the mask does not match. It reads the entry once.
+export async function checkScript(tabId: number): Promise<void> {
+  const entry = await safetyOf(tabId);
+  if (entry.secret_in_page === true || maskOf(tabId, entry) !== NO_MASK) throw new ToolError(scriptSecretError());
+}
+
 // A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
-// command (spec 17.4, Secrets, items 10 and 12). eval_js passes scriptSecretError: a script can read
-// a secret and return it in a form that the mask does not match.
-export async function checkShot(tabId: number, error = secretVisibleError()): Promise<void> {
-  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(error);
+// command (spec 17.4, Secrets, items 10 and 12). A hidden field shows nothing, so secret_in_page
+// alone does not refuse an image (#544).
+export async function checkShot(tabId: number): Promise<void> {
+  if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
 }
 
 // The nodes of a copy or a cut chord, and `focusMayMove`: the focus at the key may be on a node

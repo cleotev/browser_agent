@@ -519,10 +519,10 @@ export async function secretCheck(session: CdpSession, call: ToolCall, target: T
   return { marked, counts: marked || passwordKey, kind };
 }
 
-// The fill of a secret after its checks: the aim (covered), the masked node and secret_typed
-// (R7 (4)), both site keys again, the attempt, DOM.focus, and the keys of the value. With `replace`
-// (form_fill) the value goes in as the text of a form_fill field (replaceText). act type_secret
-// types it as act type does.
+// The fill of a secret after its checks: the aim (covered), the masked node, secret_typed (R7 (4)),
+// and secret_in_page (#544), both site keys again, the attempt, DOM.focus, and the keys of the
+// value. With `replace` (form_fill) the value goes in as the text of a form_fill field
+// (replaceText). act type_secret types it as act type does.
 export async function secretFill(
   session: CdpSession,
   call: ToolCall,

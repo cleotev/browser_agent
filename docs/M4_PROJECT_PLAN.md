@@ -793,6 +793,14 @@ The Phase 5.5 review of the drafts D1 to D10 and of the edits of #423 and #424 (
 | AM78 | C2 (#424) | Its docs lists name `d1.json` to `d5.json`, `d10.json`, and `captcha-late.html`, and its `CLAUDE.md` lines name #462 and #466 too. (F31) |
 | AM79 | Epic #425 | "Out of scope" lists the six deferred M2.1 features that #402 deferred again, and the other items of section 4.1 with no issue. UC17 drops the tag `TBD-2`. (F08, F11) |
 
+### 9.9 Amendments from the decisions on found issues (2026-12-04)
+
+A review of a merged PR found an issue whose fix changes a decision, and the person decided it. An amendment changes the decision that it names, and the first text of that decision stays in its table (9.5). Spec 17.5 states the amended rule.
+
+| ID | Changes | Text |
+|---|---|---|
+| AM80 | AM44 (#544) | `eval_js` also returns `secret_visible` from a `type_secret` until the next commit of the top frame that is no history move, also after its masked node ended, because the value can stay in the page after the field leaves the tree (a one-page app that keeps the value) or while the page hides it (`display: none`). The flag `secret_in_page` of the document goes in `DOCUMENT_FLAGS` and `TEARDOWN_KEPT` (`extension/src/tab_safety.ts`), and the history move of ruling R7, rule 4, refuses on the way back. `screenshot` and `record_gif` keep the rule of `checkShot`, because a hidden field shows nothing. The texts of AM57 do not change. The review of the PR for #406 found the issue, and the person chose option A of #544 on 2026-12-04. |
+
 ## 11. Phase 5.5 outcome (2026-11-29)
 
 `docs/M4_REVIEW_NOTES.md` has each finding and the artifact of each check: the wire trace of each P1 tool (Check 1), the reference checklist (Check 2), the closure table (Check 3), the implications of each scope decision (Check 5), the state matrix and the seam grep (Check 6), the UC trace (Check 7), the hop table of each chain claim (Check 8), and the overlap list (Check 10).

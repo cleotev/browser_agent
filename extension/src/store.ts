@@ -278,6 +278,7 @@ export interface TabSafety {
   secret_typed?: boolean; // The tab got a type_secret.
   history_move?: boolean; // The last top navigation was a history move.
   captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
+  secret_in_page?: boolean; // The document got a type_secret: eval_js refuses until the next top-frame commit (#544, AM80).
 }
 
 // The surface fields of an alert: a Handover record, or a TabMode with the reason injection
@@ -342,13 +343,14 @@ export function isDefaultSafety(entry: TabSafety): boolean {
 
 // The tab_safety entries as the surfaces read them: each with the default for an absent field
 // and with no sticky ids, no masked nodes, and no flag of a type_secret, and none that is then
-// the default. No surface reads these: the sticky ids (#255), and the masked nodes,
-// `secret_typed`, and `history_move` of the read-back mask (#259).
+// the default. No surface reads these: the sticky ids (#255), the masked nodes,
+// `secret_typed`, and `history_move` of the read-back mask (#259), and `secret_in_page` of the
+// eval_js check (#544).
 function shownSafety(value: unknown): string {
   const shown: Record<string, TabSafety> = {};
   if (typeof value === "object" && value !== null) {
     for (const [tabId, entry] of Object.entries(value as Record<string, Partial<TabSafety>>)) {
-      const { secret_typed: _typed, history_move: _moved, ...rest } = safetyWithDefaults(entry);
+      const { secret_typed: _typed, history_move: _moved, secret_in_page: _inPage, ...rest } = safetyWithDefaults(entry);
       const kept = { ...rest, sticky: [], masked: [] };
       if (!isDefaultSafety(kept)) shown[tabId] = kept;
     }

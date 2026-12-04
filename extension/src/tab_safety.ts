@@ -2,8 +2,8 @@
 // Teardown and failure; plan 5.1, 5.2, A22, A26, R7, and R17). It lives through a
 // debugger detach, a Stop, and a tab that leaves its agent set. The features write it: the
 // state and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255),
-// the masked nodes and `secret_typed` (#259), and `captcha_done` (#257). Each access is one
-// step on the store chain, so a read sees the writes before it.
+// the masked nodes and `secret_typed` (#259), `captcha_done` (#257), and `secret_in_page`
+// (#544). Each access is one step on the store chain, so a read sees the writes before it.
 //
 // The rules of an entry (#251): a tab with no entry reads the default, and a change whose
 // result is the default removes the entry, and the key goes with the last one. A field
@@ -16,12 +16,14 @@ import type { Handover, MaskedNode, NodeKey, TabMode, TabSafety } from "./store.
 import { STORAGE_KEYS, changeSession, isDefaultSafety, safetyWithDefaults, withoutTabs } from "./store.js";
 
 type Entries = Record<string, TabSafety>;
-type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move" | "captcha_done";
+type OptionalField = "handover" | "cleared" | "secret_typed" | "history_move" | "captcha_done" | "secret_in_page";
 
 // What a worker start and a port loss keep (A26, plan R7 (4)). The state, the mode, the
 // sticky ids, and each other field go back to the default, also a field of a later issue,
-// which adds its name here if it must stay.
-const TEARDOWN_KEPT = ["masked", "secret_typed", "history_move"] as const;
+// which adds its name here if it must stay. A teardown does not change the document, so the
+// flag `secret_in_page` stays too (#544, AM80). It comes last, in the order of
+// markSecretTyped, so a teardown of a kept entry sees no change.
+const TEARDOWN_KEPT = ["masked", "secret_typed", "history_move", "secret_in_page"] as const;
 // `undefined` removes the field, so no stored entry holds an undefined value.
 function withField<K extends OptionalField>(
   entry: TabSafety,
@@ -279,10 +281,12 @@ export function unmaskWhere(tabId: number, ends: (key: NodeKey) => boolean): Pro
   });
 }
 
-// A type_secret ran on the tab (R7 (4)). The flag stays until the tab closes.
+// A type_secret ran on the tab (R7 (4)) and in its document (#544, AM80). secret_typed stays until
+// the tab closes. secret_in_page is a flag of the document (DOCUMENT_FLAGS): the next top-frame
+// commit ends it, and eval_js refuses while it holds (secrets.ts, checkScript).
 export function markSecretTyped(tabId: number): Promise<void> {
   return changeTab(tabId, (entry) =>
-    entry.secret_typed === true ? entry : { ...entry, secret_typed: true },
+    entry.secret_in_page === true ? entry : { ...entry, secret_typed: true, secret_in_page: true },
   );
 }
 
@@ -305,8 +309,8 @@ export async function masksAllText(tabId: number): Promise<boolean> {
   return masksAll(await safetyOf(tabId));
 }
 
-// The flags of one document (A12, #257).
-const DOCUMENT_FLAGS = ["cleared", "captcha_done"] as const;
+// The flags of one document (A12, #257, #544).
+const DOCUMENT_FLAGS = ["cleared", "captcha_done", "secret_in_page"] as const;
 
 // Ends the state of one document: the sticky ids, the masked nodes, and the flags of
 // DOCUMENT_FLAGS. The state, the mode, the handover, the two fields of plan R7 (4), and a
@@ -351,9 +355,9 @@ export function dropModes(): Promise<void> {
   }).then(() => undefined);
 }
 
-// Each entry keeps its masked nodes, secret_typed, and history_move, and drops the rest
-// (A22, A26). An entry that is then the default goes, and the key goes with the last one.
-// An entry with another key order counts as a change and costs one write.
+// Each entry keeps the fields of TEARDOWN_KEPT and drops the rest (A22, A26). An entry that is
+// then the default goes, and the key goes with the last one. An entry with another key order
+// counts as a change and costs one write.
 export function dropAllSafety(): Promise<void> {
   return changeEntries((entries) => {
     const next: Entries = {};
@@ -375,9 +379,9 @@ export function moveSafety(from: number, to: number): Promise<void> {
 }
 
 // A worker start and a port loss empty each tab set, so no call reaches an old tab (A22,
-// A31). The masked nodes and the two fields of plan R7 (4) stay, because a tab can come
-// back through tab_add with the secret still in its field (A26). runTeardown never passes
-// `stop`. The check keeps this hook right if that changes.
+// A31). The fields of TEARDOWN_KEPT stay, because a tab can come back through tab_add with
+// the secret still in its field or in its page (A26, #544).
+// runTeardown never passes `stop`. The check keeps this hook right if that changes.
 export async function teardownSafety(reason: TeardownReason): Promise<void> {
   if (reason !== "stop") await dropAllSafety();
 }
@@ -388,15 +392,15 @@ type Commit = Pick<
 >;
 
 // A new document in the top frame (frameId 0) ends the sticky ids, the masked nodes, and
-// the flags `cleared` and `captcha_done` of its tab. The state, the mode, and the handover
-// stay (spec 17.4, Teardown and failure; A12, D32, D52). A navigation inside one document sends no
-// onCommitted (from general knowledge, not tested live), so a route change of a one-page
+// the flags of DOCUMENT_FLAGS of its tab. The state, the mode, and the handover stay (spec
+// 17.4, Teardown and failure; A12, D32, D52; #544). A navigation inside one document sends
+// no onCommitted (from general knowledge, not tested live), so a route change of a one-page
 // app keeps them. A prerendered page commits with another frameId, and its activation may
-// send no commit of frame 0, so it keeps them too (from general knowledge, not tested
-// live; the safe direction). On a tab that got a type_secret, the same commit marks a
-// history move (`forward_back`) and ends the mark at any other commit, because Chrome can
-// put the typed value back after `back` while no masked node is left (plan R7 (4); from
-// general knowledge, row J12 of #244 measures it). Both changes are one step on the store chain,
+// send no commit of frame 0, so it keeps them too (from general knowledge, not tested live;
+// the safe direction). On a tab that got a type_secret, the same commit marks a history
+// move (`forward_back`) and ends the mark at any other commit, because Chrome can put the
+// typed value back after `back` while no masked node is left (plan R7 (4); from general
+// knowledge, row J12 of #244 measures it). Both changes are one step on the store chain,
 // because Chrome sends this event for each top-frame commit of each tab, an agent tab or
 // not.
 export function handleCommitted({ tabId, frameId, transitionQualifiers }: Commit): void {

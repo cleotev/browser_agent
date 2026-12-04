@@ -10,7 +10,8 @@
 // - "Values" and "The time limit": the fake gives each reply form of Chrome on demand, which a
 //   scratch Chrome gives only for some (the -32603 of J10 at a time on the fake clock, #527, a thrown
 //   primitive, and a held attach that uses the time of the call).
-// - "Secrets": AM44 for this tool.
+// - "Secrets": AM44 and AM80 (#544) for this tool; no gate row can time a history move inside a held
+//   attach.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -523,11 +524,13 @@ for (const left of [1_000, 500]) {
   });
 }
 
-// --- Secrets (AM44)
+// --- Secrets (AM44, AM80)
+
 
 const MASKS: [string, object][] = [
   ["a masked node on the tab", { state: "agent", mode: null, sticky: [], masked: [{ node: 30 }] }],
   ["after a history move of a tab that got a type_secret (R7 (4))", { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, history_move: true }],
+  ["after a type_secret in this document, also with no masked node (#544)", { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, secret_in_page: true }],
 ];
 
 for (const [name, entry] of MASKS) {
@@ -541,3 +544,19 @@ for (const [name, entry] of MASKS) {
     noDebugger(env, "no attach and no command");
   });
 }
+
+test("#544 a history move of a tab that got a type_secret, while the attach of a call is held after the first check passed, gives secret_visible with the attach commands and no Runtime.evaluate", async (t) => {
+  const env = await bootEval(t, { on: true });
+  // A type_secret, then a commit that is no history move: no mask and no secret_in_page.
+  env.chrome.storage.session.data.tab_safety = { [TAB]: { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true } };
+
+  const gate = await heldAtAttach(env, "late-move");
+  env.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  const late = await released(env, "late-move", gate);
+
+  assert.equal(late.ok, false);
+  assert.deepEqual(late.error, SECRET_VISIBLE);
+  assert.deepEqual(late.cdp, FIRST_ATTACH);
+  assert.deepEqual(evaluates(env), [], "no Runtime.evaluate");
+});

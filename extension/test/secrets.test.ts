@@ -1,8 +1,9 @@
 // Secrets in the extension (#259; spec 17.4, Secrets; plan D48 to D55, A2, A7 to A10, A26,
 // A31, R2, R7, R12, R21): the inner secret_site, act type_secret, both site keys again, the
-// attempt count, the rule for a password key, and the read-back mask of each reader of the tree
-// (read_page, the act items, find, wait_for with text, screenshot), driven by the frames that
-// reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the fake storage.
+// attempt count, the rule for a password key, the read-back mask of each reader of the tree
+// (read_page, the act items, find, wait_for with text, screenshot), and the eval_js refusal after
+// a type_secret (#544), driven by the frames that reach the worker, on the fake layout of
+// fake_page.ts, the fake debugger, and the fake storage.
 // The fields of the fake page hold what the key events typed, and the AX tree shows it in the
 // form of the fixtures of page_text: a field with its value and a static text node under it
 // (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
@@ -52,6 +53,7 @@ const INSERT = "Input.insertText";
 const FOCUS_NODE = "DOM.focus";
 const EMULATION = "Emulation.setFocusEmulationEnabled";
 const SHOT = ["Page.getLayoutMetrics", "Page.captureScreenshot"];
+const EVALUATE = "Runtime.evaluate"; // The row of eval_js in spec 18.1, which one test allows.
 // The rows of spec 18.1 that these tests reach: act type, type_secret (with the box, the scroll,
 // and the hit test of a ref), act click up to its protected step (the snapshot, #305), read_page,
 // find, wait_for, screenshot, and the commands of an attach.
@@ -76,6 +78,7 @@ const errorOf = (code: string) => readFixture(`response_error_${code}.json`).err
 const MISMATCH = errorOf("secret_site_mismatch");
 const ATTEMPTS = errorOf("secret_attempts");
 const VISIBLE = errorOf("secret_visible");
+const SCRIPT_VISIBLE = errorOf("secret_visible_eval_js");
 const PASSWORD_KEY = {
   code: "bad_args",
   message: "A password key goes only into a password field.",
@@ -152,8 +155,12 @@ function trackKeys(run: Run) {
 
 // A worker that owns TAB and SECOND_TAB on PAGE_URL, with the fake page. `sites` is the list
 // site_always (#252); with none, bootWorker stores the sites of the M1 and M2.1 tests, which
-// hold SITE and FRAME_SITE. `page` changes the docs and the trees before the start.
-async function bootSecrets(t: TestContext, { sites, page }: { sites?: string[]; page?: (run: Run) => void } = {}): Promise<Run> {
+// hold SITE and FRAME_SITE. `page` changes the docs and the trees before the start. `allow` adds
+// the commands of another row of spec 18.1 for one test (eval_js, #544).
+async function bootSecrets(
+  t: TestContext,
+  { sites, page, allow = [] }: { sites?: string[]; page?: (run: Run) => void; allow?: readonly string[] } = {},
+): Promise<Run> {
   const env = await bootWorker(t, sites === undefined ? {} : { sites: { always: sites } });
   const run = env as Run;
   run.fields = new Map();
@@ -167,7 +174,7 @@ async function bootSecrets(t: TestContext, { sites, page }: { sites?: string[]; 
   fakePage(env.chrome, run.docs);
   trackKeys(run);
   t.after(() => {
-    assert.deepEqual(commands(run.chrome).filter((method) => !ALLOWED.has(method)), [], "each command is in a row of spec 18.1");
+    assert.deepEqual(commands(run.chrome).filter((method) => !ALLOWED.has(method) && !allow.includes(method)), [], "each command is in a row of spec 18.1");
   });
   return run;
 }
@@ -618,6 +625,39 @@ test("R7 (3) a field that leaves the tree with no navigation ends the record at 
   const shot = await call(run, "screenshot", {});
   assert.equal(shot.ok, true, JSON.stringify(shot.error));
   assert.ok(commandsOf(run).some(({ method }) => method === "Page.captureScreenshot"));
+});
+
+test("#544 AM80 after a type_secret whose masked node a full tree read ended, screenshot works but eval_js gives secret_visible with the fix of a page script and sends no command; after a top-frame commit that is no history move it sends one Runtime.evaluate, and after a history move it gives secret_visible again", async (t) => {
+  const run = await bootSecrets(t, { allow: [EVALUATE] });
+  run.chrome.debugger.results.set(EVALUATE, { result: { type: "string", value: "LBA-SCRIPT" } });
+  await run.chrome.runtime.sendMessage({ type: "page_scripts", on: true });
+  await flush();
+  const peek = { script: "btoa(document.querySelector('input[type=password]').value)" };
+  assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
+
+  // The field leaves the tree and its value stays in the page (display: none, or a one-page app).
+  run.trees.top = () => root(node("heading", { name: "Signed in", backend: 90 }));
+  await readItems(run);
+  assert.deepEqual(maskedOf(run), [], "the read with no node of the id ended the record");
+  const shot = await call(run, "screenshot", {});
+  assert.equal(shot.ok, true, JSON.stringify(shot.error));
+
+  const before = commandsOf(run).length;
+  const refused = await call(run, "eval_js", peek);
+  assert.deepEqual(refused.error, SCRIPT_VISIBLE);
+  assert.deepEqual(commandsOf(run).slice(before), [], "no command goes out");
+
+  run.chrome.fireCommitted(TAB);
+  await flush();
+  const ran = await call(run, "eval_js", peek);
+  assert.equal(ran.ok, true, JSON.stringify(ran.error));
+  assert.equal(ran.result.page.script, '"LBA-SCRIPT"');
+  assert.equal(commandsOf(run, EVALUATE).length, 1);
+
+  run.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
+  await flush();
+  assert.deepEqual((await call(run, "eval_js", peek)).error, SCRIPT_VISIBLE, "the history move of R7 (4)");
+  assert.equal(commandsOf(run, EVALUATE).length, 1, "no second Runtime.evaluate");
 });
 
 test("R7 (3) a masked field of a frame session ends only at a read that holds that frame: a read that left the frame out ends nothing", async (t) => {

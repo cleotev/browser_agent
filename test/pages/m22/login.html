@@ -55,8 +55,18 @@ document.addEventListener("click", function (e) {
 });
 // The report has the length of the field, never its value.
 document.addEventListener("input", function (e) { report("input", e, e.target.value.length); });
+// With hide=display in the query, the first click on hide sets display: none on the form, so the form
+// and its values stay in the document (#544), and reports hidden with v=display. Else it removes the form.
+var hideMode = new URLSearchParams(location.search).get("hide");
 document.getElementById("hide").addEventListener("click", function () {
   var form = document.getElementById("login-form");
+  if (hideMode === "display") {
+    if (form.style.display !== "none") {
+      form.style.display = "none";
+      report("hidden", null, "display");
+    }
+    return;
+  }
   if (form) {
     form.remove();
     report("hidden");
