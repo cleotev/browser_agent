@@ -2,8 +2,9 @@
 // Teardown and failure; plan 5.1, 5.2, A22, A26, R7, and R17). It lives through a
 // debugger detach, a Stop, and a tab that leaves its agent set. The features write it: the
 // state and the handover (#254), the mode and `cleared` (#262), the sticky ids (#255),
-// the masked nodes and `secret_typed` (#259), `captcha_done` (#257), and `secret_in_page`
-// (#544). Each access is one step on the store chain, so a read sees the writes before it.
+// the masked nodes and `secret_typed` (#259), `captcha_done` (#257, #468), and
+// `secret_in_page` (#544). Each access is one step on the store chain, so a read sees the
+// writes before it.
 //
 // The rules of an entry (#251): a tab with no entry reads the default, and a change whose
 // result is the default removes the entry, and the key goes with the last one. A field
@@ -169,14 +170,16 @@ export async function beginHandover(tabId: number, handover: Handover): Promise<
 // The end of a handover (#254): state `agent` and no record, in one step. The mode, the
 // sticky ids, the masked nodes, and each other field stay. It gives the record, or null
 // for a tab with none. With `done` (the Done of the person), the end of a CAPTCHA record
-// also sets `captcha_done` in the same step (#257; captcha.ts says why).
-export async function takeHandover(tabId: number, done = false): Promise<Handover | null> {
+// also sets `captcha_done` in the same step (#257; captcha.ts says why), and so does the end
+// of a request record when `done.sign` says that the stored tree of the tab showed a sign at
+// Done (#468; handover.ts reads it). The kind is read here, in the step, so the rule is too.
+export async function takeHandover(tabId: number, done?: { sign: boolean }): Promise<Handover | null> {
   let taken: Handover | null = null;
   await changeTab(tabId, (entry) => {
     taken = entry.handover ?? null;
     if (entry.state === "agent" && taken === null) return entry;
     const next: TabSafety = { ...withField(entry, "handover", undefined), state: "agent" };
-    return done && taken?.kind === "captcha" ? withField(next, "captcha_done", true) : next;
+    return done !== undefined && taken !== null && (taken.kind === "captcha" || done.sign) ? withField(next, "captcha_done", true) : next;
   });
   return taken;
 }

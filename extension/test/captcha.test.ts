@@ -1,19 +1,34 @@
-// The CAPTCHA check (#257; spec 17.4, Hand over and CAPTCHA, items 6 to 8; plan D62, A11,
-// A28): the frame patterns, the signs of a challenge, and the check on the stored tree. The
-// names of the J9 cases are the live names of the J9 record of #244 (Chrome 158.0.8127.37,
-// test/investigate/m22/records-m22.md). fixtures/ax_hcaptcha.json is NOT a live capture: it
-// is a tree written by hand from the two frame titles of the hCaptcha vendor script (from
-// general knowledge), because hCaptcha refuses loopback hosts and #244 read no hCaptcha tree
-// (D66, A11). The call places (navigate, tab_open, act, wait_for) have their cases in the
-// tests of each tool.
+// The CAPTCHA check (#257, #468; spec 17.4, Hand over and CAPTCHA, items 6 to 8; plan D62,
+// A11, A28): the frame patterns and the signs of a challenge (captcha_match.ts), the check on
+// the stored tree, the check after each new full tree read of read_page, find, and wait_for
+// (#468), and the flag `captcha_done` of Done of a hand_over on a stored tree with a sign
+// (#468). The names of the J9 cases are the live names of the J9 record of #244 (Chrome
+// 158.0.8127.37, test/investigate/m22/records-m22.md). fixtures/ax_hcaptcha.json is NOT a
+// live capture: it is a tree written by hand from the two frame titles of the hCaptcha vendor
+// script (from general knowledge), because hCaptcha refuses loopback hosts and #244 read no
+// hCaptcha tree (D66, A11). The other call places (navigate, tab_open, act, and wait_for with
+// `until: user_done`) have their cases in the tests of each tool.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { CAPTCHA_FRAMES, CAPTCHA_SIGNS, captchaIn, vendorFrame } from "../dist/captcha.js";
+import { CAPTCHA_FRAMES, CAPTCHA_SIGNS, captchaIn, vendorFrame } from "../dist/captcha_match.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { buttons, node, PAGE_URL, root, setTrees, type Shape, TREE } from "./ax_trees.ts";
-import { bootWorker, CLIENT, commands, type Env, eventsNamed, flush, sayHello } from "./fake_chrome.ts";
+import { buttons, node, PAGE_URL, root, rootAt, setTrees, type Shape, TREE } from "./ax_trees.ts";
+import {
+  answered,
+  bootWorker,
+  CLIENT,
+  commands,
+  type Env,
+  eventsNamed,
+  FIRST_ATTACH,
+  flush,
+  request,
+  responseTo,
+  sayHello,
+  validateResult,
+} from "./fake_chrome.ts";
 import { own, send, TAB } from "./prompt_kit.ts";
 import { EXT_DIR, readJson } from "./support.ts";
 
@@ -114,16 +129,26 @@ test("the hand-written hCaptcha tree (not a live capture) matches by its two fra
 // --- checkCaptcha on the stored tree, in a worker on the fake clock
 
 const captchaEvents = (env: Env) => eventsNamed(env.port, "captcha_detected");
-const recordOf = (env: Env) => env.chrome.storage.session.data.tab_safety?.[TAB]?.handover;
+const safetyIn = (env: Env) => env.chrome.storage.session.data.tab_safety?.[TAB];
+const recordOf = (env: Env) => safetyIn(env)?.handover;
+const stateIn = (env: Env) => safetyIn(env)?.state ?? "agent";
 
-// TAB of CLIENT on a loopback page, with `top` as its stored tree after one read_page.
+// TAB of CLIENT on a loopback page, with `top` as its stored tree, stored with no check: the
+// read_page runs in state `user` from hand_over, so its check starts nothing (#468), and Stop
+// then ends the handover with no flag.
 async function bootStored(t: TestContext, top: Shape): Promise<Env> {
   const env = await bootWorker(t, { clock: true });
   await sayHello(env, "hermes");
   await own(env, CLIENT, TAB, PAGE_URL);
   setTrees(env.chrome, { top });
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Hold the tab" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
   const read = await send(env, "read_page", { tab_id: TAB, filter: "all" });
   assert.equal(read.ok, true, JSON.stringify(read.error));
+  await env.mods.handover.endHandover(TAB, "stopped");
+  await flush();
+  assert.equal(recordOf(env), undefined);
+  assert.deepEqual(captchaEvents(env), []);
   return env;
 }
 
@@ -178,16 +203,15 @@ test("checkCaptcha on a tab with no stored tree starts no handover and sends no 
 test("after Done on a CAPTCHA handover, the check of the same document starts no new handover on the solved widget, and after a top-frame commit it does", async (t) => {
   const env = await bootStored(t, root(node("checkbox", { name: "I'm not a robot" })));
   await check(env);
-  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
-  await flush();
+  await done(env);
   assert.equal(recordOf(env), undefined);
-  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].captcha_done, true);
+  assert.equal(safetyIn(env).captcha_done, true);
 
   // The solved checkbox keeps its name in the next stored tree.
   assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
   await check(env);
   assert.equal(captchaEvents(env).length, 1);
-  assert.equal(env.chrome.storage.session.data.tab_safety[TAB].state ?? "agent", "agent");
+  assert.equal(stateIn(env), "agent");
 
   env.chrome.fireCommitted(TAB);
   await flush();
@@ -200,7 +224,7 @@ test("after widget_gone, a widget that shows again on the same document starts a
   await check(env);
   await env.mods.handover.endHandover(TAB, "widget_gone");
   await flush();
-  assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.captcha_done, undefined);
+  assert.equal(safetyIn(env)?.captcha_done, undefined);
 
   assert.equal((await send(env, "read_page", { tab_id: TAB, filter: "all" })).ok, true);
   await check(env);
@@ -216,4 +240,189 @@ test("widget_gone ends only a CAPTCHA record: a request record from hand_over st
   await flush();
   assert.equal(recordOf(env).kind, "request");
   assert.deepEqual(eventsNamed(env.port, "user_done"), []);
+});
+
+// --- The check after each new full tree read (#468; spec 17.4, Hand over and CAPTCHA, item 6)
+// The widget renders after the load: the frame session of the reCAPTCHA anchor attaches with
+// its checkbox. The attach is a frame event, so the stored tree of the load is not fresh, and
+// find reads too. Each read tool runs the check after its commit and before its response.
+
+const FOCUS = "Emulation.setFocusEmulationEnabled";
+const LOAD = root(...buttons("Add one", "Reset"));
+const CHECKBOX = rootAt(RECAPTCHA_ANCHOR, node("checkbox", { name: "I'm not a robot" }));
+// The names of the J9 badge page, with no sign, in a reCAPTCHA frame (A11, A28).
+const BADGE = rootAt(RECAPTCHA_ANCHOR, ...J9.badge.slice(1).map((name) => node("StaticText", { name })));
+
+// The commands of each tool (spec 18.1): the attach of the first read, the tree reads, and
+// focus emulation around the wait of wait_for. The check adds none.
+const READ_ROW: readonly string[] = [...FIRST_ATTACH, TREE];
+const READS = [
+  { tool: "read_page", args: { filter: "all" }, row: READ_ROW },
+  { tool: "find", args: { query: "Add one" }, row: READ_ROW },
+  { tool: "wait_for", args: { until: "text", value: "Add one", quiet_ms: 1_500 }, row: [...READ_ROW, FOCUS] },
+];
+
+let calls = 0;
+
+// One call on TAB, and the loop runs until its response.
+async function answer(env: Env, tool: string, args: object) {
+  const id = `call-${++calls}`;
+  env.port.deliver(request(id, tool, { tab_id: TAB, ...args }));
+  for (let pass = 0; pass < 20 && !answered(env, id); pass++) await flush();
+  return responseTo(env.port, id);
+}
+
+// TAB of CLIENT on a loopback page, with LOAD as its stored tree after one read_page, and no
+// event.
+async function bootLoad(t: TestContext): Promise<Env> {
+  const env = await bootWorker(t, { clock: true });
+  await sayHello(env, "hermes");
+  await own(env, CLIENT, TAB, PAGE_URL);
+  setTrees(env.chrome, { top: LOAD });
+  const read = await answer(env, "read_page", { filter: "all" });
+  assert.equal(read.ok, true, JSON.stringify(read.error));
+  assert.deepEqual(captchaEvents(env), []);
+  return env;
+}
+
+// The frame session of the widget attaches, with `frame` as its tree.
+async function widgetRenders(env: Env, frame: Shape = CHECKBOX) {
+  setTrees(env.chrome, { top: LOAD, s1: frame });
+  await env.mods.cdp.attach(CLIENT, TAB);
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: RECAPTCHA_ANCHOR });
+  await flush();
+}
+
+// Done of the person in the alert.
+async function done(env: Env) {
+  await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: TAB });
+  await flush();
+}
+
+const treeReads = (response: any) => response.cdp.filter((method: string) => method === TREE);
+
+for (const { tool, args, row } of READS) {
+  test(`UC34 a ${tool} that reads a late widget gives captcha_detected before its answer and the state user, a second ${tool} gives none, and after Done none`, async (t) => {
+    const env = await bootLoad(t);
+    await widgetRenders(env);
+
+    const first = await answer(env, tool, args);
+
+    assert.equal(first.ok, true, JSON.stringify(first.error));
+    validateResult(tool, first.result);
+    assert.deepEqual(treeReads(first), [TREE, TREE], "the top and the frame");
+    assert.deepEqual(captchaEvents(env), [{ v: PROTOCOL_VERSION, type: "event", name: "captcha_detected", client: CLIENT, tab_id: TAB }]);
+    assert.ok(env.port.posted.indexOf(captchaEvents(env)[0]) < env.port.posted.indexOf(first), "the event goes out before the answer");
+    assert.equal(recordOf(env).kind, "captcha");
+    assert.equal(stateIn(env), "user");
+    assert.deepEqual(commands(env.chrome).filter((method) => !row.includes(method)), [], "each command is in the row of the tool");
+
+    const second = await answer(env, tool, args);
+    assert.equal(second.ok, true, JSON.stringify(second.error));
+    assert.equal(captchaEvents(env).length, 1, "a read in state user starts nothing");
+
+    await done(env);
+    assert.equal(safetyIn(env).captcha_done, true);
+    const third = await answer(env, tool, args);
+    assert.equal(third.ok, true, JSON.stringify(third.error));
+    assert.equal(captchaEvents(env).length, 1, "the solved widget of the document starts nothing");
+    assert.equal(stateIn(env), "agent");
+  });
+
+  test(`A11 A28 a ${tool} that reads only the reCAPTCHA badge and its frame starts no handover`, async (t) => {
+    const env = await bootLoad(t);
+    await widgetRenders(env, BADGE);
+
+    const response = await answer(env, tool, args);
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.deepEqual(treeReads(response), [TREE, TREE], "the top and the frame");
+    assert.deepEqual(captchaEvents(env), []);
+    assert.equal(recordOf(env), undefined);
+  });
+}
+
+test("a find on a fresh stored tree reads nothing and runs no check, also with a sign that no flag covers", async (t) => {
+  const env = await bootLoad(t);
+  await widgetRenders(env);
+  const first = await answer(env, "find", { query: "Add one" });
+  assert.deepEqual(first.cdp, [TREE, TREE]);
+  assert.equal(captchaEvents(env).length, 1);
+  // Stop ends the handover with no flag, and the stored tree stays fresh.
+  await env.mods.handover.endHandover(TAB, "stopped");
+  await flush();
+  assert.equal(recordOf(env), undefined);
+
+  const second = await answer(env, "find", { query: "Add one" });
+
+  assert.equal(second.ok, true, JSON.stringify(second.error));
+  assert.deepEqual(second.cdp, []);
+  assert.equal(captchaEvents(env).length, 1);
+  assert.equal(recordOf(env), undefined);
+});
+
+test("UC34 a read_page with a stale cursor that reads a late widget gives stale_ref with captcha_detected before it, and the state user", async (t) => {
+  const env = await bootLoad(t);
+  const paged = await answer(env, "read_page", { filter: "all", max_items: 1 });
+  const cursor = paged.result.result.more_cursor;
+  assert.equal(typeof cursor, "string");
+  await widgetRenders(env);
+
+  const response = await answer(env, "read_page", { filter: "all", cursor });
+
+  assert.equal(response.ok, false);
+  assert.equal(response.error.code, "stale_ref");
+  assert.equal(captchaEvents(env).length, 1);
+  assert.ok(env.port.posted.indexOf(captchaEvents(env)[0]) < env.port.posted.indexOf(response), "the event goes out before the failure");
+  assert.equal(recordOf(env).kind, "captcha");
+  assert.equal(stateIn(env), "user");
+});
+
+test("#468 Done of a hand_over on a stored tree with a sign sets captcha_done, and the next read_page gives user_done and no captcha_detected", async (t) => {
+  const env = await bootStored(t, root(...buttons("Add one"), node("checkbox", { name: "I'm not a robot" })));
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Solve the check" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
+  assert.equal(recordOf(env).kind, "request");
+
+  await done(env);
+  assert.equal(safetyIn(env).captcha_done, true);
+  const read = await answer(env, "read_page", { filter: "all" });
+
+  assert.equal(read.ok, true, JSON.stringify(read.error));
+  const userDone = eventsNamed(env.port, "user_done");
+  assert.deepEqual(userDone, [{ v: PROTOCOL_VERSION, type: "event", name: "user_done", client: CLIENT, tab_id: TAB }]);
+  assert.ok(env.port.posted.indexOf(userDone[0]) < env.port.posted.indexOf(read), "the event goes out before the answer");
+  assert.deepEqual(captchaEvents(env), []);
+  assert.equal(stateIn(env), "agent");
+});
+
+test("#468 Done of a hand_over after a top-frame commit sets no captcha_done from the stored tree of the page that the person left", async (t) => {
+  const env = await bootStored(t, root(...buttons("Add one"), node("checkbox", { name: "I'm not a robot" })));
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Solve the check" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
+  await env.mods.cdp.attach(CLIENT, TAB);
+  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "TOP", loaderId: "L-NEXT", url: PAGE_URL }, type: "Navigation" });
+  await flush();
+
+  await done(env);
+
+  assert.equal(safetyIn(env)?.captcha_done, undefined);
+  assert.equal(stateIn(env), "agent");
+  assert.equal(eventsNamed(env.port, "user_done").length, 1);
+});
+
+test("#468 Done of a hand_over with no sign in the stored tree sets no flag, and a later read of the sign starts a CAPTCHA handover", async (t) => {
+  const env = await bootLoad(t);
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Pick a seat" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
+
+  await done(env);
+  assert.equal(safetyIn(env)?.captcha_done, undefined);
+  assert.equal(stateIn(env), "agent");
+  await widgetRenders(env);
+  const read = await answer(env, "read_page", { filter: "all" });
+
+  assert.equal(read.ok, true, JSON.stringify(read.error));
+  assert.equal(captchaEvents(env).length, 1);
+  assert.equal(recordOf(env).kind, "captcha");
 });

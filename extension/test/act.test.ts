@@ -5884,16 +5884,22 @@ test("UC40 an act with page_changed true onto a page with a widget returns its n
   assert.equal(next.error.code, "user_has_control");
 });
 
-test("an act with page_changed false runs no CAPTCHA check, also with a widget in the stored tree", async (t) => {
+// The read_page runs the check on its stored tree (#468). Stop ends that handover and sets no
+// flag, so the widget stays in the stored tree with no flag over it.
+test("an act with page_changed false runs no CAPTCHA check, also with a widget in the stored tree that no flag covers", async (t) => {
   const page = basePage();
   page.trees.top = root(node("button", { name: "Press me", backend: 10 }), node("checkbox", { name: "Verify you are human" }));
   const run = await bootAct(t, page);
   await read(run);
+  assert.equal(captchaEvents(run).length, 1, "the check of the read");
+  await run.mods.handover.endHandover(TAB, "stopped");
+  await flush();
+  assert.equal(safetyState(run), "agent");
 
   const response = await act(run, "click", { action: "click", ref: "e1" });
 
   assert.deepEqual(response.result.result, { ok: true, page_changed: false, generation: 1 });
-  assert.deepEqual(captchaEvents(run), []);
+  assert.equal(captchaEvents(run).length, 1, "no second captcha_detected");
   assert.equal(safetyState(run), "agent");
 });
 

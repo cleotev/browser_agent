@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 captcha-late</title>
+</head>
+<body>
+<p><button id="add" type="button">Add one</button> <span id="count">0</span></p>
+<div id="widget"></div>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "captcha-late", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var count = 0;
+var steps = {"add": 1};
+document.addEventListener("click", function (e) {
+  var step = steps[e.target.id];
+  if (step) {
+    count += step;
+    document.getElementById("count").textContent = count;
+    report("click", e, count);
+    return;
+  }
+  report("click", e);
+});
+// The query `after` is the time in ms from the load to the sign, a whole count. Any other
+// value, and no value, gives 4000, longer than the quiet wait of the load of a tab_open.
+var raw = new URLSearchParams(location.search).get("after");
+var after = raw !== null && /^[0-9]+$/.test(raw) ? Number(raw) : 4000;
+function addSign() {
+  document.getElementById("widget").innerHTML = "<p><label><input type=\"checkbox\" id=\"robot\"> I'm not a robot</label></p>";
+  report("widget", null, after);
+}
+window.addEventListener("load", function () {
+  report("load");
+  setTimeout(addSign, after);
+});
+</script>
+</body>
+</html>
