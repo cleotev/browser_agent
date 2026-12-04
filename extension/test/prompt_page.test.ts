@@ -68,6 +68,12 @@ function button(root: FakeElement, text: string) {
   return found;
 }
 
+// The same elements in order: deepEqual compares by value, not by identity.
+function assertSame(actual: unknown[], expected: unknown[], message: string) {
+  assert.equal(actual.length, expected.length, message);
+  actual.forEach((item, index) => assert.equal(item, expected[index], `${message}: item ${index}`));
+}
+
 const results = (env: Env) => bindResults(env.port);
 
 async function bound(env: Env) {
@@ -184,13 +190,11 @@ test("the window entry observes the inner box and the answer area and fits its w
   env.chrome.windows.addPopup(windowId);
   const page = await openEntry(t, env, "prompt");
   const { inner, answer } = openParts(page.doc.body);
-  assert.equal(page.popup.observed.length, 2);
-  assert.equal(page.popup.observed[0], inner);
-  assert.equal(page.popup.observed[1], answer);
+  assertSame(page.popup.observed, [inner, answer], "the observed parts");
   page.doc.body.boxHeight = page.popup.innerHeight;
   inner.boxHeight = 246;
   answer.boxHeight = 41;
-  page.popup.bodyResized();
+  page.popup.contentResized();
   await tick({ t }, FIT_SETTLE_MS);
   assert.deepEqual(env.chrome.windows.updates.at(-1), { windowId, properties: { height: 399 } });
 });
@@ -652,7 +656,7 @@ test("UC31 (a) a write of a panel record, a new window alert, and a write of the
   t.mock.timers.tick(300);
 
   const panel = kindRecord("protected", { id: "panel", key: "protected:panel", surface: "panel", panel_window_id: FIRST_WINDOW });
-  const client = { client_name: "hermes", client_path: "/bin/hermes", label: null, profile_directory: null, paired: false };
+  const client = { ...HERMES, label: null, profile_directory: null, paired: false };
   for (const write of [{ prompts: promptsOf(OLDER, panel) }, { tab_safety: windowAlert() }, { clients: { [CLIENT]: client } }]) {
     await chrome.storage.session.set(write);
     await flush();
@@ -660,12 +664,9 @@ test("UC31 (a) a write of a panel record, a new window alert, and a write of the
 
   const after = openParts(page.doc.body);
   assert.ok(find(after.alerts, "button", "Clear"), "the alert shows");
-  assert.equal(after.answer.nodes.length, 1);
-  assert.equal(after.answer.nodes[0], row, "the same row element");
-  assert.equal(after.prompt.nodes.length, 1);
-  assert.equal(after.prompt.nodes[0], block, "the same block");
-  assert.equal(block.nodes.length, children.length);
-  block.nodes.forEach((child, index) => assert.equal(child, children[index], `child ${index} of the block`));
+  assertSame(after.answer.nodes, [row], "the same row element");
+  assertSame(after.prompt.nodes, [block], "the same block");
+  assertSame(block.nodes, children, "the same children of the block");
   t.mock.timers.tick(300);
   button(after.answer, "Allow").click();
   assert.deepEqual(sent, [answerMessage("older", "allow")]);
@@ -723,8 +724,8 @@ for (const [left, session, className, form, shown] of [
 
 // Q5, Q6, and Q7 of M4 (plan 8.2) and the tab picker with no tab (T2) end their blocks the same
 // way, so the window puts their buttons in the answer area too.
-const VIEW_CASES: [string, object][] = [
-  ...CASES.map(([kind, record]): [string, object] => [kind, record]),
+const VIEW_CASES: [string, object, ...unknown[]][] = [
+  ...CASES,
   [
     "Q5 file_upload",
     kindRecord("protected", {

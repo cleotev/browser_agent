@@ -49,12 +49,7 @@ export class FakeElement {
   }
 
   set textContent(text: string) {
-    this.#release();
     this.nodes = text === "" ? [] : [String(text)];
-  }
-
-  get parentNode(): FakeElement | null {
-    return this.#parent;
   }
 
   get lastElementChild(): FakeElement | null {
@@ -75,7 +70,6 @@ export class FakeElement {
   }
 
   replaceChildren(...nodes: Child[]) {
-    this.#release();
     this.#adopt(nodes);
     this.nodes = nodes;
   }
@@ -89,11 +83,6 @@ export class FakeElement {
       if (parent !== null) parent.nodes = parent.nodes.filter((child) => child !== node);
       node.#parent = this;
     }
-  }
-
-  // The children leave this element.
-  #release() {
-    for (const node of this.nodes) if (typeof node !== "string") node.#parent = null;
   }
 
   // A bare tag name only: the fake has no selector parser.
@@ -160,8 +149,8 @@ export type PopupSize = { outerHeight?: number; innerHeight?: number; innerWidth
 
 // The window of a page in the prompt window, for the fit of #332. It starts as the window of
 // the record of #332: 420 by 320, with 32 px of title bar and 56 px of debugger infobar.
-// Unlike Chrome's, its ResizeObserver reports only when a test calls bodyResized, not when
-// it starts to observe, so a test sets the heights of the parts first (#464).
+// Unlike Chrome's, its ResizeObserver reports only when a test calls contentResized, not
+// when it starts to observe, so a test sets the heights of the parts first (#464).
 export class FakePopup {
   innerWidth = 420;
   innerHeight = 232;
@@ -193,8 +182,8 @@ export class FakePopup {
     if (type === "resize") this.#resizes.push(listener);
   }
 
-  // A new layout of the page: each observer reports.
-  bodyResized() {
+  // A new layout of the observed parts: each observer reports.
+  contentResized() {
     for (const report of this.#reports) report();
   }
 

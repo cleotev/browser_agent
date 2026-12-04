@@ -136,19 +136,20 @@ function delayKey({ record, queue }: Shown): string {
   return JSON.stringify({ record: { ...record, show }, queue });
 }
 
-// The block of a shown prompt, or null with none. A block of the same delayKey keeps the time
-// of the block before it, so a new file name keeps the press delay. Each painter has its own.
-function promptBuilder(doc: Document): (shown: Shown | null) => HTMLElement | null {
+// The block of a shown prompt in a list, or no block with none. A block of the same delayKey
+// keeps the time of the block before it, so a new file name keeps the press delay. Each
+// painter has its own.
+function promptBuilder(doc: Document): (shown: Shown | null) => HTMLElement[] {
   let last: { key: string; at: number } | undefined;
   return (shown) => {
     if (shown === null) {
       last = undefined;
-      return null;
+      return [];
     }
     const key = delayKey(shown);
     const at = last?.key === key ? last.at : Date.now();
     last = { key, at };
-    return renderPrompt(doc, shown.record, shown.queue, at);
+    return [renderPrompt(doc, shown.record, shown.queue, at)];
   };
 }
 
@@ -156,11 +157,7 @@ function promptBuilder(doc: Document): (shown: Shown | null) => HTMLElement | nu
 // changes, so a write of the store that changes neither does not start the press delay again,
 // and a new file name keeps it (delayKey).
 export function promptPainter(doc: Document, area: HTMLElement): (shown: Shown | null) => void {
-  const build = promptBuilder(doc);
-  return areaPainter(area, (shown: Shown | null) => {
-    const block = build(shown);
-    return block === null ? [] : [block];
-  });
+  return areaPainter(area, promptBuilder(doc));
 }
 
 // The prompt block of the window, as promptPainter, with its button row in the answer area
@@ -170,15 +167,15 @@ export function promptPainter(doc: Document, area: HTMLElement): (shown: Shown |
 function windowPromptPainter(doc: Document, area: HTMLElement, answer: HTMLElement): (shown: Shown | null) => void {
   const build = promptBuilder(doc);
   return areaPainter(area, (shown: Shown | null) => {
-    const block = build(shown);
+    const blocks = build(shown);
     answer.querySelectorAll("button").forEach((old) => {
       old.disabled = true;
     });
     // Only a .buttons row moves: a view that broke the contract keeps its block whole.
-    const last = block?.lastElementChild;
+    const last = blocks[0]?.lastElementChild;
     const row = last?.className.split(" ").includes("buttons") ? last : null;
     answer.replaceChildren(...(row ? [row] : []));
-    return block === null ? [] : [block];
+    return blocks;
   });
 }
 
@@ -277,9 +274,10 @@ export interface WindowParts {
   answer: HTMLElement;
 }
 
+const div = (doc: Document, className = ""): HTMLElement => Object.assign(doc.createElement("div"), { className });
+
 export function windowParts(doc: Document): WindowParts {
-  const answer = Object.assign(doc.createElement("div"), { className: "answer-area" });
-  return { inner: doc.createElement("div"), answer };
+  return { inner: div(doc), answer: div(doc, "answer-area") };
 }
 
 // The body of an open window is a column of the view height, as the side panel (#204), with
@@ -290,8 +288,7 @@ export function windowParts(doc: Document): WindowParts {
 // area is not in the body. With neither, the window shows that the request ended, with no
 // class.
 function windowPainter(doc: Document, close: () => void, { inner, answer }: WindowParts): (view: WindowView) => void {
-  const area = (className = ""): HTMLElement => Object.assign(doc.createElement("div"), { className });
-  const [scroll, alertArea, promptArea] = [area("scroll-area"), area(), area()];
+  const [scroll, alertArea, promptArea] = [div(doc, "scroll-area"), div(doc), div(doc)];
   scroll.append(inner);
   inner.append(textElement(doc, "h1", "LBA"), alertArea, promptArea);
   const showAlerts = alertPainter(doc, alertArea, "window");

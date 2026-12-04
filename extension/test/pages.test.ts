@@ -88,7 +88,9 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   // The prompt window fits its height to its content (spec 17.4, Prompt page, item 7; #332).
   // The body of an open window gets the height of the view only through its class
   // prompt-window, and the fit measures the parts in it, not the body (#464). BODY_PADDING
-  // of prompt_fit.ts counts this padding above and below the parts.
+  // of prompt_fit.ts counts this padding above and below the parts. The rule
+  // .panel, .prompt-window sets no padding or gap, and the rule .stop-area, .answer-area no
+  // margin, so the two parts and this padding are the whole content.
   ["body", { height: undefined, "min-height": undefined, "max-height": undefined, padding: "12px" }],
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
   ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
@@ -119,6 +121,8 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
       "box-sizing": "border-box",
       height: "100vh",
       "min-height": undefined,
+      padding: undefined,
+      gap: undefined,
     },
   ],
   [".scroll-area", { flex: "1", "min-height": "0", "overflow-y": "auto", display: "flex", "flex-direction": "column" }],
@@ -183,6 +187,7 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
       gap: "8px",
       "padding-top": "12px",
       "border-top": "1px solid CanvasText",
+      margin: undefined,
     },
   ],
   [".stop, .resume", { width: "100%", height: "36px", "font-weight": "600" }],
