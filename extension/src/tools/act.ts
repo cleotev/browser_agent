@@ -25,7 +25,7 @@ import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { clipboardOp, commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { DomNode, HitNode, NodeRef, Viewport } from "../locate.js";
-import { DATE_TIME_TYPES, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { DATE_TIME_TYPES, IFRAME_ROLE, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
@@ -712,7 +712,10 @@ const keyAction: ActStep = async (session, call) => {
       if (step !== undefined) await protectedStep(session, call, [node], step);
       if (op !== null) {
         const names: NameSource = (sessionId, backendNodeId) => currentNode(tabId, sessionId, backendNodeId);
-        await clipboardCheck(session, call, op, { nodes: [node], names, point: target.node === undefined });
+        // The DOM.focus of the ref of an <iframe> moves the focus into its frame, to the focused node
+        // there, which the chord does not name, so that ref counts as a point.
+        const point = target.node === undefined || target.role === IFRAME_ROLE;
+        await clipboardCheck(session, call, op, { nodes: [node], names, point });
       }
       if (target.node !== undefined) await focusNode(session, tabId, node);
       else await clickAt(session, tabId, at);

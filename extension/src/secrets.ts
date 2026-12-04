@@ -176,8 +176,9 @@ export async function checkShot(tabId: number): Promise<void> {
 }
 
 // The nodes of a copy or a cut chord, and how they were found: `point`, the hit node of a point,
-// whose click can move the focus elsewhere, as a <label> into its field; `unknown`, a chord with no
-// target whose walk found no focused node.
+// whose click can move the focus elsewhere, as a <label> into its field, or the ref of an <iframe>,
+// whose DOM.focus moves it into the frame; `unknown`, a chord with no target whose walk found no
+// focused node.
 export interface CopyNodes {
   nodes: readonly NodeRef[];
   point?: boolean;

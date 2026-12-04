@@ -124,12 +124,14 @@ function actionOf(call: ToolCall): string {
 
 // The key text of act key in a prompt (AM16, AM26): with modifiers, each modifier in the order of
 // the call, then the key, joined with "+", and a key of one character in upper case ("Meta+V");
-// a named key keeps its name ("Shift+Enter"). A key with no modifier is the key ("Enter").
+// a named key keeps its name ("Shift+Enter"), and " " reads "Space" ("Shift+Space"). A key with no
+// modifier is the key ("Enter").
 export function keyText(key: unknown, modifiers: unknown): string {
   const name = text(key);
   const names = Array.isArray(modifiers) ? modifiers.filter((entry): entry is string => typeof entry === "string") : [];
   if (names.length === 0) return name;
-  return [...names, [...name].length === 1 ? name.toUpperCase() : name].join("+");
+  const shown = name === " " ? "Space" : [...name].length === 1 ? name.toUpperCase() : name;
+  return [...names, shown].join("+");
 }
 
 const keyShow = (call: ToolCall) =>
