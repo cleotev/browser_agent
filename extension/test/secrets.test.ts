@@ -2,8 +2,8 @@
 // A31, R2, R7, R12, R21): the inner secret_site, act type_secret, both site keys again, the
 // attempt count, the rule for a password key, the read-back mask of each reader of the tree
 // (read_page, the act items, find, wait_for with text, screenshot), and the eval_js refusal after
-// a type_secret (#544), driven by the frames that reach the worker, on the fake layout of
-// fake_page.ts, the fake debugger, and the fake storage.
+// a type_secret (#544), also on another tab of the client on the site (#548), driven by the frames
+// that reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the fake storage.
 // The fields of the fake page hold what the key events typed, and the AX tree shows it in the
 // form of the fixtures of page_text: a field with its value and a static text node under it
 // (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
@@ -188,12 +188,18 @@ type Caller = { client?: string; tabId?: number };
 const SECRET_SITE = readFixture("request_secret_site.json");
 assert.equal(SECRET_SITE.inner, true, "the fixture is an inner request");
 
-// A frame, with the clock moved in STEP until its response is out.
+// The response to a delivered request, with the clock moved in STEP until it is out, so a test can
+// deliver a request, do other calls, and wait for it later (#548).
+async function answerOf(run: Run, id: string) {
+  for (let spent = 0; !answered(run, id) && spent < 30_000; spent += STEP) await tick(run, STEP);
+  return responseTo(run.port, id);
+}
+
+// A frame, and its response.
 async function send(run: Run, frame: Record<string, unknown>) {
   run.port.deliver(frame);
   await flush();
-  for (let spent = 0; !answered(run, frame.id as string) && spent < 30_000; spent += STEP) await tick(run, STEP);
-  return responseTo(run.port, frame.id as string);
+  return answerOf(run, frame.id as string);
 }
 
 function call(run: Run, tool: string, args: object, { client = CLIENT, tabId = TAB }: Caller = {}) {
@@ -658,6 +664,65 @@ test("#544 AM80 after a type_secret whose masked node a full tree read ended, sc
   await flush();
   assert.deepEqual((await call(run, "eval_js", peek)).error, SCRIPT_VISIBLE, "the history move of R7 (4)");
   assert.equal(commandsOf(run, EVALUATE).length, 1, "no second Runtime.evaluate");
+});
+
+test("#548 UC13 after a type_secret in TAB, eval_js on SECOND_TAB of the same client and site gives secret_visible with no Runtime.evaluate, also when the type_secret ends while its attach is held, and on about:blank; it runs on a tab of another client on the site, on a tab of another site, and when TAB is gone", async (t) => {
+  const run = await bootSecrets(t, { allow: [EVALUATE] });
+  run.chrome.debugger.results.set(EVALUATE, { result: { type: "string", value: "LBA-SCRIPT" } });
+  await run.chrome.runtime.sendMessage({ type: "page_scripts", on: true });
+  await flush();
+  await sayHello(run, "codex", OTHER_CLIENT);
+  await own(run, OTHER_CLIENT, OTHER_TAB, PAGE_URL);
+  // A popup reads the field of its opener, and an opener the field of its popup through the handle.
+  const peek = { script: "btoa(opener.document.querySelector('input[type=password]').value)" };
+  const second = { tabId: SECOND_TAB };
+  const moveSecond = (url: string) => run.chrome.tabs.state.set(SECOND_TAB, { ...run.chrome.tabs.state.get(SECOND_TAB)!, url });
+  const passRef = await refOf(run, "Password"); // TAB attaches here, before the gate.
+
+  // The second check: the first one passed, and the type_secret in TAB ends while the attach of
+  // SECOND_TAB is held.
+  const gate = Promise.withResolvers<void>();
+  run.chrome.debugger.attachGate = gate.promise;
+  run.port.deliver(request("held", "eval_js", { tab_id: SECOND_TAB, ...peek }, { client: CLIENT }));
+  await flush();
+  assert.deepEqual(run.chrome.debugger.loggedTabs("attach"), [TAB, SECOND_TAB], "held at the attach");
+  assert.equal(answered(run, "held"), false, "no answer yet");
+  assert.equal((await typeSecret(run, passRef, "Password")).ok, true);
+  assert.equal(session(run).tab_safety[TAB].secret_in_page, true);
+  gate.resolve();
+  assert.deepEqual((await answerOf(run, "held")).error, SCRIPT_VISIBLE);
+  assert.deepEqual(commandsOf(run, EVALUATE), [], "no Runtime.evaluate");
+
+  // The first check: with no link to SECOND_TAB, nothing goes to the debugger, also no attach.
+  await run.mods.cdp.detachTab(SECOND_TAB);
+  assert.equal(run.chrome.debugger.attached.has(SECOND_TAB), false);
+  const before = run.chrome.debugger.log.length;
+  assert.deepEqual((await call(run, "eval_js", peek, second)).error, SCRIPT_VISIBLE);
+  assert.deepEqual(run.chrome.debugger.log.slice(before), [], "no attach and no command");
+
+  // A called tab with no site key counts as on the site of TAB.
+  moveSecond("about:blank");
+  assert.deepEqual((await call(run, "eval_js", peek, second)).error, SCRIPT_VISIBLE, "about:blank");
+
+  // A tab of another client on the site runs.
+  const other = await call(run, "eval_js", peek, { client: OTHER_CLIENT, tabId: OTHER_TAB });
+  assert.equal(other.ok, true, JSON.stringify(other.error));
+  assert.equal(other.result.page.script, '"LBA-SCRIPT"');
+
+  // A tab of another site runs (localhost:8765 has a saved answer).
+  moveSecond("http://localhost:8765/m22/plain-b.html");
+  const elsewhere = await call(run, "eval_js", peek, second);
+  assert.equal(elsewhere.ok, true, JSON.stringify(elsewhere.error));
+
+  // TAB is gone before its onRemoved: its entry and its place in the set are still there, and the
+  // read of the tab fails.
+  moveSecond(PAGE_URL);
+  run.chrome.tabs.closed.add(TAB);
+  assert.equal(session(run).tab_safety[TAB].secret_in_page, true);
+  assert.deepEqual(session(run).tab_sets[CLIENT], [TAB, SECOND_TAB]);
+  const gone = await call(run, "eval_js", peek, second);
+  assert.equal(gone.ok, true, JSON.stringify(gone.error));
+  assert.equal(commandsOf(run, EVALUATE).length, 3);
 });
 
 test("R7 (3) a masked field of a frame session ends only at a read that holds that frame: a read that left the frame out ends nothing", async (t) => {
