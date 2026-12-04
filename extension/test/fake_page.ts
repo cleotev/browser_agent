@@ -21,6 +21,7 @@ export type FakeNode = {
   text?: string; // The nodeValue of a text node (name "#text").
   kids?: number[]; // Child backend ids, for describeNode with a depth.
   shadow?: number; // The backend id of the shadow root of a host (a node named "#document-fragment").
+  rootType?: string; // The shadowRootType of a shadow root node ("user-agent", "open"); absent by default.
   slotted?: number[]; // The backend ids that a SLOT holds (`distributedNodes`).
   frameId?: string; // A frame owner.
   inFrame?: string; // The frame that DOM.getNodeForLocation names for the node, FRAME by default.
@@ -91,6 +92,7 @@ export function fakePage(chrome: FakeChrome, docs: Record<string, FakeDoc>, opti
   const describe = (doc: FakeDoc, node: FakeNode, depth: number): object => ({
     ...backendNode(node),
     ...(node.text === undefined ? {} : { nodeValue: node.text }),
+    ...(node.rootType === undefined ? {} : { shadowRootType: node.rootType }),
     attributes: attrsOf(node),
     ...(node.frameId === undefined ? {} : { frameId: node.frameId }),
     ...(node.slotted === undefined ? {} : { distributedNodes: node.slotted.map((id) => backendNode(nodeOf(doc, id))) }),

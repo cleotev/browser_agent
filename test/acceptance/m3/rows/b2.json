@@ -160,7 +160,7 @@
      {"kind": "check", "what": "report", "match": {"page": "hard-date", "ev": "save"}, "count": 1}
    ]},
   {"id": "B2-date-native", "step": "g1", "uc": ["UC15"], "proves": [], "tags": [],
-   "title": "The native date field of m3/hard/date.html: a click on Start date focuses its year segment, so the digit keys 03142027 fill only the year and save-native gives none, and in a new tab a click on the month segment returns covered, and two ArrowLeft keys after the click on the field make the same keys set 2027-03-14",
+   "title": "The native date field of m3/hard/date.html: a click on Start date focuses its year segment, so the digit keys 03142027 fill only the year and save-native gives none, and in a new tab, after a click on the field, a click on the ref of the month segment returns ok with page_changed false (since #466) and two ArrowLeft keys leave the focus on the month, so the same keys set 2027-03-14",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
@@ -203,7 +203,7 @@
        {"role": "spinbutton", "name": "Month Month", "value": "0"}, {"role": "spinbutton", "name": "Day Day", "value": "0"}, {"role": "spinbutton", "name": "Year Year", "value": "0", "state": ["focused"]},
        {"role": "button", "name": "Show date picker Show date picker"}, {"role": "button", "name": "Save start date"}]}}}},
      {"kind": "save", "name": "month_2", "from": "read_click_2", "path": "page.items.3.ref"},
-     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_2", "action": "click", "ref": "$month_2"}, "as": "click_segment", "expect": {"code": "covered", "source": "builtin"}},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_2", "action": "click", "ref": "$month_2"}, "as": "click_segment", "expect": {"has": {"result": {"ok": true, "page_changed": false}}}},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_2", "action": "key", "key": "ArrowLeft"}, "as": "left_1", "expect": {"has": {"result": {"ok": true}}}},
      {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_2", "action": "key", "key": "ArrowLeft"}, "as": "left_2", "expect": {"has": {"result": {"ok": true}}}},
      {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_2", "filter": "interactive"}, "as": "read_left", "expect": {"has": {"page": {"items": [
