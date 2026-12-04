@@ -510,9 +510,10 @@ type EvalJSArgs struct {
 }
 
 // RecordGIFStop is the result field of the inner response to record_gif with op
-// stop: each frame as base64 JPEG, in the order of the steps (D26, D27).
+// stop: each frame as JPEG bytes, in the order of the steps (D26, D27). The wire has
+// each frame as a base64 string, which encoding/json decodes into the bytes.
 type RecordGIFStop struct {
-	Frames  []string `json:"frames"`
+	Frames  [][]byte `json:"frames"`
 	Skipped int      `json:"skipped"`
 }
 
