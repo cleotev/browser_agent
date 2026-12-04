@@ -50,8 +50,9 @@ func pageImage(i int) image.Image {
 	return img
 }
 
-// noiseImage is frame i of noise: next to each pixel, each pixel has another color.
-func noiseImage(i int) image.Image {
+// gradientImage is frame i of a color gradient: each pixel has another color than the
+// pixels next to it, and a decoded frame has some tens of thousands of colors.
+func gradientImage(i int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, 800, 600))
 	for y := range 600 {
 		for x := range 800 {
@@ -78,13 +79,13 @@ func randomImage(w, h int) image.Image {
 
 // TestEncodeGIF200Frames is the measure of AM48: the encode of 200 frames of 800 by 600
 // pixels at JPEG quality 60, of 8 frames in turn, each decoded and drawn on its own. The
-// page frames have few colors, and the noise frames have many, which the color cache of a
-// frame helps least. The log line is the record of spec 17.5.
+// page frames have few colors, and the gradient frames have many, below colorCacheCap.
+// The log line is the record of spec 17.5.
 func TestEncodeGIF200Frames(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		image func(int) image.Image
-	}{{"page", pageImage}, {"noise", noiseImage}} {
+	}{{"page", pageImage}, {"gradient", gradientImage}} {
 		t.Run(tt.name, func(t *testing.T) {
 			var distinct [][]byte
 			for i := range 8 {
@@ -116,15 +117,16 @@ func TestEncodeGIF200Frames(t *testing.T) {
 	}
 }
 
-// TestPalettedEqualsDrawSrc proves the color cache of paletted: on a page, on noise, and
-// on random colors past colorCacheCap, it gives each pixel the index of draw.Draw with
-// draw.Src onto palette.Plan9, with no dithering.
+// TestPalettedEqualsDrawSrc proves the color cache of paletted: on a page, on a gradient,
+// and on random colors past colorCacheCap, where draw.Draw draws the rest of the rows, it
+// gives each pixel the index of draw.Draw with draw.Src onto palette.Plan9, with no
+// dithering.
 func TestPalettedEqualsDrawSrc(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		image image.Image
 		past  bool // The frame has more colors than colorCacheCap.
-	}{{"page", pageImage(3), false}, {"noise", noiseImage(3), false}, {"random", randomImage(400, 300), true}} {
+	}{{"page", pageImage(3), false}, {"gradient", gradientImage(3), false}, {"random", randomImage(400, 300), true}} {
 		t.Run(tt.name, func(t *testing.T) {
 			frame := jpegOf(t, tt.image)
 			src, err := jpeg.Decode(bytes.NewReader(frame))

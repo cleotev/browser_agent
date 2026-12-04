@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/color/palette"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"io/fs"
@@ -38,7 +39,7 @@ const (
 	maxFrameSide  = 4096    // A larger frame is a bad response, so a bad answer cannot take the memory of the draw.
 	gifDelay      = 100     // The time of each frame, in 1/100 s.
 	maxGIFNames   = 100     // <base>.gif, then <base>-2.gif to <base>-100.gif.
-	colorCacheCap = 1 << 16 // The color cache of a frame starts again at this size.
+	colorCacheCap = 1 << 16 // At this size of its color cache, a frame goes on with draw.Draw.
 )
 
 // errBadFrame is a frame that is not a JPEG, or that has a side over maxFrameSide.
@@ -187,8 +188,9 @@ func encodePaletted(images []*image.Paletted) ([]byte, error) {
 // drawPaletted runs the nearest search of color.Palette.Index on the RGBA value of the
 // pixel ("A batch version of this computation is in image/draw/draw.go"), so the index of
 // a value is the same for each pixel, and a cache of the frame keeps it.
-// TestPalettedEqualsDrawSrc proves the sameness. The cache starts again at colorCacheCap
-// values, so a frame of many colors keeps its memory bounded.
+// TestPalettedEqualsDrawSrc proves the sameness. When the cache holds colorCacheCap
+// values, draw.Draw draws the rest of the rows: a frame of that many colors, such as a
+// photo, gains nothing from a map, and the memory of the cache stays bounded.
 func paletted(frame []byte) (*image.Paletted, error) {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(frame))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxFrameSide || cfg.Height > maxFrameSide {
@@ -206,15 +208,16 @@ func paletted(frame []byte) (*image.Paletted, error) {
 	}
 	cache := make(map[uint64]uint8)
 	for y := range b.Dy() {
+		if len(cache) >= colorCacheCap {
+			draw.Draw(p, image.Rect(0, y, b.Dx(), b.Dy()), src, image.Pt(b.Min.X, b.Min.Y+y), draw.Src)
+			break
+		}
 		row := p.Pix[y*p.Stride : y*p.Stride+b.Dx()]
 		for x := range row {
 			r, g, bl, a := rgba(b.Min.X+x, b.Min.Y+y)
 			key := uint64(r)<<48 | uint64(g)<<32 | uint64(bl)<<16 | uint64(a)
 			index, ok := cache[key]
 			if !ok {
-				if len(cache) == colorCacheCap {
-					clear(cache)
-				}
 				index = uint8(p.Palette.Index(color.RGBA64{R: uint16(r), G: uint16(g), B: uint16(bl), A: uint16(a)}))
 				cache[key] = index
 			}
