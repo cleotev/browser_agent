@@ -1,0 +1,19 @@
+// The cap of a url, a path, and a header value of a P1 page entry (spec 17.5, Rules for each P1
+// tool, item 8; AM46; schema capped_string): 2,000 code points, cut at a code point border, so a
+// cut text stays valid UTF-16. A data: url keeps only its scheme and media type, so its content
+// reaches no store and no result. download_log uses it (#407), and network_read can (#414).
+
+import { advance } from "./dispatch.js";
+
+export const CAP_CODE_POINTS = 2_000;
+
+export function capText(value: string): string {
+  return value.slice(0, advance(value, 0, CAP_CODE_POINTS));
+}
+
+// data:[<media type>][;<params>][;base64],<data> keeps "data:<media type>". The scheme is case
+// insensitive, and the result is written "data:".
+export function capUrl(url: string): string {
+  if (!/^data:/i.test(url)) return capText(url);
+  return capText(`data:${url.slice("data:".length).split(/[;,]/, 1)[0]}`);
+}

@@ -47,9 +47,10 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
-  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #407 writes download_log, #406
-  // page_scripts, and #414 network_tabs, with no reader and no writer here yet. #415 writes
-  // recording_tabs (recording.ts), and the panel reads it.
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #406 writes page_scripts and #414
+  // network_tabs, with no reader and no writer here yet. #407 writes download_log (downloads.ts,
+  // and addGone here) and reads it (tools/downloadsList.ts). #415 writes recording_tabs
+  // (recording.ts), and the panel reads it.
   downloadLog: "download_log",
   pageScripts: "page_scripts",
   networkTabs: "network_tabs",
@@ -377,11 +378,12 @@ export interface HeldDownload {
   event?: true;
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
-// The value types of the M4 keys (spec 17.5, AM7, AM10). Only recording_tabs has a reader and a
-// writer here (#415).
-// tab_id and at stay in the store only: #407 writes them (the tab of the source signal, and
-// Date.now() at the hold) and reads them to drop the entries of a gone tab; the page entry
-// (DownloadEntry) has neither.
+// The value types of the M4 keys (spec 17.5, AM7, AM10). recording_tabs (#415) and download_log
+// (#407) have a reader and a writer.
+// tab_id (the tab of the source signal) and at (Date.now() at the hold) stay in the store only:
+// no reader takes them out, and no tab end drops an entry (spec 17.5, downloads_list, item 2:
+// the ends are 50 newer entries of the client id, client_gone, droppedExits of its id, a Chrome
+// quit, and an extension reload). The page entry (DownloadEntry) has neither.
 export interface DownloadLogEntry extends DownloadEntry {
   tab_id: number;
   at: number;
@@ -431,9 +433,9 @@ interface SessionItems {
   [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
   [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
   [STORAGE_KEYS.recordingTabs]: RecordingTabs; // recording.ts writes it, the panel reads it (#415).
+  [STORAGE_KEYS.downloadLog]: DownloadLog; // downloads.ts writes it, tools/downloadsList.ts reads it (#407).
   // M4 (spec 17.5, AM7, AM10), by the string value, because no code reads or writes them here.
   // The tool issue that adds the reader moves its entry to the computed form of the key.
-  download_log: DownloadLog; // #407.
   page_scripts: PageScripts; // #406.
   network_tabs: NetworkTabs; // #414.
 }
@@ -972,16 +974,38 @@ function droppedExits(clients: Clients, gone: string[]): string[] {
 // keeps each id, because an id on it stops a late write of a handler (spec 17.1, Tabs and
 // groups, item 7). The step writes clients only when a record goes, so a client_gone with
 // no drop costs no onChanged of clients.
+// AM62: the download_log list of each id whose record goes leaves in the same write, so a
+// daemon that exited during a port loss, which never gets client_gone, loses its list when its
+// record goes. The step writes download_log only when such a list goes.
 function addGone(ids: (clients: Clients) => string[]): Promise<void> {
   return enqueue(async () => {
-    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    const {
+      clients = {},
+      gone = [],
+      download_log: log = {},
+    } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone, STORAGE_KEYS.downloadLog);
     const next = [...new Set([...gone, ...ids(clients)])];
     const dropped = droppedExits(clients, next);
     for (const id of dropped) delete clients[id];
+    const lists = dropped.filter((id) => log[id] !== undefined);
+    for (const id of lists) delete log[id];
     await chrome.storage.session.set({
       [STORAGE_KEYS.gone]: next,
       ...(dropped.length === 0 ? {} : { [STORAGE_KEYS.clients]: clients }),
+      ...(lists.length === 0 ? {} : { [STORAGE_KEYS.downloadLog]: log }),
     });
+  });
+}
+
+// The change of the download_log list of one client id (#407), in one step with the gone list,
+// as addTab: a gone id gets no list, so a hold that ends after the client_gone of its client
+// writes none (spec 17.5, downloads_list, item 2). A port loss marks each client gone until its
+// next hello, so a hold that was past its owner check at the loss writes none either.
+export function changeLiveLog(client: string, change: (list: DownloadLogEntry[]) => DownloadLogEntry[]): Promise<void> {
+  return enqueue(async () => {
+    const { gone = [], download_log: log = {} } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.downloadLog);
+    if (gone.includes(client)) return;
+    await chrome.storage.session.set({ [STORAGE_KEYS.downloadLog]: { ...log, [client]: change(log[client] ?? []) } });
   });
 }
 

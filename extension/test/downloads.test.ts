@@ -4,12 +4,12 @@
 // UC25, and UC26, then the rows of plan 5.2 with A20, A22, and A31 (Stop, client_gone, the
 // closed source tab, the item that is gone, the replaced tab, the worker start and the port
 // loss), and the rulings R1 (a navigate and a tab_open whose load becomes a download) and R16
-// (an agent tab with no debugger link), with the join of #283, and the file name of the prompt
-// (#321).
+// (an agent tab with no debugger link), with the join of #283, the file name of the prompt
+// (#321), and the store download_log with the tool downloads_list (#407).
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { DOWNLOAD_WAIT_MS, FOLLOW_WAIT_MS, HELD_MAX, JOIN_MS } from "../dist/downloads.js";
+import { DOWNLOAD_WAIT_MS, FOLLOW_WAIT_MS, HELD_MAX, JOIN_MS, LOG_MAX } from "../dist/downloads.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { renderPrompt } from "../dist/prompt_view.js";
 import {
@@ -32,11 +32,14 @@ import {
   restart,
   sayHello,
   tick,
+  validateResult,
 } from "./fake_chrome.ts";
 import {
   actType,
   answer,
   bootPrompts,
+  OTHER_CLIENT,
+  OTHER_TAB,
   own,
   promptResult,
   records,
@@ -79,6 +82,34 @@ function held(env: Env): Record<string, any> {
 
 function downloadOps(env: Env) {
   return env.chrome.downloads.log.map(({ op }: any) => op);
+}
+
+// The stored download_log list of a client id (#407).
+function logOf(env: Env, client = CLIENT): any[] | undefined {
+  return env.chrome.storage.session.data.download_log?.[client];
+}
+
+// downloads_list of a client: ok, no CDP command, no tab_id, and a result of the schema. It gives
+// page.downloads.
+async function listOf(env: Env, args: object = {}, client = CLIENT): Promise<any[]> {
+  const response = await send(env, "downloads_list", args, client);
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.cdp, []);
+  assert.equal("tab_id" in response.result, false);
+  validateResult("downloads_list", response.result);
+  return response.result.page.downloads;
+}
+
+// The op "log declined" goes into the log of chrome.downloads when the download_log entry of the
+// id first reads declined, so a test reads the write in the order of the steps of the item.
+function markDeclined(env: Env, id: number, client = CLIENT) {
+  let marked = false;
+  env.chrome.storage.session.onChanged.addListener((changes: any) => {
+    const entry = changes.download_log?.newValue?.[client]?.find((one: any) => one.id === id);
+    if (marked || entry?.state !== "declined") return;
+    marked = true;
+    env.chrome.downloads.log.push({ op: "log declined", id });
+  });
 }
 
 const pending = (env: Env) => eventsNamed(env.port, "download_pending");
@@ -181,7 +212,11 @@ test("UC25 with no open call download_pending goes out at the hold; Decline canc
   await answer(env, record.id, "decline");
   await settle();
 
-  assert.deepEqual(downloadOps(env), ["pause", "cancel", "search", "removeFile", "erase"]);
+  assert.deepEqual(
+    downloadOps(env),
+    ["pause", "search", "cancel", "search", "removeFile", "erase"],
+    "one read at the hold (AM49); the decline then cancels, reads, removes, and erases",
+  );
   assert.deepEqual(env.chrome.downloads.calls("removeFile"), [id]);
   assert.deepEqual(env.chrome.downloads.calls("erase"), [id]);
   assert.equal(env.chrome.downloads.items.has(id), false);
@@ -667,33 +702,39 @@ test("#321 an onChanged that comes after the read and before the record names th
   assert.equal(downloadRecords(env)[0].show.file_name, REAL_NAME);
 });
 
-test("#321 the default signal keeps the name of its event with no read; onChanged renames only an open prompt whose name differs, and calls no chrome.downloads method", async (t) => {
+test("#321 the default signal keeps the name of its event with no read for the name; onChanged renames only an open prompt whose name differs, and calls no chrome.downloads method", async (t) => {
   const env = await bootDownloads(t);
   await attach(env, TAB);
   const { id, record } = await heldWithNoCall(env);
   assert.equal(record.show.file_name, FILE);
-  assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
+  assert.deepEqual(downloadOps(env), ["pause", "search"], "one search at the hold for the state (AM49), and none added for the name: the event named the file");
+  assert.deepEqual(env.chrome.downloads.calls("search"), [id]);
 
   const { session } = env.chrome.storage;
-  const writes = session.writes;
+  const changed: string[] = [];
+  session.onChanged.addListener((changes: Record<string, unknown>) => changed.push(...Object.keys(changes)));
   const { downloads } = env.chrome;
+  const ops = downloadOps(env);
   downloads.onChanged.fire({ id, filename: { previous: "", current: "" } });
   downloads.onChanged.fire({ id, paused: { previous: false, current: true } });
   downloads.name(id, `/Users/me/Downloads/${FILE}`);
   downloads.onChanged.fire({ id: id + 50, filename: { previous: "", current: REAL_PATH } }); // A download of the person.
   await settle();
-  assert.equal(session.writes, writes, "no write for an empty path, another field, the same name, or an item with no prompt");
-  assert.deepEqual(downloadOps(env), ["pause"]);
+  // The path of the same name goes into the download_log entry (#407).
+  assert.deepEqual(changed, ["download_log"], "no write of prompts for an empty path, another field, the same name, or an item with no prompt");
+  assert.deepEqual(logOf(env), [{ id, name: FILE, path: `/Users/me/Downloads/${FILE}`, url: FILE_URL, state: "held", tab_id: TAB, at: Date.now() }]);
+  assert.equal(JSON.stringify(session.data.download_log).includes(`"id":${id + 50}`), false, "the download of the person has no entry");
+  assert.deepEqual(downloadOps(env), ops, "onChanged calls no chrome.downloads method");
 
   // Chrome gave the file another name in the folder (from general knowledge): the prompt
   // shows the name of the file that lands.
   downloads.name(id, `/Users/me/Downloads/report-attachment (1).txt`);
   await settle();
   assert.equal(downloadRecords(env)[0].show.file_name, "report-attachment (1).txt");
-  assert.deepEqual(downloadOps(env), ["pause"]);
+  assert.deepEqual(downloadOps(env), ops);
 });
 
-test("#321 an onChanged that comes before the record of the default signal is there still renames its prompt, with no read", async (t) => {
+test("#321 an onChanged that comes before the record of the default signal is there still renames its prompt, with no read for the name", async (t) => {
   const env = await bootDownloads(t);
   await attach(env, TAB);
   willBegin(env, TAB);
@@ -703,7 +744,8 @@ test("#321 an onChanged that comes before the record of the default signal is th
   assert.equal(downloadRecords(env).length, 0, "the onChanged came before the record");
   await settle();
   assert.equal(downloadRecords(env)[0].show.file_name, "report-attachment (1).txt");
-  assert.deepEqual(downloadOps(env), ["pause"], "the event named the file, so no search");
+  assert.deepEqual(downloadOps(env), ["pause", "search"], "one search at the hold for the state (AM49), and none added for the name: the event named the file");
+  assert.deepEqual(env.chrome.downloads.calls("search"), [id]);
 });
 
 test("#373 a new name keeps the press delay of the block that shows: after a rename 300 ms after the open, a press at 600 ms answers the prompt", async (t) => {
@@ -1115,3 +1157,284 @@ test("a page that starts more than HELD_MAX downloads gets each one past the bou
   assert.deepEqual(env.chrome.downloads.calls("erase"), [ids.at(-1)]);
 });
 
+
+// --- #407: download_log and downloads_list (spec 17.5, downloads_list; D29, D30, AM6, AM49, AM62)
+
+test("#407 chain: a hold of an agent tab of client a writes a held entry in download_log[a] with the name of the prompt and the url, downloads_list of a returns it with no tab, and client b gets an empty list", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  willBegin(env, TAB);
+  const id = start(env); // The default signal ties the item to TAB of CLIENT.
+  await settle();
+
+  assert.deepEqual(env.chrome.storage.session.data.download_log, {
+    [CLIENT]: [{ id, name: FILE, url: FILE_URL, state: "held", tab_id: TAB, at: Date.now() }],
+  });
+  const [record] = downloadRecords(env);
+  assert.equal(logOf(env)?.[0].name, record.show.file_name, "the name of the prompt");
+
+  const response = await send(env, "downloads_list", {}, CLIENT);
+  assert.equal(response.ok, true);
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(response.cdp, []);
+  assert.deepEqual(response.result, {
+    page: { untrusted: true, url: "", title: "", downloads: [{ id, name: FILE, url: FILE_URL, state: "held" }] },
+    result: {},
+  });
+  validateResult("downloads_list", response.result);
+  assert.deepEqual(await listOf(env, {}, OTHER_CLIENT), [], "client b sees no download of client a");
+});
+
+test("#407 Allow reads the state once after the resume, and onChanged with complete and a local path give complete and the path in the list", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  const before = downloadOps(env).length;
+  await answer(env, record.id, "allow");
+  await settle();
+  assert.deepEqual(downloadOps(env).slice(before), ["resume", "search"]);
+  assert.equal(logOf(env)?.[0].state, "in_progress");
+
+  const path = `/Users/me/Downloads/${FILE}`;
+  env.chrome.downloads.items.get(id).state = "complete";
+  env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "complete" } });
+  env.chrome.downloads.name(id, path);
+  await settle();
+  assert.deepEqual(logOf(env), [{ id, name: FILE, path, url: FILE_URL, state: "complete", tab_id: TAB, at: Date.now() }]);
+  assert.deepEqual(await listOf(env), [{ id, name: FILE, path, url: FILE_URL, state: "complete" }]);
+});
+
+test("#407 complete holds: a file complete before the hold reads complete from the search at the hold (AM49), and a later in_progress of the search after an allow does not undo a complete that onChanged wrote", async (t) => {
+  await t.test("complete before the hold", async (t) => {
+    const env = await bootDownloads(t);
+    await attach(env, TAB);
+    willBegin(env, TAB);
+    const id = start(env);
+    env.chrome.downloads.items.get(id).state = "complete"; // A small file lands before the pause (J1).
+    env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "complete" } });
+    assert.equal(logOf(env), undefined, "the onChanged came before the entry");
+    await settle();
+    assert.equal(logOf(env)?.[0].state, "complete", "the search at the hold");
+
+    const [record] = downloadRecords(env);
+    await answer(env, record.id, "allow");
+    await settle();
+    assert.equal(logOf(env)?.[0].state, "complete");
+  });
+
+  await t.test("a search after an allow older than an onChanged with complete", async (t) => {
+    const env = await bootDownloads(t);
+    await attach(env, TAB);
+    const { id, record } = await heldWithNoCall(env);
+    // The fake item stays in_progress, so the search after the allow reads a state older than
+    // the onChanged.
+    env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "complete" } });
+    await settle();
+    assert.equal(logOf(env)?.[0].state, "complete");
+
+    await answer(env, record.id, "allow");
+    await settle();
+    assert.deepEqual(env.chrome.downloads.calls("search"), [id, id]);
+    assert.equal(logOf(env)?.[0].state, "complete", "complete changes only to declined");
+  });
+});
+
+test("#407 Decline writes declined before the cancel, the search, the removeFile, and the erase", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id, record } = await heldWithNoCall(env);
+  env.chrome.downloads.items.get(id).state = "complete"; // A small file lands before the pause (J1).
+  markDeclined(env, id);
+  await answer(env, record.id, "decline");
+  await settle();
+  assert.deepEqual(downloadOps(env), ["pause", "search", "log declined", "cancel", "search", "removeFile", "erase"]);
+  assert.equal(logOf(env)?.[0].state, "declined");
+});
+
+test("#407 Stop gives a held download declined and keeps the list, and a later onChanged interrupted keeps declined", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const { id } = await heldWithNoCall(env);
+  await env.mods.stop.stop();
+  await settle();
+  assert.deepEqual(logOf(env)?.map(({ id, state }) => ({ id, state })), [{ id, state: "declined" }]);
+
+  env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "interrupted" } });
+  await settle();
+  assert.deepEqual(logOf(env)?.map(({ id, state }) => ({ id, state })), [{ id, state: "declined" }], "declined never changes");
+});
+
+test("#407 a hold past HELD_MAX is logged declined before its cancel and its erase", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const ids: number[] = [];
+  for (let n = 0; n <= HELD_MAX; n++) {
+    const url = `http://127.0.0.1:8765/download?name=many-${n}.txt`;
+    willBegin(env, TAB, url, `many-${n}.txt`);
+    const id = start(env, { url, finalUrl: url });
+    if (n === HELD_MAX) markDeclined(env, id); // In the turn of onCreated, before any write of the hold.
+    ids.push(id);
+    await settle();
+  }
+  const list = logOf(env) ?? [];
+  assert.equal(list.length, HELD_MAX + 1);
+  const [newest, ...older] = list;
+  assert.deepEqual({ id: newest.id, name: newest.name, state: newest.state }, { id: ids.at(-1), name: `many-${HELD_MAX}.txt`, state: "declined" });
+  assert.deepEqual(older.map(({ state }) => state), Array(HELD_MAX).fill("held"));
+  assert.deepEqual(downloadOps(env).slice(-5), ["pause", "log declined", "cancel", "search", "erase"]);
+});
+
+test("#407 UC27 a download of the person gets no entry and no chrome.downloads call, also with onChanged state and filename", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  env.chrome.tabs.state.set(USER_TAB, { groupId: -1, windowId: 1, url: PAGE, status: "complete" });
+  const id = start(env, { referrer: PAGE }); // A click of the person in a tab of no set.
+  await tick(env, JOIN_MS);
+  await settle();
+
+  env.chrome.downloads.name(id, `/Users/me/Downloads/${FILE}`);
+  env.chrome.downloads.items.get(id).state = "complete";
+  env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "complete" } });
+  await settle();
+  assert.deepEqual(env.chrome.downloads.log, []);
+  assert.equal(env.chrome.storage.session.data.download_log, undefined);
+  assert.deepEqual(await listOf(env), []);
+  assert.deepEqual(await listOf(env, {}, OTHER_CLIENT), []);
+});
+
+test("#407 51 holds of one client keep the newest 50, newest first, and max 1, 2, 50 and the default 10 cut from the newest, each entry with only id, name, path?, url, and state", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const ids: number[] = [];
+  for (let n = 0; n <= LOG_MAX; n++) {
+    const url = `http://127.0.0.1:8765/download?name=many-${n}.txt`;
+    willBegin(env, TAB, url, `many-${n}.txt`);
+    const id = start(env, { url, finalUrl: url });
+    ids.push(id);
+    await settle();
+    // A decline frees its place in held_downloads (HELD_MAX).
+    const record = downloadRecords(env).find(({ key }: any) => key === `download:${id}`);
+    await answer(env, record.id, "decline");
+    await settle();
+  }
+  const newest = ids.slice(1).reverse();
+  const idsOf = (list: any[]) => list.map(({ id }) => id);
+  assert.deepEqual(idsOf(logOf(env) ?? []), newest, "the oldest of 51 went");
+  assert.deepEqual(idsOf(await listOf(env)), newest.slice(0, 10), "the default 10");
+  assert.deepEqual(idsOf(await listOf(env, { max: 1 })), newest.slice(0, 1));
+  assert.deepEqual(idsOf(await listOf(env, { max: 2 })), newest.slice(0, 2));
+  const all = await listOf(env, { max: 50 });
+  assert.deepEqual(idsOf(all), newest);
+  const url = `http://127.0.0.1:8765/download?name=many-${LOG_MAX}.txt`;
+  assert.deepEqual(all[0], { id: ids.at(-1), name: `many-${LOG_MAX}.txt`, url, state: "declined" });
+  for (const entry of all) {
+    assert.deepEqual(Object.keys(entry).filter((key) => !["id", "name", "path", "url", "state"].includes(key)), []);
+  }
+});
+
+test("#407 client_gone removes the list of that client id and keeps the list of another client", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const other = { id: 99, name: "other.txt", url: "http://127.0.0.1:8765/files/other.txt", state: "complete", tab_id: OTHER_TAB, at: 1 };
+  env.chrome.storage.session.data.download_log = { [OTHER_CLIENT]: [other] };
+  await heldWithNoCall(env);
+  assert.equal(logOf(env)?.length, 1);
+
+  env.port.deliver(clientGone());
+  await settle();
+  assert.deepEqual(Object.keys(env.chrome.storage.session.data.download_log), [OTHER_CLIENT]);
+  const { tab_id: _tab, at: _at, ...page } = other;
+  assert.deepEqual(await listOf(env, {}, OTHER_CLIENT), [page]);
+});
+
+test("#407 a hold whose entry lands after the client_gone of its client writes no list", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  willBegin(env, TAB);
+  const { session } = env.chrome.storage;
+  const gate = Promise.withResolvers<void>();
+  session.gate = gate.promise;
+  // The owner read of the hold goes on the store chain in the turn of onCreated, before the
+  // markGone of the client_gone, so the hold passes its owner check, and its entry lands after
+  // the client id went on the gone list and after dropClientLog.
+  const id = start(env);
+  await flush();
+  env.port.deliver(clientGone());
+  await flush();
+  session.gate = null;
+  gate.resolve();
+  await settle();
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id], "the hold ran");
+  assert.deepEqual(session.data.gone, [CLIENT]);
+  assert.equal(logOf(env), undefined);
+});
+
+test("#407 a worker start and a port loss with a new hello of the same id keep the list, and a download held across them gets its answered state", async (t) => {
+  await t.test("worker start", async (t) => {
+    const env = await bootDownloads(t);
+    await attach(env, TAB);
+    const { id, record } = await heldWithNoCall(env);
+    await restart(env);
+    await settle();
+    assert.deepEqual(logOf(env)?.map(({ id, state }) => ({ id, state })), [{ id, state: "held" }]);
+
+    await answer(env, record.id, "decline");
+    await settle();
+    assert.deepEqual(logOf(env)?.map(({ id, state }) => ({ id, state })), [{ id, state: "declined" }]);
+  });
+
+  await t.test("port loss", async (t) => {
+    const env = await bootDownloads(t);
+    await attach(env, TAB);
+    const { id, record } = await heldWithNoCall(env);
+    env.port.close("Native host has exited.");
+    await flush();
+    await tick(env, env.mods.native.RETRY_DELAY_MS);
+    await sayHello(env, "hermes");
+    assert.deepEqual(logOf(env)?.map(({ id, state }) => ({ id, state })), [{ id, state: "held" }]);
+
+    env.chrome.downloads.items.get(id).state = "complete";
+    await answer(env, record.id, "allow");
+    await settle();
+    assert.deepEqual(await listOf(env), [{ id, name: FILE, url: FILE_URL, state: "complete" }]);
+  });
+});
+
+test("#407 downloads_list sends no CDP command and opens no prompt, an empty list still has downloads, and while the agent is stopped it gives stopped (AM9)", async (t) => {
+  const env = await bootDownloads(t);
+  const commands = env.chrome.debugger.logged("sendCommand").length;
+  const response = await send(env, "downloads_list", {});
+  assert.equal(response.ok, true);
+  assert.equal("prompt" in response, false);
+  assert.deepEqual(response.cdp, []);
+  assert.deepEqual(response.result, { page: { untrusted: true, url: "", title: "", downloads: [] }, result: {} });
+  validateResult("downloads_list", response.result);
+  assert.equal(env.chrome.debugger.logged("sendCommand").length, commands);
+  assert.deepEqual(records(env), []);
+
+  await env.mods.stop.stop();
+  await flush();
+  const stopped = await send(env, "downloads_list", {});
+  assert.equal(stopped.ok, false);
+  assert.equal(stopped.error.code, "stopped");
+});
+
+test("#407 download_log keeps a data: url as its scheme and media type, and a path cut at 2,000 code points with the whole base name as the name", async (t) => {
+  const env = await bootDownloads(t);
+  await attach(env, TAB);
+  const DATA = `data:text/plain;base64,${"QUJD".repeat(1000)}`;
+  willBegin(env, TAB, DATA, "x.txt");
+  const id = start(env, { url: DATA, finalUrl: DATA });
+  await settle();
+  assert.deepEqual(logOf(env)?.map(({ name, url }) => ({ name, url })), [{ name: "x.txt", url: "data:text/plain" }]);
+
+  const base = `${"d".repeat(2100)}.txt`;
+  const path = `/Users/me/Downloads/${base}`;
+  env.chrome.downloads.name(id, path);
+  await settle();
+  const [entry] = logOf(env) ?? [];
+  assert.equal([...entry.path].length, 2000);
+  assert.ok(path.startsWith(entry.path), "a prefix of the whole path");
+  assert.equal(entry.name, base, "the base name of the whole path");
+  assert.deepEqual(await listOf(env), [{ id, name: base, path: entry.path, url: "data:text/plain", state: "held" }]);
+});
