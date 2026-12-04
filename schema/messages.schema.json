@@ -9,6 +9,7 @@
     { "$ref": "#/$defs/control_ping" },
     { "$ref": "#/$defs/control_set_tab_mode" },
     { "$ref": "#/$defs/control_bind_prompt" },
+    { "$ref": "#/$defs/control_cancel" },
     { "$ref": "#/$defs/event_hello_host" },
     { "$ref": "#/$defs/event_hello_daemon" },
     { "$ref": "#/$defs/event_hello_extension" },
@@ -769,6 +770,26 @@
             "profile_directory": { "type": "string" },
             "client_name": { "$ref": "#/$defs/client_name" },
             "client_path": { "type": "string" }
+          }
+        }
+      }
+    },
+    "control_cancel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "type", "name", "id", "args"],
+      "properties": {
+        "v": { "$ref": "#/$defs/version" },
+        "id": { "$ref": "#/$defs/id" },
+        "client": { "$ref": "#/$defs/client" },
+        "type": { "const": "control" },
+        "name": { "const": "cancel" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" }
           }
         }
       }

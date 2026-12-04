@@ -378,6 +378,7 @@ func TestConstructorsMatchSchema(t *testing.T) {
 				BrowserID: "b", Label: "Work", ProfileDirectory: "Profile 1", ClientName: "c", ClientPath: "/p",
 			})
 		}},
+		{"cancel", func() (Envelope, error) { return NewControl("a", ControlCancel, CancelArgs{ID: "r"}) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

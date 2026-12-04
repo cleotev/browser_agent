@@ -47,6 +47,7 @@ const (
 	ControlPing       = "ping"
 	ControlSetTabMode = "set_tab_mode"
 	ControlBindPrompt = "bind_prompt"
+	ControlCancel     = "cancel"
 )
 
 // Values of Envelope.From on a hello event.
@@ -524,6 +525,12 @@ type BindPromptArgs struct {
 	ProfileDirectory string `json:"profile_directory"`
 	ClientName       string `json:"client_name"`
 	ClientPath       string `json:"client_path"`
+}
+
+// CancelArgs is the args object of a cancel control message: the id of the request
+// to end (spec 17.5, Cancel of a call).
+type CancelArgs struct {
+	ID string `json:"id"`
 }
 
 // Route holds the two fields that the host reads to relay a message.

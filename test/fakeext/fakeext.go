@@ -665,7 +665,8 @@ func (e *Ext) onControl(l *link, req proto.Envelope) {
 }
 
 func isControl(name string) bool {
-	return name == proto.ControlPing || name == proto.ControlSetTabMode || name == proto.ControlBindPrompt
+	return name == proto.ControlPing || name == proto.ControlSetTabMode || name == proto.ControlBindPrompt ||
+		name == proto.ControlCancel
 }
 
 // succeeded returns a response that copies the id and client of req. Each caller

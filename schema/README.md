@@ -13,7 +13,7 @@ The `$id` values are identifiers. Nothing fetches them.
 `messages.schema.json` has four kinds of `$defs`:
 
 - Shared defs: the field shapes before the forms.
-- The 20 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
+- The 21 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
 - `fields_<tool>`: the content of `result` in the MCP block. Tab tools also use them for `result` in `result_<tool>`. There are three exceptions. The MCP block of `screenshot` uses `mcp_result.schema.json#/$defs/screenshot_result`, which has no `data`. The MCP block of `record_gif` uses `mcp_result.schema.json#/$defs/fields_record_gif_mcp`, which has the count of the frames and not the images. `hint`, which only the daemon adds, is in `fields_read_page` and `fields_find`, and `result_read_page` and `result_find` refuse it with `"properties": {"hint": false}`. `browser_launch` shares `fields_browser_status`, where `started` and `stopped` are optional.
 - `result_<tool>`: the inner result of one tool.
 
@@ -170,7 +170,7 @@ No envelope carries `results/browser_launch.json`. It is the value that #19 hand
 
 ## Responses to control messages
 
-`ping`, `set_tab_mode`, and `bind_prompt` get the generic response `{ok: true, result: {}}`. The bind answer arrives later as a `bind_result` event.
+`ping`, `set_tab_mode`, `bind_prompt`, and `cancel` get the generic response `{ok: true, result: {}}`. The bind answer arrives later as a `bind_result` event. The extension answers `cancel` also for an id that it does not know.
 
 ## Versions
 
@@ -230,6 +230,7 @@ Spec 17.5 is normative for these changes. Sections 17.1, 17.3, and 17.4 stay in 
 - `form_fill` is one inner request (AM1). Its `fields` has 0 to 20 items (`fill_field`, AM23). Each has `index` (0 to 19, its place in the input of the client) and `ref`, and exactly one of `value`, `option`, or `field` with `secret` (`secret_field`, `fill_secret`: `site`, `value`) (AM41). Its `form_fill` (`fill_input`) is required: the client input, 1 to 20 items of `ref`, `value?`, and `option?`, with no secret. `args_secret_site` takes the same `form_fill` list on a step of a `form_fill` (AM21, AM41), and `fields_secret_site` does not change.
 - The eight tools have `fields_<tool>` and `result_<tool>` defs. `result_form_fill`, `result_file_upload`, `result_clipboard`, and `result_record_gif` have the form of `result_act`, so `result_record_gif` has a `page` too (AM41). `result_console_read` requires `page.console`, `result_eval_js` requires `page.script`, and `result_network_read` requires exactly one of `page.requests` and `page.headers`. `fields_form_fill` has the keys of `fields_act` and `fields`: one entry `{index, ref, ok, error?}` for each field, with `error` (`code`, `message`) exactly when `ok` is `false` (AM2, AM64). `fields_file_upload` adds `file` (`name`, `size`). `fields_clipboard` has `ok: true`, also on a read (AM64). `fields_console_read` has `dropped`. `fields_network_read` has `listening`, also on the form with `id` (AM41). `fields_record_gif` has `recording: true` for `start`, and `frames` (at most 200 base64 JPEG strings) and `skipped` for `stop`. `fields_downloads_list` and `fields_eval_js` are empty.
 - The MCP block of `record_gif` uses `fields_record_gif_mcp`: `recording: true`, or `frames` (a count), `skipped`, and `path?`. The daemon gives the count and the path of the GIF file, not the images (D27, plan 7.1; `invalid/mcp/success_record_gif_frames_list.json`).
+- `control_cancel` is a new form (#467; spec 17.5, Cancel of a call). Its `args` has only `id`, the id of the request to end, and `id` is required (`valid/control_cancel.json`, `invalid/cancel_no_id.json`). The version stays 4.
 
 ## Invalid fixtures
 
@@ -293,6 +294,7 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/request_file_upload_no_size.json` | `valid/request_file_upload.json` | Remove `/args/size` |
 | `invalid/request_clipboard_bad_op.json` | `valid/request_clipboard_read.json` | `/args/op` = `"copy"` |
 | `invalid/request_record_gif_bad_op.json` | `valid/request_record_gif_start.json` | `/args/op` = `"pause"` |
+| `invalid/cancel_no_id.json` | `valid/control_cancel.json` | Remove `/args/id` |
 | `invalid/results/read_page_ref_number.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `5` |
 | `invalid/results/read_page_ref_selector.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `"button.buy"` |
 | `invalid/results/read_page_hint.json` | `valid/results/read_page.json` | Add `/result/hint` = `"..."` |

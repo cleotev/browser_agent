@@ -99,7 +99,7 @@ export const EVENT_NAMES = [
 ] as const;
 export type EventName = (typeof EVENT_NAMES)[number];
 
-export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt"] as const;
+export const CONTROL_NAMES = ["ping", "set_tab_mode", "bind_prompt", "cancel"] as const;
 export type ControlName = (typeof CONTROL_NAMES)[number];
 
 // The prompt of a response and the grant (spec 17.4, Response with a prompt).
@@ -369,6 +369,13 @@ export interface ControlBindPrompt extends ControlBase {
   };
 }
 
+// The cancel of the client: args.id is the id of the request to end (spec 17.5, Cancel
+// of a call).
+export interface ControlCancel extends ControlBase {
+  name: "cancel";
+  args: { id: string };
+}
+
 export interface EventHelloHost extends EventBase {
   name: "hello";
   from: "host";
@@ -491,6 +498,7 @@ export interface EnvelopeForms {
   control_ping: ControlPing;
   control_set_tab_mode: ControlSetTabMode;
   control_bind_prompt: ControlBindPrompt;
+  control_cancel: ControlCancel;
   event_hello_host: EventHelloHost;
   event_hello_daemon: EventHelloDaemon;
   event_hello_extension: EventHelloExtension;
