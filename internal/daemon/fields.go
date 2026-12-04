@@ -30,7 +30,23 @@ const (
 	kindKey                         // One printable character, or one of words.
 	kindBoolean                     // true or false.
 	kindKeyName                     // A string that matches keyNamePattern.
+	kindFormFields                  // A list of low to high objects, each with ref and exactly one of value, option, and secret (formItemFields).
 )
+
+// maxFormFields is the most fields of one form_fill (spec 17.5, form_fill, item 1).
+const maxFormFields = 20
+
+// formItemFields are the keys of one item of fields of form_fill, with the bounds and the
+// texts of the draft of #398 (AM42, AM64). ref has no description in the draft. The rule
+// "exactly one of value, option, or secret" is in formItem and in the desc of fields, not
+// in the schema (no oneOf). log is the audit rule of each key: the ref and the key name of
+// a secret stay, a value and an option are masked (AM3, D55 of M2.2).
+var formItemFields = []field{
+	{name: "ref", kind: kindRef, log: true},
+	{name: "value", kind: kindText, low: 1, high: maxActText, desc: "The text for a text field."},
+	{name: "option", kind: kindText, low: 1, high: 500, desc: "select: the label or value."}, // As the option of act.
+	{name: "secret", kind: kindKeyName, desc: "Key name of a secret, for example Password.", log: true},
+}
 
 // field is one argument of a tool. One table gives the schema, the check, the fix,
 // and the audit form. They share the type and the bounds of a kind, but only the
@@ -121,8 +137,73 @@ func (f field) value(raw []byte) (json.RawMessage, bool) {
 	case kindKeyName:
 		s, ok := jsonString(raw)
 		return encodeIf(s, ok && keyNamePattern.MatchString(s))
+	case kindFormFields:
+		items, refusal := formItems(f, raw)
+		return encodeIf(items, refusal == nil) // The order of the list, and sorted keys in each item.
 	}
 	return nil, false
+}
+
+// formItems checks raw, a value of kindFormFields, and returns each item with the
+// canonical value of each of its keys, in the order of the list. A value that is no list,
+// or a list of the wrong length, gets the refusal of f. A bad item gets a refusal that
+// names its index (formItem). No text holds a value or a key of an item.
+func formItems(f field, raw []byte) ([]map[string]json.RawMessage, *proto.Error) {
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil || list == nil || len(list) < f.low || len(list) > f.high {
+		return nil, new(f.refusal(false))
+	}
+	items := make([]map[string]json.RawMessage, 0, len(list))
+	for i, raw := range list {
+		item, refusal := formItem(f, i, bytes.TrimSpace(raw))
+		if refusal != nil {
+			return nil, refusal
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// formItem checks item i in a fixed order: an object with no repeated key, only keys of
+// formItemFields, ref, and exactly one of value, option, and secret (the shape refusal);
+// then each key by table order (ref first) with the check of its kind.
+func formItem(f field, i int, raw []byte) (map[string]json.RawMessage, *proto.Error) {
+	name := f.name + "[" + strconv.Itoa(i) + "]"
+	fix := "Set " + name + ` to {"ref": "e5", "value": "text"}, {"ref": "e5", "option": "label"}, or {"ref": "e5", "secret": "Password"}.`
+	shape := fieldRefusal(name+" must have ref and exactly one of value, option, or secret", fix)
+	values, dup, ok := topFields(raw)
+	if !ok || dup != nil || values == nil { // values is nil for null.
+		return nil, &shape
+	}
+	kinds := 0
+	for key := range values {
+		if !slices.ContainsFunc(formItemFields, func(sub field) bool { return sub.name == key }) {
+			return nil, &shape
+		}
+		if key != "ref" {
+			kinds++
+		}
+	}
+	if _, has := values["ref"]; !has || kinds != 1 {
+		return nil, &shape
+	}
+	item := make(map[string]json.RawMessage, 2)
+	for _, sub := range formItemFields {
+		value, has := values[sub.name]
+		if !has {
+			continue
+		}
+		out, ok := sub.value(bytes.TrimSpace(value))
+		if !ok {
+			itemFix := fix
+			if sub.kind == kindRef {
+				itemFix = refFix
+			}
+			return nil, new(fieldRefusal(name+"."+sub.name+" must be "+sub.wants(), itemFix))
+		}
+		item[sub.name] = out
+	}
+	return item, nil
 }
 
 // integerValue reads a JSON integer from low to high. ParseUint refuses 1.0, 1e2,
@@ -201,6 +282,17 @@ func (f field) schema() map[string]any {
 		return map[string]any{"type": "string", "minLength": 1}
 	case kindBoolean:
 		return map[string]any{"type": "boolean"}
+	case kindFormFields:
+		props := make(map[string]any, len(formItemFields))
+		for _, sub := range formItemFields {
+			p := sub.schema()
+			if sub.desc != "" {
+				p["description"] = sub.desc
+			}
+			props[sub.name] = p
+		}
+		return map[string]any{"type": "array", "minItems": f.low, "maxItems": f.high, "items": map[string]any{
+			"type": "object", "additionalProperties": false, "required": []string{"ref"}, "properties": props}}
 	default:
 		return map[string]any{"type": "string"}
 	}
@@ -242,6 +334,9 @@ func (f field) wants() string {
 		return "true or false"
 	case kindKeyName:
 		return "a key name of 1 to 40 letters, digits, spaces, _ or -, such as Password"
+	case kindFormFields:
+		// "array", not "list": no refusal names a list (section 17, Refusal text).
+		return "an array of " + low + " to " + high + " objects, each with ref and exactly one of value, option, or secret"
 	}
 	return ""
 }
@@ -270,6 +365,20 @@ func (f field) audit(value []byte) json.RawMessage {
 	case kindURL, kindHistoryURL:
 		if s, ok := jsonString(value); ok {
 			out, _ := proto.EncodeValue(maskURL(s)) // A string always encodes.
+			return out
+		}
+	case kindFormFields:
+		// Each item keeps ref and the key name of a secret, and each value and option is
+		// maskedValue (AM3). A value of the wrong form is masked as a whole.
+		if items, refusal := formItems(f, value); refusal == nil {
+			for _, item := range items {
+				for _, sub := range formItemFields {
+					if _, has := item[sub.name]; has && !sub.log {
+						item[sub.name] = maskedValue
+					}
+				}
+			}
+			out, _ := proto.EncodeValue(items) // These values always encode.
 			return out
 		}
 	}

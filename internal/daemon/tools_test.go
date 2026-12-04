@@ -18,15 +18,15 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// allTools are the seven names of spec 17.1, the five of spec 17.3, and the two of
-// spec 17.4, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "find", "hand_over", "navigate", "page_text",
+// allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
+// 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
+var allTools = []string{"act", "browser_launch", "browser_status", "find", "form_fill", "hand_over", "navigate", "page_text",
 	"read_page", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "form_fill", "network_read", "record_gif"}
+var contractOnly = []string{"secret_site", "clipboard", "console_read", "downloads_list", "eval_js", "file_upload", "network_read", "record_gif"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -78,11 +78,12 @@ func TestToolNames(t *testing.T) {
 // TestTabToolsUseForward keeps each tool with a tab_id on callTab, because the
 // blocked set is read only there. The act override of #258 uses forward for each
 // action but type_secret, and callTab for both steps of type_secret:
-// TestTypeSecretBlockedTab proves it.
+// TestTypeSecretBlockedTab proves it. The form_fill override uses callTabInner for
+// each secret_site step and callTab for its request: TestFormFillBlockedTab proves it.
 func TestTabToolsUseForward(t *testing.T) {
 	for _, def := range toolTable {
 		hasTab := slices.ContainsFunc(def.fields, func(f field) bool { return f.kind == kindTabID })
-		if hasTab && toolOverrides[def.name] != nil && def.name != "act" {
+		if hasTab && toolOverrides[def.name] != nil && def.name != "act" && def.name != toolFormFill {
 			t.Errorf("%s has a tab_id and an override: the override must use callTab, and this test must then change", def.name)
 		}
 	}
@@ -174,6 +175,8 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 		bad = p["type"] != "boolean"
 	case kindURL, kindHistoryURL:
 		bad = p["type"] != "string" || len(p) != 2
+	case kindFormFields: // TestFormFillEqualsDraft holds the whole schema.
+		bad = p["type"] != "array" || p["minItems"] != float64(f.low) || p["maxItems"] != float64(f.high)
 	}
 	if bad {
 		t.Errorf("field %s has schema %v", f.name, p)
@@ -181,7 +184,7 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 }
 
 // TestBuildToolsSettings is spec 17.3 (Screenshots) and the launch switch of M1:
-// 14 tools with both on, 13 with one off, and 12 with both off.
+// 15 tools with both on, 14 with one off, and 13 with both off.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
 		launch, screenshots bool
@@ -214,8 +217,8 @@ func TestToolListUnder3000Tokens(t *testing.T) {
 	}
 }
 
-// TestQuietTools is spec 17.3, field rule 7: act, navigate, and wait_for forward
-// quiet_ms, and only act takes it in a call.
+// TestQuietTools is spec 17.3, field rule 7: act, form_fill, navigate, and wait_for
+// send quiet_ms, and only act takes it in a call (form_fill: AM59).
 func TestQuietTools(t *testing.T) {
 	var quiet, takes []string
 	for _, def := range toolTable {
@@ -227,7 +230,7 @@ func TestQuietTools(t *testing.T) {
 		}
 	}
 	slices.Sort(quiet)
-	if !slices.Equal(quiet, []string{"act", "navigate", "wait_for"}) {
+	if !slices.Equal(quiet, []string{"act", "form_fill", "navigate", "wait_for"}) {
 		t.Errorf("quiet tools = %v", quiet)
 	}
 	if !slices.Equal(takes, []string{"act"}) {
@@ -256,8 +259,11 @@ func TestWithQuietMS(t *testing.T) {
 
 // TestSchemaAgreesWithCheck runs each field of the table on the samples: a value
 // that the check passes passes the schema. The schema refuses exactly what the
-// check refuses, apart from what a schema cannot say: the key of act, and the
-// integer forms -0 and 1e2. A key name of type_secret has its pattern, so it is exact.
+// check refuses, apart from what a schema cannot say: the key of act, the integer
+// forms -0 and 1e2, and the fields of form_fill, whose rule "exactly one of value,
+// option, or secret" is in the check and the desc, not in a oneOf
+// (TestFormFieldsSchemaAgrees has those samples). A key name of type_secret has its
+// pattern, so it is exact.
 func TestSchemaAgreesWithCheck(t *testing.T) {
 	for _, def := range buildTools(allOn) {
 		for _, f := range def.fields {
@@ -281,7 +287,7 @@ func TestSchemaAgreesWithCheck(t *testing.T) {
 				schemaOK := rs.Validate(v) == nil
 				checkOK := checkField(f, []byte(value), new(checkedArgs)) == nil
 				integer := f.kind == kindTabID || f.kind == kindInteger
-				exact := f.kind != kindKey && !(integer && (value == "-0" || value == "1e2"))
+				exact := f.kind != kindKey && f.kind != kindFormFields && !(integer && (value == "-0" || value == "1e2"))
 				if checkOK && !schemaOK || exact && checkOK != schemaOK {
 					t.Errorf("%s.%s %s: check %v, schema %v", def.name, f.name, value, checkOK, schemaOK)
 				}
@@ -300,5 +306,33 @@ func TestOverrideEntryWins(t *testing.T) {
 	buildTools(allOn)["tab_list"].handler(nil, context.Background(), checkedArgs{}, nil)
 	if !called {
 		t.Error("the override did not run")
+	}
+}
+
+// draftFormFill is the tool object of the draft form_fill of #398, word for word as
+// test/investigate/drafts.json had it before this issue removed it (D-e, AM42, AM64).
+const draftFormFill = `{"description":"Set the fields of a form. It never submits. Use act click for a checkbox, a radio, or submit.","inputSchema":{"additionalProperties":false,"properties":{"fields":{"description":"Each item: ref and one of value, option, or secret.","items":{"additionalProperties":false,"properties":{"option":{"description":"select: the label or value.","maxLength":500,"minLength":1,"type":"string"},"ref":{"pattern":"^e[1-9][0-9]{0,5}$","type":"string"},"secret":{"description":"Key name of a secret, for example Password.","pattern":"^[A-Za-z0-9 _-]{1,40}$","type":"string"},"value":{"description":"The text for a text field.","maxLength":10000,"minLength":1,"type":"string"}},"required":["ref"],"type":"object"},"maxItems":20,"minItems":1,"type":"array"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id","fields"],"type":"object"},"name":"form_fill"}`
+
+// TestFormFillEqualsDraft is AC1 and AC11: the default list has form_fill, and its
+// name, description, and input schema equal the draft, with fields of 1 to 20 items,
+// value of at least 1 character, and the three item descriptions.
+func TestFormFillEqualsDraft(t *testing.T) {
+	def, ok := buildTools(config.Settings{})[toolFormFill]
+	if !ok {
+		t.Fatal("the default list has no form_fill")
+	}
+	raw, err := proto.EncodeValue(map[string]any{"name": def.name, "description": def.desc, "inputSchema": def.schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(draftFormFill), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("form_fill = %s\nwant the draft %s", raw, draftFormFill)
 	}
 }

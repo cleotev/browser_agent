@@ -159,6 +159,9 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"screenshot", `{"max_width":800,"tab_id":12}`, `{"max_width":800,"tab_id":12}`},
 		{"wait_for", `{"tab_id":12,"timeout_ms":500,"until":"text","value":"Saved"}`, `{"tab_id":12,"timeout_ms":500,"until":"text","value":"***"}`},
 		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"tab_id":12,"until":"user_done"}`},
+		{"form_fill", `{"fields":[{"ref":"e3","value":"Ada"},{"option":"Blue","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`,
+			`{"fields":[{"ref":"e3","value":"***"},{"option":"***","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`},
+		{"form_fill", `{"fields":[],"tab_id":12}`, `{"fields":"***","tab_id":12}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -252,7 +255,7 @@ func TestLogAllowList(t *testing.T) {
 	}
 	slices.Sort(rows)
 	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] " +
-		"find:[tab_id max_results] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
+		"find:[tab_id max_results] form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
 		"screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
@@ -342,6 +345,7 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 		{"bad tab id", "navigate", `{"tab_id":"a","url":"http://a/"}`, `{"tab_id":"b","url":"http://a/"}`},
 		{"unknown tool", "no_such_tool", `{"x":"a"}`, `{"x":"b"}`},
 		{"act text", "act", `{"action":"type","ref":"e1","tab_id":1,"text":"a"}`, `{"action":"type","ref":"e1","tab_id":1,"text":"b"}`},
+		{"form_fill value", "form_fill", `{"fields":[{"ref":"e1","value":"a"}],"tab_id":1}`, `{"fields":[{"ref":"e1","value":"b"}],"tab_id":1}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := bareDaemon(t, Config{})
@@ -415,6 +419,9 @@ var (
 	key41 = `"` + strings.Repeat("k", 41) + `"`
 )
 
+// formItems21 is a value of fields of form_fill with one item past maxFormFields.
+var formItems21 = "[" + strings.TrimSuffix(strings.Repeat(`{"ref":"e1","value":"x"},`, maxFormFields+1), ",") + "]"
+
 // TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit), on the row
 // of a real tool, with a value of its form and with values that are not. A kept
 // value is canonical.
@@ -448,6 +455,12 @@ func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
 		{"find", "max_results", map[string]string{`20`: `20`}, []string{`21`}},
 		{"screenshot", "max_width", map[string]string{`320`: `320`, `2560`: `2560`}, []string{`319`, `2561`}},
 		{"wait_for", "timeout_ms", map[string]string{`100`: `100`, `20000`: `20000`}, []string{`99`, `20001`}},
+		{"form_fill", "fields", map[string]string{
+			`[{"ref":"e3","value":"Ada"},{"ref":"e4","option":"Blue"},{"ref":"e5","secret":"Password"}]`: `[{"ref":"e3","value":"***"},{"option":"***","ref":"e4"},{"ref":"e5","secret":"Password"}]`,
+			` [ { "secret" : "Pin" , "ref" : "e1" } ] `:                                                  `[{"ref":"e1","secret":"Pin"}]`,
+			`[{"ref":"e1","secret":` + key40 + `}]`:                                                      `[{"ref":"e1","secret":` + key40 + `}]`,
+		}, []string{`[]`, formItems21, `[{"ref":"e1","value":"a","secret":"Password"}]`, `[1]`, `"x"`, `null`,
+			`[{"ref":"e1","secret":` + key41 + `}]`, `[{"ref":"e1"}]`, `[{"ref":"e0","value":"a"}]`, `{"ref":"e1","value":"a"}`}},
 	} {
 		def := tools[tt.tool]
 		line := func(value string) string { return `{"` + tt.key + `":` + value + `}` }
@@ -474,6 +487,7 @@ var auditSamples = []string{
 	`"Password"`, `"My key_2-x"`, `"a/b"`, `" "`, `"a\tb"`, key40, key41,
 	`true`, `false`, `"true"`, `null`, `[]`, `["Alt","Shift"]`, `["Alt","Alt"]`, `["Cmd"]`, `[1]`, `[1,2]`,
 	`{}`, `{"x":1,"y":2}`, `{"x":1.5,"y":2.5}`, `{"x":100001,"y":2}`, `{"x":-1,"y":2}`, `{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":"1","y":2}`,
+	`[{"ref":"e1","value":"a"}]`, `[{"ref":"e1"}]`, `[{"ref":"e1","value":"a","secret":"Password"}]`, `[{"ref":"e1","value":""}]`,
 }
 
 // TestAuditFormEqualsCheck: for each field on the allow list, the log keeps a value
