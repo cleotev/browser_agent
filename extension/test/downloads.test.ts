@@ -5,7 +5,8 @@
 // closed source tab, the item that is gone, the replaced tab, the worker start and the port
 // loss), and the rulings R1 (a navigate and a tab_open whose load becomes a download) and R16
 // (an agent tab with no debugger link), with the join of #283, the file name of the prompt
-// (#321), and the store download_log with the tool downloads_list (#407).
+// (#321), the store download_log with the tool downloads_list (#407), and the filter of #462: an
+// old item of the download history gets no hold.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -1420,4 +1421,119 @@ test("#407 download_log keeps a data: url as its scheme and media type, and a pa
   assert.ok(path.startsWith(entry.path), "a prefix of the whole path");
   assert.equal(entry.name, base, "the base name of the whole path");
   assert.deepEqual(await listOf(env), [{ id, name: base, path: entry.path, url: "data:text/plain", state: "held" }]);
+});
+
+// --- #462: an old item of the download history (spec 17.4, Downloads, item 1)
+
+// WORKER_START of the worker of the env, on the fake clock. The import at the top of this file
+// is another module, which loaded under the real clock.
+function workerStart(env: Env): number {
+  return env.mods.downloads.WORKER_START;
+}
+
+// A startTime as Chrome gives it, an ISO 8601 time (the tap lines of part D5 of
+// test/acceptance/M4.md).
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+// An item of the person: no chrome.downloads call, no prompt record, no held_downloads entry, no
+// download_log entry, and no event.
+function untouched(env: Env, what: string) {
+  assert.deepEqual(env.chrome.downloads.log, [], `${what}: no chrome.downloads call`);
+  assert.deepEqual(downloadRecords(env), [], `${what}: no prompt`);
+  assert.deepEqual(held(env), {}, `${what}: no held_downloads entry`);
+  assert.equal(env.chrome.storage.session.data.download_log, undefined, `${what}: no download_log entry`);
+  assert.deepEqual(pending(env), [], `${what}: no download_pending`);
+}
+
+// The one hold, of the item `id` on `tabId` with no open call of that tab: the pause, the entry,
+// the prompt, the download_log entry, and download_pending.
+function heldOn(env: Env, id: number, tabId: number) {
+  assert.deepEqual(env.chrome.downloads.calls("pause"), [id]);
+  assert.equal(held(env)[id]?.tab_id, tabId);
+  assert.deepEqual(downloadRecords(env).map(({ key }: any) => key), [`download:${id}`]);
+  assert.deepEqual(statesOf(env), [{ id, state: "held" }]);
+  assert.deepEqual(pending(env), [pendingEvent(tabId)]);
+}
+
+test("#462 on the origin of an agent tab with no link and a recent call, only an in_progress item that did not start before the worker start is held and asks", async (t) => {
+  const cases: [string, (start: number) => object, boolean][] = [
+    ["complete, no startTime", () => ({ state: "complete" }), false],
+    ["interrupted, no startTime", () => ({ state: "interrupted" }), false],
+    ["in_progress, 1 ms before the worker start", (ws) => ({ startTime: iso(ws - 1) }), false],
+    ["in_progress, at the worker start", (ws) => ({ startTime: iso(ws) }), true],
+    ["in_progress, 1 ms after the worker start", (ws) => ({ startTime: iso(ws + 1) }), true],
+    ["in_progress, no startTime", () => ({}), true],
+    ["in_progress, a startTime that does not parse", () => ({ startTime: "not a time" }), true],
+  ];
+  for (const [name, fields, holds] of cases) {
+    await t.test(name, async (t) => {
+      const env = await bootDownloads(t);
+      await detached(env);
+      const id = start(env, fields(workerStart(env)));
+      await settle();
+      if (holds) {
+        heldOn(env, id, TAB);
+        return;
+      }
+      untouched(env, name);
+      // A new item of the same tab is still held: the old one changed no signal.
+      const fresh = start(env);
+      await settle();
+      heldOn(env, fresh, TAB);
+    });
+  }
+});
+
+test("#462 an old item joins no Page.downloadWillBegin of its url, in either order, and the event joins the next new item", async (t) => {
+  for (const order of ["event first", "old item first"] as const) {
+    await t.test(order, async (t) => {
+      const env = await bootDownloads(t);
+      await attach(env, TAB);
+      const old = { state: "complete", startTime: iso(workerStart(env) - 60_000) };
+      if (order === "event first") {
+        willBegin(env, TAB);
+        start(env, old);
+      } else {
+        start(env, old);
+        await settle();
+        willBegin(env, TAB);
+      }
+      await settle();
+      untouched(env, `the old item, ${order}`);
+
+      const id = start(env);
+      await settle();
+      heldOn(env, id, TAB);
+      assert.deepEqual(downloadOps(env), ["pause", "search"]);
+      assert.equal(downloadRecords(env)[0].show.file_name, FILE, "the name of the event");
+    });
+  }
+});
+
+// The four old items of the record of step 1 of #462 (part D5 of test/acceptance/M4.md), on the
+// origin of this file: the url, and the time from the startTime to the worker start.
+const HISTORY = [
+  ["http://127.0.0.1:8765/m22/files/report-a.txt", 146_295],
+  [FILE_URL, 104_040],
+  ["blob:http://127.0.0.1:8765/24959aed-52b5-4400-9378-d9e047e48d9e", 61_686],
+  ["http://127.0.0.1:8765/redirect?delay=3s&to=%2Fdownload%3Fname%3Dreport-redirect.txt", 14_839],
+] as const;
+
+test("#462 CC3-new-tab: the four old items of the record that come after the click on a target=_blank link get no hold, and only the download of the new tab asks", async (t) => {
+  const env = await bootDownloads(t);
+  const ws = workerStart(env);
+  const { newTab, id } = await blankClick(env);
+  const old = HISTORY.map(([url, before]) => start(env, { url, finalUrl: url, state: "complete", startTime: iso(ws - before) }));
+  await settle();
+
+  heldOn(env, id, newTab);
+  assert.equal(downloadRecords(env)[0].show.file_name, "report-blank.txt");
+  assert.deepEqual(env.chrome.downloads.log.filter((entry: any) => old.includes(entry.id)), [], "no chrome.downloads call for an old item");
+
+  await env.release();
+  const response = await responded(env, "click");
+  assert.equal(response.ok, true);
+  assert.equal("prompt" in response, false, "the click carries no prompt");
 });

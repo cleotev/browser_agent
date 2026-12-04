@@ -7,7 +7,10 @@
 // ended, or the tab joined its set, within FALLBACK_MS (ruling R16). It reads the sets only
 // after the follow decisions of the origin of the item that run, so the new tab of a
 // target=_blank download counts while it still joins its set (#334). A download with no
-// signal is the person's: no chrome.downloads method, no prompt, and no event.
+// signal is the person's: no chrome.downloads method, no prompt, and no event. So is an item
+// that is not in progress at onCreated or that started before this worker (WORKER_START), as
+// each old item of the history that Chrome sends at its start (#462; the record: part D5 of
+// test/acceptance/M4.md).
 //
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
@@ -73,6 +76,9 @@ export const CLAIM_LIMIT_MS = 5_000;
 // cancelled and erased as at a decline, with no prompt and no event, so the person meets no
 // flood of prompts and the event queue of the daemon gets 2 events at most for each held item.
 export const HELD_MAX = 10;
+// The time that this worker loaded. A download of an agent tab starts after it: a call reaches
+// its tab only through the native port of the running worker (#462).
+export const WORKER_START = Date.now();
 
 type DoneAnswer = "allowed" | "declined";
 type Item = chrome.downloads.DownloadItem;
@@ -818,9 +824,20 @@ async function decide(item: Item, now: number): Promise<void> {
   else unjoined.push({ item, at: now }); // An event can still come within JOIN_MS.
 }
 
+// A new download (spec 17.4, Downloads, item 1; #462): in progress, and not started before the
+// worker. Chrome sends onCreated for each old item of its history at its start, complete and
+// with its old startTime (part D5 of test/acceptance/M4.md). A startTime that is absent or does
+// not parse counts as new, so a doubt asks. It reads the snapshot of onCreated, so a small file
+// that lands before the pause is still in progress here.
+function isNew(item: Item): boolean {
+  return item.state === "in_progress" && !(Date.parse(item.startTime) < WORKER_START);
+}
+
 // The listener of chrome.downloads.onCreated, in the first turn of the worker. The join of a
 // single event and the claim of the call happen in this turn, so the call cannot answer first.
+// An item that is not new is the person's, so an event of its url stays for the next item.
 export function handleDownloadCreated(item: Item): void {
+  if (!isNew(item)) return;
   const now = Date.now();
   prune(now);
   decide(item, now).catch(console.error);
