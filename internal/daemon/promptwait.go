@@ -25,6 +25,8 @@ import (
 // cancelled call cannot drop a send that another call of the key waits for. It goes
 // to the link of the first send, the pin of the key (rule R1). A send starts only
 // when the key has a live call, and one send of a key is out at a time (ruling R15).
+// When the last call of the key leaves, the send that is out stops, and the extension
+// gets the control cancel for it (spec 17.5, Cancel of a call).
 // The daemon keeps no answer (ruling R14): the grants and the kept declines live in
 // the extension.
 //
@@ -68,12 +70,13 @@ type promptKey struct {
 	key  callKey
 	send func(context.Context) Reply // Of the call that made the key. Each call of the key makes the same request.
 
-	pin     *link           // The link of the first send, or of an earlier step of the call. Each later send goes to it.
-	calls   []*promptCall   // The live calls of the key, in the order of their arrival.
-	run     *promptRun      // nil before the first prompt, and while a send after an allow is out.
-	held    *proto.Envelope // A response with ok true and prompt: its action ran, and its result waits for the answer.
-	sending bool            // A send is out. Its response decides, so the key sends no other.
-	sends   int             // The first send and each send after an allow.
+	pin     *link              // The link of the first send, or of an earlier step of the call. Each later send goes to it.
+	calls   []*promptCall      // The live calls of the key, in the order of their arrival.
+	run     *promptRun         // nil before the first prompt, and while a send after an allow is out.
+	held    *proto.Envelope    // A response with ok true and prompt: its action ran, and its result waits for the answer.
+	sending bool               // A send is out. Its response decides, so the key sends no other.
+	sends   int                // The first send and each send after an allow.
+	stop    context.CancelFunc // Ends the send that is out. A stale stop of an earlier send is a no-op.
 }
 
 // promptCall is one call that waits. done closes when end is set.
@@ -256,7 +259,9 @@ func (d *Daemon) setOpenLocked(key callKey, open []*promptKey) {
 // response with prompt moves w in onResponse. Any other response ends w for each of
 // its calls. If exit has started, nothing is sent, and each call ends at d.ctx. If
 // each call of w left before the goroutine runs, nothing is sent and w ends, so a late
-// allow runs nothing (spec 17.4, The wait, item 5).
+// allow runs nothing (spec 17.4, The wait, item 5). The send runs on a ctx of its own
+// under d.ctx, which leave cancels when the last call of w leaves, so the extension
+// gets the control cancel (spec 17.5, Cancel of a call).
 func (d *Daemon) spawnSend(w *promptKey) {
 	d.spawn(func() {
 		d.mu.Lock()
@@ -266,7 +271,9 @@ func (d *Daemon) spawnSend(w *promptKey) {
 			d.mu.Unlock()
 			return
 		}
-		ctx := withPromptHook(d.ctx, w)
+		ctx, stop := context.WithCancel(withPromptHook(d.ctx, w))
+		defer stop()
+		w.stop = stop // Not cleared after the send: the next send can set its own first.
 		d.mu.Unlock()
 		if reply, waits := checkedReply(w.send(ctx)); !waits {
 			d.mu.Lock()
@@ -452,8 +459,10 @@ func (d *Daemon) endKeyLocked(w *promptKey, end promptEnd) {
 	d.dropKeyLocked(w)
 }
 
-// leave takes c out of its key, for a call that ends. A key with no live call and no
-// send out ends, so the next identical call is no join and sends its own request.
+// leave takes c out of its key, for a call that ends. A key with no live call ends,
+// so the next identical call is no join and sends its own request. A send of the key
+// that is out stops, and its roundTrip sends the control cancel (spec 17.5, Cancel of
+// a call). A key with a live call keeps its send.
 func (d *Daemon) leave(c *promptCall) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -463,9 +472,13 @@ func (d *Daemon) leave(c *promptCall) {
 	}
 	c.wait = nil
 	w.calls = slices.DeleteFunc(w.calls, func(x *promptCall) bool { return x == c })
-	if len(w.calls) == 0 && !w.sending {
-		d.dropKeyLocked(w)
+	if len(w.calls) > 0 {
+		return
 	}
+	if w.sending && w.stop != nil {
+		w.stop() // A send that has not set its stop yet sees no call and sends nothing.
+	}
+	d.dropKeyLocked(w) // No new call joins a send that stops.
 }
 
 // dropKeyLocked takes w out of its run and out of the open waits.

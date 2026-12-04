@@ -142,8 +142,8 @@ func (d *Daemon) writeLoop(l *link) {
 	}
 }
 
-// enqueue adds m to the queue of l. It blocks while the queue is full. It returns
-// errLinkClosed if the link ends first, and the cause of ctx if ctx ends first.
+// enqueue adds m to the queue of l. It blocks while the queue is full. It reports
+// whether m went in: false if the link ends or ctx ends first.
 func (l *link) enqueue(ctx context.Context, m sealed) bool {
 	select {
 	case l.queue <- m:

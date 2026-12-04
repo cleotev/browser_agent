@@ -178,7 +178,7 @@ func (d *Daemon) route(ctx context.Context, e proto.Envelope, find linkFinder) R
 		}
 		return r
 	}
-	env, end := d.roundTrip(ctx, l, e.ID, m)
+	env, end := d.roundTrip(ctx, l, e.ID, m, e.Type == proto.TypeRequest)
 	if end == answered && tabLost(e.Tool, env) && d.linkEnds(ctx, l) {
 		end = closed
 	}
@@ -218,8 +218,10 @@ func refused(id string, e proto.Error) Reply {
 // roundTrip sends m and waits for the response to id. The entry goes in before the
 // send, so an answer cannot beat it. The wait ends at d.t.request, ctx, d.ctx, or
 // the end of the link. The ctx of the call and d.ctx both matter: the SDK cancels
-// the first, and exit cancels the second. A response after the end is dropped.
-func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (proto.Envelope, ending) {
+// the first, and exit cancels the second. A response after the end is dropped. req
+// says that m is a request, so a cancel of the client ends it in the extension too
+// (forwardCancel). A control sends no cancel.
+func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed, req bool) (proto.Envelope, ending) {
 	ctx, cancel := context.WithTimeoutCause(ctx, d.t.request, errWait)
 	defer cancel()
 	defer context.AfterFunc(d.ctx, cancel)()
@@ -233,18 +235,46 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed) (p
 	addPendingLocked(ctx, l, id, ch)
 	d.mu.Unlock()
 
-	l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
+	sent := l.enqueue(ctx, m) // A failure ends in the select: closeLink answers ch.
 	select {
 	case o := <-ch:
 		return o.env, o.end
 	case <-ctx.Done():
+		cause := context.Cause(ctx)
+		// Only a cancel of the client: exit cancels ctx with the same cause through
+		// AfterFunc, and the end of stdin with io.EOF. The control goes in before the
+		// entry leaves, so a call with no entry has its cancel in the queue.
+		if req && sent && errors.Is(cause, context.Canceled) && d.ctx.Err() == nil {
+			d.forwardCancel(l, id)
+		}
 		d.mu.Lock()
 		delete(l.pending, id)
 		d.mu.Unlock()
-		if errors.Is(context.Cause(ctx), errWait) {
+		if errors.Is(cause, errWait) {
 			return proto.Envelope{}, timedOut
 		}
 		return proto.Envelope{}, cancelled
+	}
+}
+
+// forwardCancel sends the control cancel for request id on l, the link that carried
+// it (spec 17.5, Cancel of a call). It takes no pending entry and waits for no
+// answer: onResponse drops the answer, whose id no entry holds. It goes into the
+// queue now, after its request, so the host relays it after the request. With a
+// full queue a goroutine of the daemon waits for room, and a closed link takes
+// nothing.
+func (d *Daemon) forwardCancel(l *link, id string) {
+	e, err := proto.NewControl(newID(), proto.ControlCancel, proto.CancelArgs{ID: id})
+	var m sealed
+	if err == nil {
+		m, err = d.seal(e)
+	}
+	if err != nil { // A short control always encodes, so this does not happen.
+		d.logf("link %d: cancel: %v", l.seq, err)
+		return
+	}
+	if !l.tryEnqueue(m) {
+		d.spawn(func() { l.enqueue(d.ctx, m) })
 	}
 }
 
