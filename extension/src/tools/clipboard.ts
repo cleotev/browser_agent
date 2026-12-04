@@ -20,7 +20,7 @@ import type { ProtocolError } from "../proto.js";
 import type { PageHeader } from "../tab_read.js";
 
 // The cap of page.clipboard (spec 17.5, clipboard, item 2), in code points, as the schema counts.
-export const CLIPBOARD_MAX = 20_000;
+const CLIPBOARD_MAX = 20_000;
 
 // The texts of spec 17.5, Error codes (D36).
 function clipboardDeniedError(): ProtocolError {

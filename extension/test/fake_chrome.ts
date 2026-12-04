@@ -12,7 +12,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { OFFSCREEN_READ } from "../dist/clipboard_read.js";
+import { isOffscreenRead } from "../dist/clipboard_read.js";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
@@ -546,10 +546,11 @@ type OffscreenOp = "createDocument" | "closeDocument";
 // The offscreen document of a clipboard read (#416; clipboard_read.ts and offscreen.ts): one at
 // most, as in Chrome. `log` holds each step in order: "create <url> <reasons>", "read", or
 // "close", with a create or a close also when it fails. `reply` is the answer of the document to
-// a read: a value, or a function that gives it or throws; each answer is a copy. Chrome rejects a create while a document is open and
-// a close with none (both texts from general knowledge, not verified). The reason for this fake
-// (spec 10.1, rule 7): the read handler and clipboard_read.ts need chrome.offscreen and a reply of
-// the document, and no other fake has them.
+// a read: a value, or a function that gives it or throws; each answer is a copy. Chrome rejects
+// a create while a document is open and a close with none (both texts from general knowledge,
+// not verified). The reason for this fake (spec 10.1, rule 7): the read handler and
+// clipboard_read.ts need chrome.offscreen and a reply of the document, and no other fake has
+// them.
 function fakeOffscreen() {
   const failures = callFailures<OffscreenOp>();
   const offscreen = {
@@ -582,9 +583,6 @@ function fakeOffscreen() {
   };
   return offscreen;
 }
-
-const isOffscreenRead = (message: unknown) =>
-  typeof message === "object" && message !== null && (message as { type?: unknown }).type === OFFSCREEN_READ;
 
 type FakeTab = {
   groupId: number;

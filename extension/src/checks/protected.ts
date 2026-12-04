@@ -14,17 +14,16 @@
 // ask (clipboardVerdict, #416). clipboard is no tool of the pipeline step, so a read asks once
 // and a write asks nothing.
 //
-// The check of a handler is protectedVerdict, noFocusVerdict, or clipboardVerdict here, and
-// protectedStep of pipeline.ts or `need` turns it into a throw, as frameSite of site.ts does, so
-// this module imports no value of the pipeline and the import graph keeps no cycle (spec 17.4,
-// Prompt page, item 6 (1)).
+// A check of a handler here returns a Verdict, and protectedStep of pipeline.ts or `need` turns
+// it into a throw, as frameSite of site.ts does, so this module imports no value of the pipeline
+// and the import graph keeps no cycle (spec 17.4, Prompt page, item 6 (1)).
 
 import type { CdpSession } from "../cdp.js";
 import type { ToolCall } from "../dispatch.js";
 import { text } from "../dispatch.js";
 import { keyOf } from "../keys.js";
 import { listsUnion } from "../lists.js";
-import type { ErrorSource, ProtocolError } from "../proto.js";
+import type { ErrorSource, PromptRule, ProtocolError } from "../proto.js";
 import type { KindRules } from "../prompts.js";
 import { promptKey } from "../prompts.js";
 import type { RuleLists, RuleMatch } from "../rules.js";
@@ -92,8 +91,8 @@ function hostPath(url: string): string | undefined {
   }
 }
 
-// The one builder of the asks of this module, for the nodes of an action, for no_focus, and for
-// a declined target: the rules once each in the fixed order, and the highest source (D17, D27).
+// The one builder of the asks of this module, for the nodes of an action, for a builtin rule of
+// the top site (topRuleVerdict), and for a declined target: the rules once each in the fixed order, and the highest source (D17, D27).
 // The site of each ask is promptSite of site_key.ts (#260): the top page, or the target of a
 // declined target.
 function protectedAsk(part: string, matches: readonly RuleMatch[], site: string, show: Record<string, unknown>): Verdict {
@@ -225,26 +224,26 @@ async function topMode(tabId: number): Promise<{ url: string; mode: ModeReason |
   return { url, mode: await modeOf(tabId, url, safety), safety };
 }
 
-// Enter or Space with no target and no focused node that the walk could find (spec 17.3, Type
-// and key, item 11; #256): the rule no_focus on the top site, and ask_each in the same ask on a
-// tab in a mode (#262). Enter and Space on one tab join one prompt, and a decline keeps no
-// target.
-export async function noFocusVerdict(call: ToolCall): Promise<Verdict> {
+// A builtin rule on the top site of the tab, and ask_each in the same ask on a tab in a mode
+// (#262). The part is <tab>:<part>, so the calls of one tab join one prompt, and a decline keeps
+// no target: show has no target_key (PROTECTED_KIND).
+async function topRuleVerdict(call: ToolCall, rule: PromptRule, part: string, show: Record<string, unknown>): Promise<Verdict> {
   const tabId = call.args.tab_id as number;
   const { url, mode } = await topMode(tabId);
-  const rules: RuleMatch[] = [{ rule: "no_focus", source: "builtin" }, ...askEachRules(mode)];
-  return protectedAsk(`${tabId}:no_focus`, rules, promptSite(url), withReason({ action: "key", key: text(call.args.key) }, mode));
+  const rules: RuleMatch[] = [{ rule, source: "builtin" }, ...askEachRules(mode)];
+  return protectedAsk(`${tabId}:${part}`, rules, promptSite(url), withReason(show, mode));
 }
 
-// clipboard read (spec 17.5, clipboard, item 2; D32, D37): the rule clipboard_read on the top
-// site, and ask_each in the same ask on a tab in a mode. The reads of one tab join one prompt,
-// and a decline keeps no target: show has no target_key (PROTECTED_KIND). #419 asks the paste
-// chord with the same rule and the part <tab>:paste.
-export async function clipboardVerdict(call: ToolCall): Promise<Verdict> {
-  const tabId = call.args.tab_id as number;
-  const { url, mode } = await topMode(tabId);
-  const rules: RuleMatch[] = [{ rule: "clipboard_read", source: "builtin" }, ...askEachRules(mode)];
-  return protectedAsk(`${tabId}:clipboard_read`, rules, promptSite(url), withReason({ action: "clipboard_read" }, mode));
+// Enter or Space with no target and no focused node that the walk could find (spec 17.3, Type
+// and key, item 11; #256): the rule no_focus.
+export function noFocusVerdict(call: ToolCall): Promise<Verdict> {
+  return topRuleVerdict(call, "no_focus", "no_focus", { action: "key", key: text(call.args.key) });
+}
+
+// clipboard read (spec 17.5, clipboard, item 2; D32, D37): the rule clipboard_read. #419 asks
+// the paste chord with the same rule and the part paste.
+export function clipboardVerdict(call: ToolCall): Promise<Verdict> {
+  return topRuleVerdict(call, "clipboard_read", "clipboard_read", { action: "clipboard_read" });
 }
 
 // The `url` of a navigate or a tab_open whose declined key is in declined_targets (D33, UC21):

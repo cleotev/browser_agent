@@ -244,8 +244,10 @@ func textNotEmpty(values map[string]json.RawMessage, fix string) *proto.Error {
 }
 
 // clipboardChord refuses Meta with c, x, or v, in any case and with any other
-// modifier (spec 17.3, field rule 5). M4 adds the clipboard. The text names no
-// milestone (spec 17.4, Secrets, item 13).
+// modifier (spec 17.3, field rule 5). The tool clipboard (#416) does not cover the
+// chords: #419 moves them into MAC_COMMANDS and drops this refusal (spec 17.5,
+// clipboard and the chords, item 4). The text names no milestone (spec 17.4,
+// Secrets, item 13).
 func clipboardChord(values map[string]json.RawMessage, _ string) *proto.Error {
 	key, _ := jsonString(bytes.TrimSpace(values["key"]))
 	var modifiers []string

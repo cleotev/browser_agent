@@ -11,6 +11,11 @@ export const OFFSCREEN_READ = "lba_offscreen_read";
 // The reply of the offscreen document: ok is the result of execCommand("paste").
 export type OffscreenReply = { ok: boolean; text: string };
 
+// A read message for the offscreen document (offscreen.ts, and the fake of the tests).
+export function isOffscreenRead(message: unknown): boolean {
+  return typeof message === "object" && message !== null && (message as { type?: unknown }).type === OFFSCREEN_READ;
+}
+
 const OFFSCREEN_URL = "offscreen.html";
 const JUSTIFICATION = "Read the clipboard once after the person allows it.";
 
@@ -22,7 +27,8 @@ let tail: Promise<unknown> = Promise.resolve();
 // (the limit, Stop, a dialog) rejects and reads nothing.
 export function readClipboard(open: () => boolean = () => true): Promise<OffscreenReply> {
   const run = tail.then(() => (open() ? readOnce() : Promise.reject(new Error("the call ended before the clipboard read"))));
-  tail = run.catch(() => undefined);
+  // The tail keeps the order and no reply, so no clipboard text stays in the worker.
+  tail = run.then(() => undefined, () => undefined);
   return run;
 }
 

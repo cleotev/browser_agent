@@ -3,11 +3,7 @@
 // of its own, which the permission clipboardRead allows, replies with the text, and keeps
 // nothing. It answers no other message.
 
-import { OFFSCREEN_READ, type OffscreenReply } from "./clipboard_read.js";
-
-function isRead(message: unknown): boolean {
-  return typeof message === "object" && message !== null && (message as { type?: unknown }).type === OFFSCREEN_READ;
-}
+import { type OffscreenReply, isOffscreenRead } from "./clipboard_read.js";
 
 function paste(): OffscreenReply {
   const area = document.createElement("textarea");
@@ -24,6 +20,6 @@ function paste(): OffscreenReply {
 // The reply goes at once, so the listener returns nothing: a listener that returns true
 // keeps the channel open.
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-  if (!isRead(message)) return;
+  if (!isOffscreenRead(message)) return;
   sendResponse(paste());
 });
