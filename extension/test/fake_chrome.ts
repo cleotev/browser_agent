@@ -1624,6 +1624,15 @@ export const ASK_CATEGORIES = [
   "Allow",
 ];
 
+// The block Page scripts in state W1 (plan 8.2; #406). It comes after the block Categories in every
+// state.
+export const PAGE_SCRIPTS_OFF = [
+  "Page scripts",
+  "Page scripts · off",
+  "Turn on",
+  "When this is on, a client with eval_js can run scripts in the pages of its tabs. It turns off at Stop and when Chrome quits.",
+];
+
 // The block "This browser" comes first in the status: B2 with a live client and no
 // record, B5 with no live client (spec 17.3, Profile pick).
 export const B2 = ["This browser", "Profile", "not recorded", "Pick a profile"];

@@ -66,6 +66,7 @@ import {
 } from "./native.js";
 import { dropNetwork, dropNetworkTab, enableInFrame, networkGone, noteNetwork, teardownNetwork } from "./network.js";
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
+import { handlePageScriptsMessage } from "./page_scripts.js";
 import { handleSiteMessage } from "./perm_store.js";
 import {
   closeWindowIfDone,
@@ -93,6 +94,7 @@ import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { clipboard } from "./tools/clipboard.js";
 import { downloadsList } from "./tools/downloadsList.js";
+import { evalJs } from "./tools/evalJs.js";
 import { find } from "./tools/find.js";
 import { formFill } from "./tools/formFill.js";
 import { handOver } from "./tools/handOver.js";
@@ -124,6 +126,7 @@ registerTool("record_gif", recordGif);
 registerTool("network_read", networkRead);
 registerTool("clipboard", clipboard);
 registerTool("downloads_list", downloadsList);
+registerTool("eval_js", evalJs);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
@@ -278,8 +281,9 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
 // One listener: a prompt answer, a profile pick, a Remove of a saved site, a Stop or
-// Resume of the panel, a Done or a Clear of an alert, or an Allow or an Ask again of a
-// category. It returns nothing, because a sendMessage waits on a listener that returns true.
+// Resume of the panel, a Done or a Clear of an alert, an Allow or an Ask again of a
+// category, or a Turn on or Turn off of Page scripts. It returns nothing, because a
+// sendMessage waits on a listener that returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
   handleSiteMessage(message);
@@ -287,6 +291,7 @@ chrome.runtime.onMessage.addListener((message: unknown) => {
   handleHandoverMessage(message);
   handleModeMessage(message);
   handleCategoryMessage(message);
+  handlePageScriptsMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);

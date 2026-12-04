@@ -110,6 +110,22 @@ const ROWS: ReadonlyArray<readonly [string, Failure | typeof unknownTabError]> =
   ["The New Tab Page cannot be scripted.", RESTRICTED_PAGE],
 ];
 
+// Rows that hold for one CDP method only (#406, #527), because the text is generic or names a rule of
+// that method. mapFailure reads them after ROWS, with its label. Each gives cdp_error with the source
+// builtin and RETRY_FIX, so another caller of the method (the clipboard write) keeps its code and source.
+// "Internal error" (-32603) is verified live: Chrome 158.0.8127.108 ended `while (true) {}` at its
+// `timeout` with it (INV J10, 2026-12-03). The two by-value texts are from the V8 source
+// (value-mirror.cc, toProtocolValue), not verified live; gate row A9-value checks them.
+const EVALUATE_INTERNAL = "Chrome refused Runtime.evaluate with an internal error.";
+const NOT_BY_VALUE = "Chrome refused Runtime.evaluate, because its value cannot go by value.";
+const METHOD_ROWS: Readonly<Record<string, ReadonlyArray<readonly [string, string]>>> = {
+  "Runtime.evaluate": [
+    ["Internal error", EVALUATE_INTERNAL],
+    ["Object reference chain is too long", NOT_BY_VALUE],
+    ["Object couldn't be returned by value", NOT_BY_VALUE],
+  ],
+};
+
 // A failure rejects with a plain string or with the protocol error as JSON. The
 // parse comes first, so that a `data` field cannot match a row.
 export function chromeText(thrown: unknown): string {
@@ -141,7 +157,8 @@ export function mapFailure(thrown: unknown, tabId: number, label: string): Failu
     if (!text.includes(needle)) continue;
     return typeof failure === "function" ? failure(tabId) : failure;
   }
-  return refused(label);
+  const row = METHOD_ROWS[label]?.find(([needle]) => text.includes(needle));
+  return row === undefined ? refused(label) : { ...refused(label), message: row[1] };
 }
 
 // Chrome says "Debugger is not attached to the tab with id: 5." when a session
@@ -174,6 +191,17 @@ export function isNoDialog(error: ProtocolError): boolean {
 // The refusal of a page that Chrome allows no debugger on, which tab_add names with its own fix.
 export function isRestrictedPage(error: ProtocolError): boolean {
   return error.code === RESTRICTED_PAGE.code && error.message === RESTRICTED_PAGE.message;
+}
+
+// The internal error of Runtime.evaluate, which eval_js reads as the end of the script by its time
+// limit when it comes at or after the timeout (#527), and else returns.
+export function isEvaluateInternal(error: ProtocolError): boolean {
+  return error.code === "cdp_error" && error.message === EVALUATE_INTERNAL;
+}
+
+// A value that Runtime.evaluate cannot return by value (AM44).
+export function isNotByValue(error: ProtocolError): boolean {
+  return error.code === "cdp_error" && error.message === NOT_BY_VALUE;
 }
 
 export function detachedError(tabId: number): ProtocolError {

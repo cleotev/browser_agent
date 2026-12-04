@@ -47,10 +47,11 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
-  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #406 writes page_scripts, with no
-  // reader and no writer here yet. #407 writes download_log (downloads.ts, and addGone here) and
-  // reads it (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel reads
-  // it. #415 writes recording_tabs (recording.ts), and the panel reads it.
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. #406 reads and writes page_scripts
+  // (pageScriptsOn and setPageScripts here): the pipeline step stop and the panel read it, and the
+  // panel message and stopStep write it. #407 writes download_log (downloads.ts, and addGone here)
+  // and reads it (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel
+  // reads it. #415 writes recording_tabs (recording.ts), and the panel reads it.
   downloadLog: "download_log",
   pageScripts: "page_scripts",
   networkTabs: "network_tabs",
@@ -86,6 +87,7 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.categoryState, // The block "Categories" (#262).
   STORAGE_KEYS.recordingTabs, // The rows "Recording" of the client block (#415, AM43).
   STORAGE_KEYS.networkTabs, // The rows "Network" of the client block (#414, AM43).
+  STORAGE_KEYS.pageScripts, // The block "Page scripts" (#406, W1, W2).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -384,7 +386,7 @@ export interface HeldDownload {
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
 // The value types of the M4 keys (spec 17.5, AM7, AM10). recording_tabs (#415), download_log
-// (#407), and network_tabs (#414) have a reader and a writer.
+// (#407), network_tabs (#414), and page_scripts (#406) have a reader and a writer.
 // tab_id (the tab of the source signal) and at (Date.now() at the hold) stay in the store only:
 // no reader takes them out, and no tab end drops an entry (spec 17.5, downloads_list, item 2:
 // the ends are 50 newer entries of the client id, client_gone, droppedExits of its id, a Chrome
@@ -440,9 +442,7 @@ interface SessionItems {
   [STORAGE_KEYS.recordingTabs]: RecordingTabs; // recording.ts writes it, the panel reads it (#415).
   [STORAGE_KEYS.downloadLog]: DownloadLog; // downloads.ts writes it, tools/downloadsList.ts reads it (#407).
   [STORAGE_KEYS.networkTabs]: NetworkTabs; // network.ts writes it, the panel reads it (#414).
-  // M4 (spec 17.5, AM7, AM10), by the string value, because no code reads or writes it here.
-  // The tool issue that adds the reader moves the entry to the computed form of the key.
-  page_scripts: PageScripts; // #406.
+  [STORAGE_KEYS.pageScripts]: PageScripts; // The step stop and the panel read it, a press and Stop write it (#406).
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
@@ -1054,6 +1054,18 @@ export function setStopped(at: number): Promise<void> {
 
 export function clearStopped(): Promise<void> {
   return enqueue(() => chrome.storage.session.remove(STORAGE_KEYS.stopped));
+}
+
+// page_scripts (D17, #406): true while the person has Page scripts on; absent and false are off. On
+// the store chain, so a read after the write of a press or of a Stop sees it.
+export function pageScriptsOn(): Promise<boolean> {
+  return enqueue(async () => (await readSession<PageScripts>(STORAGE_KEYS.pageScripts)) === true);
+}
+
+// A change step, so a press that gives the stored value writes nothing. Off writes false, so the
+// stored value after a Stop is false (#406).
+export async function setPageScripts(on: boolean): Promise<void> {
+  await changeSession(STORAGE_KEYS.pageScripts, () => on);
 }
 
 export function setShortcut(shortcut: string): Promise<void> {

@@ -1,7 +1,7 @@
-// The blocks "Sites" and "Categories" of the side panel (plan section 6, board U). A
-// view is a pure function of its list: it reads no storage, sends no message, and has
-// no clock. A press calls a function of the caller, and the next paint shows what the
-// store did with it. Every string goes through textContent.
+// The blocks "Sites" and "Categories" of the side panel (plan section 6, board U), and the
+// block "Page scripts" (#406, board W). A view is a pure function of its list: it reads no
+// storage, sends no message, and has no clock. A press calls a function of the caller, and
+// the next paint shows what the store did with it. Every string goes through textContent.
 
 import type { Category } from "./proto.js";
 import { block, button, CATEGORY_NAMES, textElement } from "./view_parts.js";
@@ -98,4 +98,20 @@ export function renderCategories(
     return line(doc, `${name} · ${CATEGORY_STATES[state]}`, action);
   });
   return titledBlock(doc, "Categories", lines);
+}
+
+// The help of W1 and W2 (plan 8.2).
+const PAGE_SCRIPTS_HELP =
+  "When this is on, a client with eval_js can run scripts in the pages of its tabs. It turns off at Stop and when Chrome quits.";
+
+// W1 and W2 (spec 17.5, Copy, item 1; plan 8.2; #406): one line with the state and one button, and
+// the help. A press gives the new state to `toggle`, and the next paint shows what the worker wrote.
+export function renderPageScripts(doc: Document, on: boolean, toggle: (on: boolean) => void): HTMLElement {
+  const action: LineAction = on
+    ? { text: "Turn off", label: "Turn off page scripts", press: () => toggle(false) }
+    : { text: "Turn on", label: "Turn on page scripts", press: () => toggle(true) };
+  return titledBlock(doc, "Page scripts", [
+    line(doc, `Page scripts · ${on ? "on" : "off"}`, action),
+    textElement(doc, "p", PAGE_SCRIPTS_HELP, "help"),
+  ]);
 }

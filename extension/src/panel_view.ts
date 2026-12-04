@@ -4,13 +4,14 @@
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
 import type { CategoryMessage } from "./categories.js";
+import type { PageScriptsMessage } from "./page_scripts.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
 import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
 import { alertPainter, alertRecords, oldestOn, promptPainter } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CategoryLine, SavedSite } from "./sites_view.js";
-import { renderCategories, renderSites, siteLines } from "./sites_view.js";
+import { renderCategories, renderPageScripts, renderSites, siteLines } from "./sites_view.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
 import type { CallEntry, PanelInputs, SiteKeys } from "./store.js";
@@ -47,6 +48,7 @@ interface StatusView {
   clients: ClientView[];
   sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
   categories: CategoryLine[]; // The block "Categories" (U1, U2), from category_state (#262).
+  pageScripts: boolean; // The block "Page scripts" (W1, W2), from page_scripts (#406).
 }
 
 interface PanelView extends StatusView {
@@ -85,6 +87,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     category_state: categoryState = {},
     recording_tabs: recordingTabs = {},
     network_tabs: networkTabs = {},
+    page_scripts: pageScripts = false,
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
@@ -126,6 +129,7 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     sites: siteLines(always, session),
     // renderCategories puts the three lines in their order, with `ask` for one with no state.
     categories: Object.entries(categoryState).map(([id, state]) => ({ id: id as Category, state })),
+    pageScripts: pageScripts === true,
     calls: runningFirst(ring),
   };
 }
@@ -246,8 +250,15 @@ const CATEGORY_ON = {
   askAgain: (id: Category) => sendCategory("category_ask", id),
 };
 
-// The blocks "Sites" and "Categories" come after the client blocks in every state, also with
-// no client.
+// A press of Turn on or Turn off asks the worker, which writes page_scripts (#406), and the next
+// paint shows what it did.
+function sendPageScripts(on: boolean): void {
+  const message: PageScriptsMessage = { type: "page_scripts", on };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+// The blocks Sites, Categories, and Page scripts come after the client blocks in every state, also
+// with no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
@@ -255,6 +266,7 @@ function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
     ...view.clients.map((client) => clientBlock(doc, client)),
     renderSites(doc, view.sites, { remove: sendRemove }),
     renderCategories(doc, view.categories, CATEGORY_ON),
+    renderPageScripts(doc, view.pageScripts, sendPageScripts),
   ];
 }
 
@@ -294,11 +306,11 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, sites, categories, alerts, prompt, browser, calls, stop }) => {
+  return ({ hostError, noClient, clients, sites, categories, pageScripts, alerts, prompt, browser, calls, stop }) => {
     showAlerts(alerts);
     showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients, sites, categories });
+    showStatus({ hostError, noClient, clients, sites, categories, pageScripts });
     showLog(calls);
     showStop(stop);
   };
