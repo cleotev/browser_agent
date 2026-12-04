@@ -365,25 +365,32 @@ func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 
 // axWhole wants each name of whole to be one button of the scope, found as a ui click
 // finds it, with a frame whose height is above 0 and at most 1 point below the largest
-// height of the list. Chrome cuts the frame of a node to the visible part, and a node
+// height of the list, and that lies inside the first web area of the scope with no
+// edge on its edge. Chrome cuts the frame of a node to the visible part, and a node
 // all out of view has the height 0 (spec 17.1, Web page buttons), so a cut button
-// fails (#464). The 1 point is the rounding of a frame to whole points: in step 1 of
-// #464 the buttons of one prompt, of one CSS height, had frames of height 28 and 29.
+// fails (#464): it is lower than a whole one, or, when all the buttons of one row are
+// cut alike, it ends on the edge of the web area. The 1 point is the rounding of a
+// frame to whole points: in step 1 of #464 the buttons of one prompt, of one CSS
+// height, had frames of height 28 and 29.
 func axWhole(rows []axtree.Row, k *CkAX, file string) error {
+	area, hasArea := scopeArea(rows, k.In)
 	frames, heights := make([]string, len(k.Whole)), make([]int, len(k.Whole))
 	for i, name := range k.Whole {
 		_, row, err := axtree.Find(rows, k.In, roleButton, name)
 		if err != nil {
 			return fmt.Errorf("%v, see %s", err, file)
 		}
-		h, ok := frameHeight(row.Frame)
+		f, ok := parseFrame(row.Frame)
 		switch {
 		case !ok:
 			return fmt.Errorf("the button %q in %s has no frame, see %s", name, k.In, file)
-		case h <= 0:
+		case f[3] <= 0:
 			return fmt.Errorf("the button %q in %s has the frame %s, out of view, see %s", name, k.In, row.Frame, file)
+		case hasArea && (f[1] <= area[1] || f[1]+f[3] >= area[1]+area[3]):
+			return fmt.Errorf("the button %q in %s has the frame %s, on the edge of the web area %d,%d,%d,%d, cut, see %s",
+				name, k.In, row.Frame, area[0], area[1], area[2], area[3], file)
 		}
-		frames[i], heights[i] = row.Frame, h
+		frames[i], heights[i] = row.Frame, f[3]
 	}
 	top := slices.Max(heights)
 	for i, h := range heights {
@@ -394,15 +401,32 @@ func axWhole(rows []axtree.Row, k *CkAX, file string) error {
 	return nil
 }
 
-// frameHeight reads the height of a frame "x,y,w,h" of a uidrive list. ok is false
-// for a row with no frame.
-func frameHeight(frame string) (h int, ok bool) {
+// scopeArea returns the frame of the first web area of a scope: of the extension page
+// in window, of the side panel in panel. ok is false when the scope has none.
+func scopeArea(rows []axtree.Row, in string) (area [4]int, ok bool) {
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWebArea" {
+			return parseFrame(rows[i].Frame)
+		}
+	}
+	return area, false
+}
+
+// parseFrame reads a frame "x,y,w,h" of a uidrive list. ok is false for a row with no
+// frame.
+func parseFrame(frame string) (f [4]int, ok bool) {
 	parts := strings.Split(frame, ",")
 	if len(parts) != 4 {
-		return 0, false
+		return f, false
 	}
-	h, err := strconv.Atoi(parts[3])
-	return h, err == nil
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return f, false
+		}
+		f[i] = n
+	}
+	return f, true
 }
 
 // checkNoText wants a text in none of the places.

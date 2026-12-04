@@ -174,7 +174,9 @@ function windowPromptPainter(doc: Document, area: HTMLElement, answer: HTMLEleme
     answer.querySelectorAll("button").forEach((old) => {
       old.disabled = true;
     });
-    const row = block?.lastElementChild;
+    // Only a .buttons row moves: a view that broke the contract keeps its block whole.
+    const last = block?.lastElementChild;
+    const row = last?.className.split(" ").includes("buttons") ? last : null;
     answer.replaceChildren(...(row ? [row] : []));
     return block === null ? [] : [block];
   });
