@@ -4,13 +4,13 @@
 // record_gif.test.ts, so a test can link a tab before the first network_read or unlink it through
 // another call. Each expected value is literal, so a dropped value fails.
 //
-// The reasons for the tests past the Chain test (spec 10.1, rule 7):
-// - N3 to N7: the mask and the merge in each header place and in any order, the caps, and the
-//   ring (Q27, AM46). A fake that fills one place in one order passes while Chrome fills another
-//   (INV J6).
-// - N9 to N17: the list is state that outlives a call. No other test covers its ends, and the
-//   gate rows reach only Stop and a close.
-// - N18: D12 for this tool.
+// The reasons for the tests past the Chain test (spec 10.1, rule 7), by section:
+// - "The mask and the merge": the mask and the merge in each header place and in any order, the
+//   caps, and the ring (Q27, AM46). A fake that fills one place in one order passes while Chrome
+//   fills another (INV J6).
+// - "The ends", "The site of an entry", and "The first call": the list is state that outlives a
+//   call. No other test covers its ends, and the gate rows reach only Stop and a close.
+// - "The site prompt": D12 for this tool.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -367,7 +367,7 @@ test("AM46 J5 the first call sends Network.enable with the three parameters in t
   assert.equal(env.chrome.debugger.sentTo("s2").length, 3, "the frame session got one Network.enable");
 });
 
-// --- The mask and the merge (criteria 4 and 7; #526). Rule 7: see the file header.
+// --- The mask and the merge (criteria 4 to 8; #526). Rule 7: see the file header.
 
 test("D20 Q27 AM46 Authorization, Proxy-Authorization, Cookie, and Set-Cookie in any case of the name in request.headers, requestWillBeSentExtraInfo.headers, response.requestHeaders, response.headers, and responseReceivedExtraInfo.headers are *** in the id call, Cookie of the request ExtraInfo is in request, Set-Cookie of the response ExtraInfo is in response, a pair that two maps hold shows one time, and no list entry, response, or session key holds lba-test-token, a=b, or c=d", async (t) => {
   const env = await bootNetwork(t);
@@ -848,7 +848,7 @@ test("AM47 a list of client a is absent for a call of client b on the same tab, 
   assert.deepEqual((await read(env, {}, OTHER_CLIENT)).result, listedResult([entry("r2")]));
 });
 
-// --- The first call that does not answer listening (criterion 14; design point 5)
+// --- The first call: a Stop or a throw during it, and a held reply (criterion 14; design point 5)
 
 test("AM47 Stop while the reply of the first Network.enable is pending leaves no list and no network_tabs entry, the end of the wait writes nothing, and a send that throws leaves none", async (t) => {
   const env = await bootNetwork(t);

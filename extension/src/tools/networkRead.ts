@@ -4,7 +4,7 @@
 // top session and then in each frame session, and returns listening: true and no request. Each
 // later call reads the list with no CDP command and writes nothing: with no id the requests of the
 // current top site, newest last, cut to max (default 20 here, AM41), and with an id the headers of
-// that request, copies of the masked pairs. A call that starts the list ignores id and max. The
+// that request, a copy of the masked lists. A call that starts the list ignores id and max. The
 // pipeline checks the top site (TOP_TOOLS of checks/site.ts).
 //
 // A list of another client than the client of the call is absent for it: it ends with no command,
@@ -14,7 +14,6 @@ import type { CdpSession } from "../cdp.js";
 import { withCall, withinLimit } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";
 import { landedPage, landedTop } from "../checks/pipeline.js";
-import { topSite } from "../checks/site.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, callOpen, callTimeLeft, timeoutError } from "../dispatch.js";
 import type { NetworkList } from "../network.js";
@@ -46,8 +45,11 @@ function noRequestError(): ProtocolError {
   };
 }
 
-type Listed = { tab_id: number; page: PageHeader & { requests: RequestEntry[] }; result: { listening: true } };
-type Headers = { tab_id: number; page: PageHeader & { headers: RequestHeaders }; result: { listening: true } };
+type Answer = {
+  tab_id: number;
+  page: PageHeader & ({ requests: RequestEntry[] } | { headers: RequestHeaders });
+  result: { listening: true };
+};
 
 // The list of the client of the call on the tab, or undefined. A list of another client ends here,
 // with no await, so the caller reads a list of this client or none (AM47).
@@ -90,13 +92,10 @@ async function turnOn(call: ToolCall, session: CdpSession, tabId: number, list: 
 // replies of the enables ends after NETWORK_WAIT_MS, or the time left of the call less
 // NETWORK_MARGIN_MS: a reply that Chrome holds during a load ends the wait and not the call, the
 // list stays, and a late failure of an enable ends it. An end of the list during the call (a
-// Cancel, a detach by Chrome, a frame session that was not attached) gives debugger_detached. A
-// parallel first call of the same client that began the list during the site read makes this call
-// a later call, so neither call replaces the list of the other.
-async function start(call: ToolCall, session: CdpSession, tabId: number): Promise<Listed | Headers> {
-  const site = await topSite(tabId);
-  if (ownList(call, tabId) !== undefined) return later(call, session, tabId);
-  const list = await beginList(call.client, tabId, site);
+// Cancel, a detach by Chrome, a frame session that was not attached) gives debugger_detached.
+// `top` is the site that the landed rules of the call checked (item 5).
+async function start(call: ToolCall, session: CdpSession, tabId: number, top: string | null): Promise<Answer> {
+  const list = await beginList(call.client, tabId, top);
   try {
     await session.ready(tabId);
     const enabled = turnOn(call, session, tabId, list);
@@ -112,15 +111,14 @@ async function start(call: ToolCall, session: CdpSession, tabId: number): Promis
   }
 }
 
-// A later call: no command and no write. The headers are copies, so no later event changes an
-// answer.
-function read(call: ToolCall, tabId: number, list: NetworkList, page: PageHeader, top: string | null): Listed | Headers {
+// A later call: no command and no write. An id lists as in the list form (listed), and the header
+// lists are copies, so no later event changes an answer.
+function read(call: ToolCall, tabId: number, list: NetworkList, page: PageHeader, top: string | null): Answer {
   const { id, max } = call.args;
   if (typeof id === "string") {
-    const entry = list.entries.get(id);
-    if (entry === undefined || !entry.sent || entry.site !== top) throw new ToolError(noRequestError());
-    const copy = ({ name, value }: { name: string; value: string }) => ({ name, value });
-    const headers = { request: entry.request.map(copy), response: entry.response.map(copy) };
+    const entry = listed(list, top).find((one) => one.id === id);
+    if (entry === undefined) throw new ToolError(noRequestError());
+    const headers = { request: [...entry.request], response: [...entry.response] };
     return { tab_id: tabId, page: { ...page, headers }, result: { listening: true } };
   }
   const requests = listed(list, top)
@@ -129,18 +127,15 @@ function read(call: ToolCall, tabId: number, list: NetworkList, page: PageHeader
   return { tab_id: tabId, page: { ...page, requests }, result: { listening: true } };
 }
 
-// A call on a tab with a list of its client. The page and the top site come from the one read of
-// the tab that the landed rules checked (landedTop), so no entry of a site that no rule of the
-// call saw goes out, and an end that took the list during the read starts it again.
-async function later(call: ToolCall, session: CdpSession, tabId: number): Promise<Listed | Headers> {
-  const { page, top } = await landedTop(call, tabId);
-  const list = ownList(call, tabId);
-  return list === undefined ? start(call, session, tabId) : read(call, tabId, list, page, top);
-}
-
-// The daemon checked the args (tab_id, id of 1 to 200 characters, max of 1 to 100).
+// The daemon checked the args (tab_id, id of 1 to 200 characters, max of 1 to 100). The page and
+// the top site come from the one read of the tab that the landed rules checked (landedTop), so no
+// entry of a site that no rule of the call saw goes out. The call is a first call or a later one
+// by the list after that read: beginList writes the memory before its first await, so a parallel
+// first call of the same client reads the list of the other and starts none.
 export const networkRead: ToolHandler = (call) =>
-  withCall(call, async (session): Promise<Listed | Headers> => {
+  withCall(call, async (session): Promise<Answer> => {
     const tabId = call.args.tab_id as number;
-    return ownList(call, tabId) === undefined ? start(call, session, tabId) : later(call, session, tabId);
+    const { page, top } = await landedTop(call, tabId);
+    const list = ownList(call, tabId);
+    return list === undefined ? start(call, session, tabId, top) : read(call, tabId, list, page, top);
   });

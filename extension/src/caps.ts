@@ -10,6 +10,8 @@ export const CAP_CODE_POINTS = 2_000;
 
 // The first `points` code points of a value, cut at a code point border.
 export function cutTo(value: string, points: number): string {
+  // A string has no more code points than UTF-16 units, so a short one needs no walk.
+  if (value.length <= points) return value;
   return value.slice(0, advance(value, 0, points));
 }
 

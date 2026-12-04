@@ -30,9 +30,10 @@ import { STORAGE_KEYS, changeSession } from "./store.js";
 import { isUserTab } from "./tab_safety.js";
 import type { TabState } from "./tab_state.js";
 import { stateOf } from "./tab_state.js";
+import { MASK } from "./tree.js";
 
-export const MAX_ENTRIES = 200; // D20.
-export const ERROR_CHARS = 200; // The cut of error, in code points (schema page_request).
+const MAX_ENTRIES = 200; // D20.
+const ERROR_CHARS = 200; // The cut of error, in code points (schema page_request).
 export const DEFAULT_MAX = 20; // AM41: the extension applies the default of max.
 // The list keeps no body, so Chrome keeps none either (AM46).
 export const NETWORK_PARAMS = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 0 };
@@ -43,12 +44,11 @@ export const NETWORK_PARAMS = { maxTotalBufferSize: 0, maxResourceBufferSize: 0,
 export const NETWORK_WAIT_MS = 3_000;
 export const NETWORK_MARGIN_MS = 1_000;
 // The header names whose value is *** in each of the five header maps, in any case (D20, Q27).
-export const MASKED_HEADERS: ReadonlySet<string> = new Set(["authorization", "proxy-authorization", "cookie", "set-cookie"]);
-const MASK = "***";
+const MASKED_HEADERS: ReadonlySet<string> = new Set(["authorization", "proxy-authorization", "cookie", "set-cookie"]);
 
 // One request. `site` is the site key of its top frame (item 5), and `sent` says that its
 // requestWillBeSent came: a call lists only such an entry, because before it the entry has no
-// method and no URL. Neither leaves this module.
+// method and no URL. Neither goes in an answer (pageEntry).
 export interface NetworkEntry {
   id: string;
   site: string | null;
@@ -107,19 +107,18 @@ export function restoreList(tabId: number, list: NetworkList): void {
   void writeTabs();
 }
 
-// `list` leaves the memory and the key, if the tab still has it, with no command. False when the
-// tab has another list or none, which then stays as it is.
-export function endList(tabId: number, list: NetworkList): boolean {
-  if (lists.get(tabId) !== list) return false;
+// `list` leaves the memory and the key, if the tab still has it, with no command. Another list of
+// the tab stays as it is.
+export function endList(tabId: number, list: NetworkList): void {
+  if (lists.get(tabId) !== list) return;
   lists.delete(tabId);
   void writeTabs();
-  return true;
 }
 
 // The pairs of a CDP header map with the mask: *** for the value of each name of MASKED_HEADERS,
 // in any case, else the value cut at 2,000 code points. The names stay as Chrome gives them. A
 // value that is not a string is no header.
-export function maskHeaders(headers: unknown): HeaderPair[] {
+function maskHeaders(headers: unknown): HeaderPair[] {
   return Object.entries(objectOf(headers)).flatMap(([name, value]) =>
     typeof value !== "string" ? [] : [{ name, value: MASKED_HEADERS.has(name.toLowerCase()) ? MASK : capText(value) }],
   );
@@ -143,16 +142,15 @@ function siteOfList(list: NetworkList, state: TabState): string | null {
 
 // A requestWillBeSent of the Document of the top frame (#414): on the top session, of type
 // Document, and of the frame of the last top Page.frameNavigated. Before any such event since the
-// attach, of a frame that the frame map does not know as a child or as the root of a frame
-// session. Known limit, from reasoning: until the first top commit since the attach, a frame of the
+// attach, of a frame that the frame map does not know: each frame that it knows then is a child
+// or the root of a frame session. Known limit, from reasoning: until the first top commit since the attach, a frame of the
 // top session whose Document request comes before its own Page.frameNavigated (a frame from before
 // the attach that navigates, or a new same-process frame) counts as the top frame.
 function topDocument(state: TabState, sessionId: string | undefined, params: Record<string, unknown>): boolean {
   if (sessionId !== undefined || params.type !== "Document") return false;
   const frameId = text(params.frameId);
   if (state.topFrameId !== undefined) return frameId === state.topFrameId;
-  const frame = state.frames.get(frameId);
-  return frame === undefined || (frame.parentId === undefined && frame.sessionId === undefined);
+  return !state.frames.has(frameId);
 }
 
 // The text of a loadingFailed: errorText, then the blocked reason and canceled when present, cut
@@ -249,13 +247,12 @@ export function dropNetwork(tabId: number): void {
   if (lists.delete(tabId)) void writeTabs();
 }
 
-// client_gone of the client id (AM11, AM32): its lists end with Network.disable in each session of
-// their tabs, in the turn of the event, so the commands go out before the detach of dropClient,
-// which comes after its store read. The lists of other clients stay.
-export function networkGone(client: string): Promise<void> {
+// Each list that `ends` picks ends with Network.disable in each session of its tab, in this turn,
+// and the key is written once when one ended.
+function endWhere(ends: (tabId: number, list: NetworkList) => boolean): Promise<void> {
   let ended = false;
   for (const [tabId, list] of lists) {
-    if (list.client !== client) continue;
+    if (!ends(tabId, list)) continue;
     networkOff(tabId);
     lists.delete(tabId);
     ended = true;
@@ -263,14 +260,18 @@ export function networkGone(client: string): Promise<void> {
   return ended ? writeTabs() : Promise.resolve();
 }
 
-// A tab that left its set (onTabDropped): Network.disable in each session, only while the list is
-// still there. A close (forgetTab of onRemoved) and a leave of reconcile (detachTab) end the list
-// before this hook through resetTab, so no command goes to a closed tab or after the detach.
+// client_gone of the client id (AM11, AM32): its lists end in the turn of the event, so the
+// commands go out before the detach of dropClient, which comes after its store read. The lists of
+// other clients stay.
+export function networkGone(client: string): Promise<void> {
+  return endWhere((_, list) => list.client === client);
+}
+
+// A tab that left its set (onTabDropped), only while the list is still there. A close (forgetTab of
+// onRemoved) and a leave of reconcile (detachTab) end the list before this hook through resetTab,
+// so no command goes to a closed tab or after the detach.
 export function dropNetworkTab({ tabId }: TabDrop): Promise<void> {
-  if (!lists.has(tabId)) return Promise.resolve();
-  networkOff(tabId);
-  lists.delete(tabId);
-  return writeTabs();
+  return endWhere((id) => id === tabId);
 }
 
 // Each teardown, port_lost and worker_start: each list ends, and a new worker has none, so the
