@@ -590,10 +590,11 @@ class Reach {
   // includeUserAgentShadowDOM gives the host of a hit in a user agent shadow tree
   // (Chromium `inspector_dom_agent.cc`, from general knowledge), so a click at the center
   // of a part hits the INPUT. The user agent root comes with the DOM.describeNode at depth 1
-  // of the hit, and the part with the subtree of the hit through its shadow roots (the CDP
-  // docs, not tested live here). Only such a hit sends one more DOM.describeNode. Another
-  // INPUT, an open shadow root, and a date INPUT whose tree does not hold the target stay
-  // covers.
+  // of the hit, and the part with the subtree of the hit through its shadow roots (verified
+  // live 2026-12-04, the row D2-date-part; spec 17.3, Click, record item 16). Only such a hit
+  // sends one more DOM.describeNode. Another INPUT, an open shadow root, and a date INPUT
+  // whose tree does not hold the target stay covers. The button "Show date picker" is in the
+  // same tree, so its ref is reached too.
   async hostsPart(hit: NodeRef, described: DomNode): Promise<boolean> {
     if (text(described.nodeName).toUpperCase() !== "INPUT") return false;
     if (!attributesOf(described, "type").some((type) => DATE_TIME_TYPES.has(type.toLowerCase()))) return false;
