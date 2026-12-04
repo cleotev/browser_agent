@@ -26,9 +26,8 @@
 // download_log (#407; spec 17.5, downloads_list): each hold writes an entry in the list of its
 // client id, newest first, LOG_MAX at most, before any outward sign of the hold. One search after
 // the pause gives its state and its local path, an answer and Stop write the end state through
-// endItem, and onChanged writes state and filename. declined never changes, complete changes
-// only to declined, and the state of a search changes only a held entry. client_gone drops the
-// list (dropClientLog); a worker start and a port loss keep it.
+// endItem, and onChanged writes state and filename, each state by the rules of nextState.
+// client_gone drops the list (dropClientLog); a worker start and a port loss keep it.
 
 import { capText, capUrl } from "./caps.js";
 import type { WillBegin } from "./cdp.js";
@@ -48,7 +47,7 @@ import type { DownloadLogEntry, HeldDownload, HeldDownloads } from "./store.js";
 import {
   STORAGE_KEYS,
   UNKNOWN_CLIENT,
-  changeLiveLog,
+  changeLiveSession,
   changeSession,
   getClients,
   getPrompts,
@@ -334,10 +333,7 @@ function heldEntries(): Promise<HeldDownloads> {
 // The entries of one client id at most (spec 17.5, downloads_list, item 1).
 export const LOG_MAX = 50;
 
-// `search` marks the state of a chrome.downloads.search (the read at the hold, the read after an
-// allow): it changes only a held entry. Chrome sends onChanged for each change of the state, so
-// an entry that onChanged moved from held has a state at least as new as the search, whose
-// snapshot can be older than that onChanged (a resume that is interrupted at once) (#407).
+// `search` marks a state that a chrome.downloads.search read (nextState).
 type LogChange = Partial<Pick<DownloadLogEntry, "state" | "name" | "path">> & { search?: true };
 
 // The three states of Chrome, from the string of a delta. Another word is no state.
@@ -345,10 +341,14 @@ function chromeState(value: string | undefined): DownloadState | undefined {
   return value === "in_progress" || value === "interrupted" || value === "complete" ? value : undefined;
 }
 
-// declined never changes (spec 17.5, downloads_list, item 1), and complete changes only to
-// declined: Chrome's complete is the end state of an item, so the search after an allow, older
-// than an onChanged that wrote complete, does not undo it (#407).
-function nextState(from: DownloadState, to: DownloadState): DownloadState {
+// The state of an entry after a change (spec 17.5, downloads_list, item 1; #407). A search (the
+// read at the hold, the read after an allow) changes only a held entry: Chrome sends onChanged
+// for each change of the state, so a state that onChanged wrote is at least as new as a search,
+// whose snapshot can be older (a resume that is interrupted at once). Else declined never
+// changes, and complete changes only to declined: Chrome's complete is the end state of an item,
+// and an onChanged of an earlier change can come after the search at the hold read complete.
+function nextState(from: DownloadState, to: DownloadState, search = false): DownloadState {
+  if (search) return from === "held" ? to : from;
   if (from === "declined") return from;
   return from === "complete" && to !== "declined" ? from : to;
 }
@@ -379,40 +379,38 @@ function logged(item: Item, source: Source, state: "held" | "declined"): Downloa
 // paused.
 function fromRead(read: Item | undefined): LogChange {
   if (read === undefined) return {};
-  const state = read.state === "in_progress" ? undefined : chromeState(read.state);
+  const state = read.state === "in_progress" ? undefined : read.state;
   return { ...(state === undefined ? {} : { state, search: true }), ...(read.filename ? pathFields(read.filename) : {}) };
 }
 
-// The entry goes to the front of the list of its client id, and the oldest past LOG_MAX go.
+// The entry goes to the front of the list of its client id, and the oldest past LOG_MAX go. A
+// gone id gets no list, so a hold that ends after the client_gone of its client writes none
+// (spec 17.5, downloads_list, item 2). A port loss marks each client gone until its next hello,
+// so a hold that was past its owner check at the loss writes none either.
 function logEntry(client: string, entry: DownloadLogEntry): Promise<void> {
-  return changeLiveLog(client, (list) => [entry, ...list].slice(0, LOG_MAX));
+  return changeLiveSession(client, STORAGE_KEYS.downloadLog, (log) => ({
+    ...log,
+    [client]: [entry, ...(log?.[client] ?? [])].slice(0, LOG_MAX),
+  }));
 }
 
-// The change of the entry of the id in each list. No entry (a download of the person, a list
-// that went), or no field that changes, writes nothing.
-async function logChange(id: number, change: LogChange): Promise<void> {
+// The change of the entry of the id. A download id has one entry in one list: one hold for each
+// onCreated item. A change with no state and no field (the read at the hold can give {}) takes no
+// store step, and no entry (a download of the person, a list that went) or no field that changes
+// writes nothing.
+async function logChange(id: number, { state, search, ...fields }: LogChange): Promise<void> {
+  if (state === undefined && Object.keys(fields).length === 0) return;
   await changeSession(STORAGE_KEYS.downloadLog, (log) => {
-    if (log === undefined) return log;
-    let changed = false;
-    const next = Object.fromEntries(
-      Object.entries(log).map(([client, list]) => [
-        client,
-        list.map((entry) => {
-          if (entry.id !== id) return entry;
-          const state = change.search === true && entry.state !== "held" ? undefined : change.state;
-          const after = {
-            ...entry,
-            ...(change.name === undefined ? {} : { name: change.name }),
-            ...(change.path === undefined ? {} : { path: change.path }),
-            ...(state === undefined ? {} : { state: nextState(entry.state, state) }),
-          };
-          if (after.state === entry.state && after.name === entry.name && after.path === entry.path) return entry;
-          changed = true;
-          return after;
-        }),
-      ]),
-    );
-    return changed ? next : log;
+    for (const [client, list] of Object.entries(log ?? {})) {
+      const at = list.findIndex((entry) => entry.id === id);
+      if (at === -1) continue;
+      const entry = list[at];
+      const next = state === undefined ? entry.state : nextState(entry.state, state, search);
+      const after = { ...entry, ...fields, state: next };
+      if (after.state === entry.state && after.name === entry.name && after.path === entry.path) return log;
+      return { ...log, [client]: list.with(at, after) };
+    }
+    return log;
   });
 }
 
@@ -423,7 +421,7 @@ export async function logOf(client: string): Promise<DownloadLogEntry[]> {
 
 // client_gone (spec 17.5, downloads_list, item 2): the list of the client id goes. After
 // withdrawClient and downloadsGone, on the store chain after markGone, so no later add writes it
-// again (changeLiveLog).
+// again (logEntry).
 export async function dropClientLog(client: string): Promise<void> {
   await changeSession(STORAGE_KEYS.downloadLog, (log) => {
     if (log?.[client] === undefined) return log;
@@ -445,13 +443,14 @@ async function quiet(step: () => Promise<unknown>): Promise<void> {
 }
 
 // An allow resumes the item, and one search gives its state in download_log (a file that is
-// complete already reads complete; AM49). A decline writes declined first, so no search can give
-// another state after the erase (#407), then cancels the item, and a file that landed before the
-// pause goes from the folder and from the list (D38, the J1 record).
+// complete already reads complete; AM49). A decline writes declined first (spec 17.5,
+// downloads_list, item 1), so no reader sees the interrupted of the cancel of a declined
+// download, then cancels the item, and a file that landed before the pause goes from the folder
+// and from the list (D38, the J1 record).
 async function endItem(id: number, allow: boolean): Promise<void> {
   if (allow) {
     await quiet(() => chrome.downloads.resume(id));
-    const state = chromeState((await itemNow(id))?.state);
+    const state = (await itemNow(id))?.state;
     if (state !== undefined) await logChange(id, { state, search: true });
     return;
   }
@@ -572,15 +571,14 @@ function rename(id: number, path: string): Promise<void> {
 // order.
 export function handleDownloadChanged({ id, filename, state }: chrome.downloads.DownloadDelta): void {
   const path = filename?.current ?? "";
-  const now = chromeState(state?.current);
+  const next = chromeState(state?.current);
   if (path !== "") {
-    const at = Date.now();
-    prune(at);
-    paths.set(id, { path, at });
+    const now = Date.now();
+    prune(now);
+    paths.set(id, { path, at: now });
     rename(id, path).catch(console.error);
   }
-  if (path === "" && now === undefined) return;
-  logChange(id, { ...(now === undefined ? {} : { state: now }), ...(path === "" ? {} : pathFields(path)) }).catch(console.error);
+  logChange(id, { ...(next === undefined ? {} : { state: next }), ...(path === "" ? {} : pathFields(path)) }).catch(console.error);
 }
 
 // The ask of the prompt (#250, DownloadView): the client name, which the view needs after a

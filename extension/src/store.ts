@@ -652,6 +652,24 @@ export function addTab(
   });
 }
 
+// The step of changeSession for a client that is not gone: a gone client writes nothing. The
+// gone check and the write share one step, as addTab, so a client_gone cannot land between them
+// (spec 17.1, Tabs and groups, item 7). download_log uses it (#407).
+export function changeLiveSession<K extends keyof SessionItems>(
+  client: string,
+  key: K,
+  change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
+): Promise<void> {
+  return enqueue(async () => {
+    const { gone = [], [key]: current } = await readItems(STORAGE_KEYS.gone, key);
+    if (gone.includes(client)) return;
+    const next = change(current);
+    if (next === current) return;
+    if (next === undefined) await chrome.storage.session.remove(key);
+    else await chrome.storage.session.set({ [key]: next });
+  });
+}
+
 // A record by tab id (a host, a dialog title, a tab_safety entry) without the tabs that
 // leave it, or null when none of them has one.
 export function withoutTabs<T>(
@@ -994,18 +1012,6 @@ function addGone(ids: (clients: Clients) => string[]): Promise<void> {
       ...(dropped.length === 0 ? {} : { [STORAGE_KEYS.clients]: clients }),
       ...(lists.length === 0 ? {} : { [STORAGE_KEYS.downloadLog]: log }),
     });
-  });
-}
-
-// The change of the download_log list of one client id (#407), in one step with the gone list,
-// as addTab: a gone id gets no list, so a hold that ends after the client_gone of its client
-// writes none (spec 17.5, downloads_list, item 2). A port loss marks each client gone until its
-// next hello, so a hold that was past its owner check at the loss writes none either.
-export function changeLiveLog(client: string, change: (list: DownloadLogEntry[]) => DownloadLogEntry[]): Promise<void> {
-  return enqueue(async () => {
-    const { gone = [], download_log: log = {} } = await readItems(STORAGE_KEYS.gone, STORAGE_KEYS.downloadLog);
-    if (gone.includes(client)) return;
-    await chrome.storage.session.set({ [STORAGE_KEYS.downloadLog]: { ...log, [client]: change(log[client] ?? []) } });
   });
 }
 
