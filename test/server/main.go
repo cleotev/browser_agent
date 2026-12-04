@@ -49,9 +49,8 @@ const (
 // uploadDone is the page of a request to /upload that got a file.
 const uploadDone = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>LBA upload done</title>\n</head>\n<body>\n<p>LBA-UPLOAD-DONE</p>\n</body>\n</html>\n"
 
-// tripAnswer is the answer of /m4/trip, the round trip of the popup of
-// test/pages/m4/popup_trip.html (plan D39, AM19). No page holds the value, so an
-// opener that shows it got it through the popup and the server.
+// tripAnswer is the body of /m4/trip, the round trip of
+// test/pages/m4/popup_trip.html (plan D39, AM19).
 const tripAnswer = "{\"v\":\"LBA-TRIP-1\"}"
 
 // downloadNameRE is the rule for the name of /download.

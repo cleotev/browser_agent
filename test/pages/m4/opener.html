@@ -38,7 +38,7 @@ function report(ev, e, v, more) {
 window.addEventListener("load", function () { report("load"); });
 document.addEventListener("click", function (e) { report("click", e); });
 document.getElementById("open").addEventListener("click", function () { window.open("popup_trip.html", "trip", "width=480,height=400"); });
-// The popup posts the value of its round trip to /m4/trip (D39, Q31). Only a message of this origin counts.
+// The popup posts the value of its round trip to /m4/trip (plan D39, Q31).
 window.addEventListener("message", function (e) {
   if (e.origin !== location.origin) {
     return;

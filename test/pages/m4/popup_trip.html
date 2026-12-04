@@ -34,8 +34,7 @@ function report(ev, e, v, more) {
   var query = new URLSearchParams(q);
   fetch("/204?" + query, {keepalive: true});
 }
-// At load: one round trip to the test server, then the value goes to the opener (D39, Q31). The
-// value LBA-TRIP-1 is only in the answer of /m4/trip, so the opener can get it only after the trip.
+// The round trip of plan D39 (Q31): the value goes to the opener only after the answer of /m4/trip.
 window.addEventListener("load", function () {
   report("load", null, String(window.opener !== null));
   fetch("/m4/trip?page=popup_trip&ev=trip")
@@ -44,8 +43,6 @@ window.addEventListener("load", function () {
       report("fetched", null, String(data.v));
       if (window.opener) {
         window.opener.postMessage(data.v, location.origin);
-      } else {
-        report("no_opener");
       }
     })
     .catch(function (err) { report("trip_failed", null, String(err)); });
