@@ -138,7 +138,9 @@ An earlier run of that day, on ea8eaae (123 s, the same statuses), fixed the kit
 
 The stop check of the pasteboard ran after the run of record, in a new `LBA_GATE_OUT`. A marker text went on the pasteboard first. Then `INV4_ONLY=J3 make investigate-m4` ran, and SIGINT went to the two `run.sh` processes after the first `pb-write` of J3, when the pasteboard held a test text. `run.sh` exited 130 (make 2). J3 was `failed` with `BLOCKED: the run stopped before this row`, the 9 other rows said `not run: INV4_ONLY is J3`, and the last line was `PASS pasteboard: put back at the exit, the same text as before the first clipboard row`. `pbpaste` gave the marker again, no scratch Chrome was left, the pid of the real Chrome was the same, and no `pasteboard.saved` was left.
 
-The evidence of the three runs is in `lba-gate-evidence/m4/`: `trial-400-20261204T020819Z/` (the run of record), `trial-400-20261204T020408Z/` (the earlier run), and `trial-400-j3-20261204T021041Z/` (the stop check). A command line in this section must not use the banned words of `test/gate/static_test.go`.
+After the review fixes (ec64766) and the simplify pass (f1bbbe9), a confirmation run on f1bbbe9 (126 s) gave the same 10 statuses, the same fails, END, and the pasteboard line.
+
+The evidence of the four runs is in `lba-gate-evidence/m4/`: `trial-400-20261204T020819Z/` (the run of record), `trial-400-20261204T020408Z/` (the earlier run), `trial-400-j3-20261204T021041Z/` (the stop check), and `trial-400-20261204T023735Z-final/` (the confirmation run). A command line in this section must not use the banned words of `test/gate/static_test.go`.
 
 # The rows
 
