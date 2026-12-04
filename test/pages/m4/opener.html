@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 opener</title>
+</head>
+<body>
+<p><button id="open" type="button">Open trip popup</button></p>
+<p id="got"></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "opener", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+window.addEventListener("load", function () { report("load"); });
+document.addEventListener("click", function (e) { report("click", e); });
+document.getElementById("open").addEventListener("click", function () { window.open("popup_trip.html", "trip", "width=480,height=400"); });
+// The popup posts the value of its round trip to /m4/trip (plan D39, Q31).
+window.addEventListener("message", function (e) {
+  if (e.origin !== location.origin) {
+    return;
+  }
+  document.getElementById("got").textContent = String(e.data);
+  report("message", null, String(e.data));
+});
+</script>
+</body>
+</html>

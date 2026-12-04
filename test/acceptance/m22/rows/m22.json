@@ -200,13 +200,17 @@
      {"kind": "check", "what": "no_text", "text": "LBA-T20-REASON", "in": ["audit"]}
    ]},
   {"id": "SIZE", "step": "g1", "uc": ["UC57"], "proves": ["SIZE"], "tags": [],
-   "title": "make toolsize measures the full P0 tool list with 13 tools with the screenshots off and 14 with them on, each under the budget of 3,000 tokens",
+   "title": "make toolsize measures the tool lists of M4: the default list with 17 tools with the screenshots off and 18 with them on, and the lists with dev_tools, eval_js, or both on (20, 21, 18, 19, 21, and 22 tools), each under the budget of 3,000 tokens",
    "chrome": false,
    "clients": {},
    "files": [],
    "steps": [
      {"kind": "cmd", "argv": ["make", "toolsize"], "as": "toolsize", "timeout": "300s",
-      "expect": {"exit": 0, "out": ["measured screenshot=off tools=13 ", "measured screenshot=on tools=14 ", "over_budget=false"], "not_out": ["over_budget=true", "REPORT before M2"]}},
+      "expect": {"exit": 0, "out": ["measured screenshot=off tools=17 ", "measured screenshot=on tools=18 ",
+                                     "measured screenshot=off dev_tools=on eval_js=off tools=20 ", "measured screenshot=on dev_tools=on eval_js=off tools=21 ",
+                                     "measured screenshot=off dev_tools=off eval_js=on tools=18 ", "measured screenshot=on dev_tools=off eval_js=on tools=19 ",
+                                     "measured screenshot=off dev_tools=on eval_js=on tools=21 ", "measured screenshot=on dev_tools=on eval_js=on tools=22 ",
+                                     "over_budget=false"], "not_out": ["over_budget=true", "REPORT before M2"]}},
      {"kind": "save", "name": "toolsize_out", "from": "toolsize", "path": "out"}
    ]},
   {"id": "UC57-args", "step": "g1", "uc": ["UC57"], "proves": [], "tags": [],
