@@ -13,6 +13,7 @@ import {
   onNetworkEvent,
   onResetTab,
   resetTab,
+  sendRaw,
   stampCall,
 } from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
@@ -30,6 +31,7 @@ import {
   registerCallEnd,
   registerChecks,
   registerControl,
+  registerRelease,
   registerTool,
   unknownTabError,
 } from "./dispatch.js";
@@ -52,7 +54,7 @@ import {
   moveHandoverTab,
   teardownHandovers,
 } from "./handover.js";
-import { dropInput } from "./input.js";
+import { dropInput, releaseTab } from "./input.js";
 import { dropKeys } from "./keys.js";
 import { dropAllLists, dropClientLists, onBlocksChange, onListsChange, setClientLists } from "./lists.js";
 import { showMarkRow } from "./mark_row.js";
@@ -142,6 +144,9 @@ registerControl("set_tab_mode", handleSetTabMode);
 registerChecks(runChecks);
 // The frame of a recording at the end of each call on its tab (spec 17.5, record_gif; D26).
 registerCallEnd(frameAtEnd);
+// The release of a cancel (spec 17.5, Cancel of a call), as the release of Stop. allSettled takes
+// a refused send.
+registerRelease((tabId) => void Promise.allSettled(releaseTab(tabId, sendRaw)));
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
 registerKind("download", DOWNLOAD_KIND);

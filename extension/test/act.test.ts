@@ -2045,6 +2045,68 @@ test("UC34 a Cancel in the release wait of a Stop still sends its debugger_detac
   assert.deepEqual(run.chrome.debugger.loggedTabs("detach"), [], "Stop found no link to detach");
 });
 
+// --- A cancel of the client (#467; spec 17.5, Cancel of a call, UC33).
+
+// The control cancel of `client` for the request `target`.
+function cancelFrame(id: string, target: string, client = CLIENT) {
+  return { ...readFixture("control_cancel.json"), id, client, args: { id: target } };
+}
+
+test("UC33 a cancel of its client ends a click in the pause after its press at once with timeout, after one mouseReleased at the pointer, and the next request of the tab answers with no tick of the limit; a request that waits on the chain releases nothing, and a cancel of another client or with an unknown id ends nothing", async (t) => {
+  const run = await bootAct(t, basePage());
+  const from = await pressed(run);
+  // The fake logs a command in the turn of its send, so the log length at the post of the answer
+  // shows what went out before it.
+  let logAtAnswer = -1;
+  const post = run.port.postMessage.bind(run.port);
+  run.port.postMessage = (frame: any) => {
+    if (frame.type === "response" && frame.id === "click") logAtAnswer = run.chrome.debugger.log.length;
+    post(frame);
+  };
+  const cancelled = {
+    code: "timeout",
+    message: "the call was cancelled",
+    fix: "Call the tool again if it is still needed.",
+    source: "builtin",
+  };
+
+  deliver(run, "queued", { action: "click", ref: "e1" }); // It waits on the chain.
+  run.port.deliver(cancelFrame("c-other", "click", "777"));
+  run.port.deliver(cancelFrame("c-queued", "queued"));
+  await flush(); // The fake clock does not move.
+
+  assert.deepEqual(responseTo(run.port, "c-other"), { v: PROTOCOL_VERSION, type: "response", id: "c-other", client: "777", ok: true, result: {} });
+  assert.equal(answered(run, "click"), false, "a cancel of another client ends nothing");
+  assert.deepEqual(responseTo(run.port, "queued").error, cancelled);
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), ["left"], "a request that waits on the chain releases nothing");
+  assert.deepEqual(stepsAfter(run, from), []);
+
+  run.port.deliver(cancelFrame("c-click", "click"));
+  await flush();
+
+  assert.deepEqual(responseTo(run.port, "click").error, cancelled);
+  assert.deepEqual(responseTo(run.port, "c-click"), { v: PROTOCOL_VERSION, type: "response", id: "c-click", client: CLIENT, ok: true, result: {} });
+  assert.deepEqual(stepsAfter(run, from), [MOUSE, FOCUS], "the release, then the focus off of the end");
+  assert.ok(logAtAnswer > from, "the release went out before the answer");
+  const release = run.mouse.at(-1)!;
+  assert.deepEqual(
+    [release.type, release.button, release.buttons, pointOf(release)],
+    ["mouseReleased", "left", 0, { x: 140, y: 120 }],
+  );
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+
+  const after = await call(run, "after", "read_page", { filter: "all" }); // The fake clock does not move.
+  assert.equal(after.ok, true, JSON.stringify(after.error));
+
+  run.port.deliver(cancelFrame("c-unknown", "nope"));
+  await flush();
+  assert.deepEqual(responseTo(run.port, "c-unknown").result, {});
+
+  await advance(run, 200); // The ended handler reaches its release, and the session refuses it.
+  assert.deepEqual(presses(run).map(({ type }) => type), ["mousePressed", "mouseReleased"], "the handler sends no second release");
+  assert.deepEqual(run.mods.input.buttonsDown(TAB), []);
+});
+
 // --- New tabs and popups (#136, #202; spec 17.3, New tabs, D19, D20, D45). new_tab.test.ts
 // has the rule cases with a test act.
 
