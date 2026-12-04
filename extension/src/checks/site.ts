@@ -22,8 +22,9 @@ import type { Check } from "./pipeline.js";
 // reads this list (AM55). form_fill checks the top site as an act (#403). record_gif checks the
 // top site only with op start, and a stop is not gated, as tab_list (D12, #415). clipboard checks
 // the top site for both ops (#416). network_read checks the top site (D12, #414). eval_js checks the
-// top site (D12, #406). console_read checks the top site (D12, #405).
-export const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for", "form_fill", "record_gif", "clipboard", "network_read", "eval_js", "console_read"];
+// top site (D12, #406). console_read checks the top site (D12, #405). file_upload checks the top site
+// (D12, #404), and its handler checks the frame of the target (D24).
+export const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for", "form_fill", "record_gif", "clipboard", "network_read", "eval_js", "console_read", "file_upload"];
 
 // D26, with the texts of spec 17.4, Error codes.
 function siteDeclinedError(): ProtocolError {

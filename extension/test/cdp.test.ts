@@ -66,6 +66,7 @@ function unknownTab(tabId: number) {
 type Session = {
   send(tabId: number, method: string, params?: object): Promise<any>;
   withDomain(tabId: number, domain: string, fn: () => Promise<any>, sessionId?: string): Promise<any>;
+  withIntercept(tabId: number, fn: () => Promise<any>, sessionId?: string): Promise<any>;
 };
 type Probe = (session: Session, call: any) => Promise<any>;
 
@@ -511,6 +512,111 @@ test("UC26 a Stop during a withDomain sends the off once before the detach, and 
   gates.s.resolve();
   await flush();
   assert.deepEqual(stepsAfter(env, from), ["Network.disable", "detach"], "the end of fn after Stop sends no second off");
+});
+
+// --- The off path of the file chooser intercept (#404; spec 17.5, file_upload, item 4, and Rules
+// for each P1 tool, item 9). Spec 10.1, rule 7: the holder rule lives in cdp.ts, and no gate row can
+// hold one call past its limit while another call turns the intercept on.
+
+const INTERCEPT = "Page.setInterceptFileChooserDialog";
+
+test("#404 the intercept of a call past the limit goes off at its end and is not on its list, the late end of the old call sends no off while the next call holds the intercept, and a Stop sends the off once before the detach", async (t) => {
+  const gates = { a: Promise.withResolvers<void>(), b: Promise.withResolvers<void>(), s: Promise.withResolvers<void>() };
+  let given: any;
+  const env = await bootCdp(t, {
+    past: (session, call) => {
+      given = call;
+      return session.withIntercept(TAB, never);
+    },
+    inCall: (session) => session.withIntercept(TAB, () => session.send(TAB, METHOD)),
+    // Each call turns the intercept on and waits for the gate of its id.
+    held: (session, call) =>
+      session.withIntercept(TAB, async () => {
+        await gates[call.id as keyof typeof gates].promise;
+        return {};
+      }),
+  });
+  const intercepts = () => probeCommands(env).filter(({ method }) => method === INTERCEPT).map(({ params }) => params);
+  const ON = { enabled: true };
+  const OFF = { enabled: false };
+
+  // Past the limit: the on is on the list, and the off goes out at the end, raw.
+  env.port.deliver(request("past", "past", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  const past = responseTo(env.port, "past");
+  assert.equal(past.error.code, "timeout");
+  assert.deepEqual(past.cdp, [...FIRST_ATTACH, INTERCEPT]);
+  assert.deepEqual(given.cdp, [...FIRST_ATTACH, INTERCEPT], "the off after the end adds nothing to the list");
+  assert.deepEqual(intercepts(), [ON, OFF], "the off went out at the end");
+
+  // Inside a call: the on and the off are on the list, in order, around fn.
+  const next = await call(env, "next", "inCall");
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.cdp, [INTERCEPT, METHOD, INTERCEPT]);
+  assert.deepEqual(probeCommands(env).slice(-3).map(({ method, params }) => [method, params]), [
+    [INTERCEPT, ON],
+    [METHOD, undefined],
+    [INTERCEPT, OFF],
+  ]);
+
+  // The holder: a passes the limit with its fn still running, and b turns the intercept on.
+  env.port.deliver(request("a", "held", { tab_id: TAB }));
+  await flush();
+  await tick(env, LIMIT_MS);
+  assert.equal(responseTo(env.port, "a").error.code, "timeout");
+  assert.deepEqual(intercepts().slice(4), [ON, OFF], "the off of a goes out at its end");
+  env.port.deliver(request("b", "held", { tab_id: TAB }));
+  await flush();
+  assert.deepEqual(intercepts().slice(6), [ON], "b turns the intercept on again");
+
+  gates.a.resolve();
+  await flush();
+  assert.equal(answered(env, "b"), false);
+  assert.deepEqual(intercepts().slice(6), [ON], "the late end of a sends no off while b holds the intercept");
+
+  gates.b.resolve();
+  await flush();
+  assert.deepEqual(responseTo(env.port, "b").cdp, [INTERCEPT, INTERCEPT]);
+  assert.deepEqual(intercepts().slice(6), [ON, OFF]);
+
+  // Stop: the off goes out at the end of the call, before the detach, and once.
+  env.port.deliver(request("s", "held", { tab_id: TAB }));
+  await flush();
+  const from = env.chrome.debugger.log.length;
+  await env.mods.stop.stop();
+  await flush();
+  const stopped = responseTo(env.port, "s");
+  assert.equal(stopped.error.code, "stopped");
+  assert.deepEqual(stopped.cdp, [INTERCEPT], "the off after the end is not on the list");
+  assert.deepEqual(stepsAfter(env, from), [INTERCEPT, "detach"]);
+  assert.deepEqual(env.chrome.debugger.log.at(-2)?.params, OFF);
+
+  gates.s.resolve();
+  await flush();
+  assert.deepEqual(stepsAfter(env, from), [INTERCEPT, "detach"], "the end of fn after Stop sends no second off");
+});
+
+// Spec 10.1, rule 7: a stale link, where Chrome says "not attached" first, is a condition that a
+// scratch Chrome cannot give on demand.
+test("#404 an intercept on that send retries on a stale link keeps its holder, so the off goes out on the new link", async (t) => {
+  const env = await bootCdp(t, {
+    inCall: (session) => session.withIntercept(TAB, () => session.send(TAB, METHOD)),
+  });
+  await attached(env, TAB);
+  env.chrome.debugger.attached.delete(TAB);
+
+  const response = await call(env, "stale", "inCall");
+
+  assert.equal(response.ok, true);
+  assert.deepEqual(response.cdp, [INTERCEPT, ...FIRST_ATTACH, METHOD, INTERCEPT]);
+  assert.deepEqual(loggedTabs(env, "attach"), [TAB, TAB]);
+  assert.deepEqual(probeCommands(env).map(({ method, params }) => [method, params]), [
+    [INTERCEPT, { enabled: true }], // Chrome says not attached.
+    [INTERCEPT, { enabled: true }],
+    [METHOD, undefined],
+    [INTERCEPT, { enabled: false }],
+  ]);
 });
 
 test("a failed command stays in the list", async (t) => {
