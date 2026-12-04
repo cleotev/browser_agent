@@ -40,13 +40,23 @@ function report(ev, e, v, more) {
 var form = document.getElementById("form");
 var file = document.getElementById("file");
 var choose = document.getElementById("choose");
-var plain = new URLSearchParams(location.search).get("plain") === "1";
+var params = new URLSearchParams(location.search);
+var plain = params.get("plain") === "1";
+var two = params.get("two") === "1";
 if (plain) {
   choose.hidden = true;
   file.hidden = false;
   document.getElementById("file-label").hidden = false;
 }
-window.addEventListener("load", function () { report("load", null, plain ? "plain" : "button"); });
+if (two) {
+  var second = document.createElement("input");
+  second.id = "file2";
+  second.name = "file2";
+  second.type = "file";
+  second.hidden = true;
+  form.appendChild(second);
+}
+window.addEventListener("load", function () { report("load", null, plain ? "plain" : two ? "two" : "button"); });
 choose.addEventListener("click", function () { file.click(); });
 document.getElementById("send").addEventListener("click", function () {
   fetch("/upload?page=upload&ev=submit", {method: "POST", body: new FormData(form)});
