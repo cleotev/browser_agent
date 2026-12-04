@@ -24,7 +24,7 @@ import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { HitNode, NodeRef, Viewport } from "../locate.js";
-import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { DATE_TIME_TYPES, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
@@ -306,17 +306,24 @@ function useTypeSecretError(): ProtocolError {
 }
 
 // D34 (spec 17.3, Type and key, item 2, and Select, UC37): the fix names the role and
-// find. A node that came after the last read has no role here, so it is `none`, and
-// the fix names no page text.
-function wrongNodeError(name: string, role: string | undefined, none: string, needs: string): ProtocolError {
+// the path, `next`, which is the rest of the fix. A node that came after the last read
+// has no role here, so it is `none`, and the fix names no page text.
+function wrongNodeError(name: string, role: string | undefined, none: string, next: string): ProtocolError {
   const what = role === undefined ? none : `${/^[aeiou]/i.test(role) ? "an" : "a"} ${role}`;
   return {
     code: "bad_args",
     message: `${name} is ${what}.`,
-    fix: `${name} is ${what}. ${needs} Call find to get one.`,
+    fix: `${name} is ${what}. ${next}`,
     source: "builtin",
   };
 }
+
+// The path of a date or time field, or of a spinbutton that is no text field (#466): type
+// does not fill it, because the order of the parts of a date depends on the locale, so a
+// date text has no one key order (#402). A click on a part focuses that part, and its
+// digits go in with act key.
+const SPIN_PATH =
+  "type cannot fill a date, time, or spin field. Click the first spinbutton of the field from read_page, then send each digit with act action key.";
 
 // D44 (spec 17.3, Click, item 5).
 function readOnlyError(name: string): ProtocolError {
@@ -329,8 +336,9 @@ function readOnlyError(name: string): ProtocolError {
 }
 
 // The input types of HTML that are not a text field (spec 17.3, Type and key, item 2,
-// and the record of #175). An INPUT with another type, also one that HTML does not
-// know, as `datetime`, is a text box (the HTML rule).
+// and the record of #175), with the date and time types of locate.ts, so the two lists
+// cannot drift (#466). An INPUT with another type, also one that HTML does not know, as
+// `datetime`, is a text box (the HTML rule).
 const NOT_TEXT_TYPES = new Set([
   "hidden",
   "password",
@@ -343,11 +351,7 @@ const NOT_TEXT_TYPES = new Set([
   "button",
   "range",
   "color",
-  "date",
-  "month",
-  "week",
-  "time",
-  "datetime-local",
+  ...DATE_TIME_TYPES,
 ]);
 
 // The checks of a type target before any key (spec 17.3, Type and key, items 1 to 3,
@@ -359,7 +363,9 @@ const NOT_TEXT_TYPES = new Set([
 // text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
 // disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
 // DOM attribute. With `secret` (type_secret, #259) a password field passes as a text INPUT,
-// and the check gives true for it. form_fill runs it for each value and secret field.
+// and the check gives true for it. A date or time INPUT and a spinbutton that is no text
+// field get the fix of SPIN_PATH, after the disabled check (#466). form_fill runs it for
+// each value and secret field.
 export async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, secret = false): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
@@ -378,7 +384,9 @@ export async function checkField(session: CdpSession, call: ToolCall, target: Ta
   const editable = attributeOf(described, "contenteditable")?.toLowerCase();
   if (!formField && (editable === undefined || editable === "false")) {
     const role = target.role ?? nodeOf(tabId, node.sessionId, node.backendNodeId)?.role;
-    throw new ToolError(wrongNodeError(nameOf(target), role, "not a text field", "type needs a textbox."));
+    const spin = (tag === "INPUT" && types.some((type) => DATE_TIME_TYPES.has(type))) || role === "spinbutton";
+    const next = spin ? SPIN_PATH : "type needs a textbox. Call find to get one.";
+    throw new ToolError(wrongNodeError(nameOf(target), role, "not a text field", next));
   }
   if (state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
     throw new ToolError(readOnlyError(nameOf(target)));
@@ -757,7 +765,7 @@ export async function optionLabel(session: CdpSession, call: ToolCall, target: T
   // The options are children of the <select>, so the read does not pierce.
   const described = await describe(session, tabId, target.node!, true, false);
   if (text(described.nodeName).toUpperCase() !== "SELECT") {
-    throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
+    throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list. Call find to get one."));
   }
   const options = optionsOf(described);
   const option = options.find((entry) => entry.label === wanted || entry.value === wanted);

@@ -490,6 +490,94 @@ test("a hit on a host whose text a <slot> outside the target holds gives covered
   assert.deepEqual(sent(run, MOUSE), []);
 });
 
+// m3/hard/date.html (#466): the field "Start date" (e2), an <input type="date"> (50) at
+// (100, 300), 200 by 30, whose user agent shadow root (51) holds a <div> (53) with the parts
+// Month (e3, 54), Day (e4, 56), and Year (e5, 58), each a spinbutton. DOM.getNodeForLocation
+// gives the host of a hit in a user agent shadow tree, so the INPUT comes after its parts and
+// paints over them in the fake. The center of Month is (119, 315).
+function datePage(): Page {
+  const page = basePage();
+  page.docs.top.nodes.push(
+    { backend: 54, box: [104, 305, 30, 20], name: "SPAN" },
+    { backend: 56, box: [140, 305, 30, 20], name: "SPAN" },
+    { backend: 58, box: [176, 305, 50, 20], name: "SPAN" },
+    { backend: 53, name: "DIV", kids: [54, 56, 58] },
+    { backend: 51, name: "#document-fragment", rootType: "user-agent", kids: [53] },
+    { backend: 50, box: [100, 300, 200, 30], name: "INPUT", attrs: { id: "native", type: "date" }, shadow: 51 },
+  );
+  page.trees.top = root(
+    node("button", { name: "Press me", backend: 10 }),
+    node("Date", {
+      name: "Start date",
+      backend: 50,
+      kids: [node("spinbutton", { name: "Month", backend: 54 }), node("spinbutton", { name: "Day", backend: 56 }), node("spinbutton", { name: "Year", backend: 58 })],
+    }),
+  );
+  return page;
+}
+
+test("HOP UC32 #466 a click on the ref of the month part of a date INPUT, whose hit is the INPUT, gives no covered and presses at the center of the part", async (t) => {
+  const run = await bootAct(t, datePage());
+  const items = (await read(run)).result.page.items;
+  assert.deepEqual(items, [
+    { ref: "e1", role: "button", name: "Press me" },
+    { ref: "e2", role: "Date", name: "Start date" },
+    { ref: "e3", role: "spinbutton", name: "Month" },
+    { ref: "e4", role: "spinbutton", name: "Day" },
+    { ref: "e5", role: "spinbutton", name: "Year" },
+  ]);
+
+  const response = await act(run, "click", { action: "click", ref: "e3" });
+
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(sent(run, "DOM.getNodeForLocation").map(({ params }) => params), [{ x: 119, y: 315 }]);
+  assert.deepEqual(presses(run).map(pointOf), [
+    { x: 119, y: 315 },
+    { x: 119, y: 315 },
+  ]);
+  assert.deepEqual(
+    describes(run),
+    [
+      { backendNodeId: 54, depth: -1, pierce: true },
+      { backendNodeId: 50, depth: 1 },
+      { backendNodeId: 50, depth: -1, pierce: true },
+    ],
+    "the subtree of the target, the hit at depth 1 with its user agent root, and the hit with its subtree",
+  );
+});
+
+// A real cover of a date part still gives covered (spec 17.3, Click, item 2): the INPUT 70
+// with its user agent root 71 comes after the field, and the field itself is the hit when its
+// type or its root does not match.
+function coverInput(page: Page, type: string) {
+  page.docs.top.nodes.push(
+    { backend: 72, name: "DIV" },
+    { backend: 71, name: "#document-fragment", rootType: "user-agent", kids: [72] },
+    { backend: 70, box: [100, 300, 200, 30], name: "INPUT", attrs: { type }, shadow: 71 },
+  );
+}
+
+for (const [name, cover, role, coverName] of [
+  ["a <div> over the field", (page: Page) => void page.docs.top.nodes.push({ backend: 70, box: [100, 300, 200, 30], name: "DIV" }), "div", ""],
+  ["a text INPUT over the field whose user agent root holds no target", (page: Page) => coverInput(page, "text"), "input", ""],
+  ["a date INPUT over the field whose user agent root holds no target", (page: Page) => coverInput(page, "date"), "input", ""],
+  ["the field with type text", (page: Page) => void (nodeAt(page, 50).attrs = { id: "native", type: "text" }), "Date", "Start date"],
+  ["the field with an open shadow root", (page: Page) => void (nodeAt(page, 51).rootType = "open"), "Date", "Start date"],
+] as const) {
+  test(`#466 ${name} gives covered for the ref of a date part, and no mouse event goes out`, async (t) => {
+    const page = datePage();
+    cover(page);
+    const run = await bootAct(t, page);
+    await read(run);
+
+    const response = await act(run, "covered", { action: "click", ref: "e3" });
+
+    assert.deepEqual(response.error, COVERED);
+    assert.deepEqual(response.page, { untrusted: true, cover: { role, name: coverName } });
+    assert.deepEqual(run.mouse, []);
+  });
+}
+
 // --- Frames (spec 17.3, Frames, and the I3 record)
 
 // An out-of-process frame s1 at FRAME_URL: its <iframe> (backend 50) at (200, 200) with a
@@ -3008,6 +3096,49 @@ test("type on an INPUT of type checkbox gives bad_args that names checkbox and f
     source: "builtin",
   });
   assert.deepEqual(keyInput(run), []);
+});
+
+// The bad_args of type on a date or time field, or on a spinbutton that is no text field (#466).
+function spinError(name: string, what: string) {
+  const path = "type cannot fill a date, time, or spin field. Click the first spinbutton of the field from read_page, then send each digit with act action key.";
+  return { code: "bad_args", message: `${name} is ${what}.`, fix: `${name} is ${what}. ${path}`, source: "builtin" };
+}
+
+test("UC32 #466 type on the ref of a Date field, on the ref of its month spinbutton, and on a point of the field gives bad_args with the fix of the spin path, and no key event", async (t) => {
+  const run = await bootType(t, datePage());
+  await read(run);
+
+  const field = await act(run, "field", { action: "type", ref: "e2", text: "2027-03-14" });
+  const month = await act(run, "month", { action: "type", ref: "e3", text: "03" });
+  const point = await act(run, "point", { action: "type", point: { x: 200, y: 315 }, text: "2027-03-14" });
+
+  assert.deepEqual(field.error, spinError("e2", "a Date"));
+  assert.deepEqual(month.error, spinError("e3", "a spinbutton"));
+  assert.deepEqual(point.error, spinError("The node at the point", "a Date"));
+  assert.deepEqual(keyInput(run), []);
+  assert.deepEqual(presses(run), []);
+  assert.deepEqual(sent(run, FOCUS_NODE), []);
+});
+
+test("#466 type on a time INPUT gives the fix of the spin path, and an INPUT of type number, a spinbutton that is a text field, takes the text", async (t) => {
+  const page = fieldPage({ type: "TIME" });
+  page.docs.top.nodes.push({ backend: 50, box: [100, 550, 100, 30], name: "INPUT", attrs: { type: "number" } });
+  page.trees.top = root(
+    node("button", { name: "Press me", backend: 10 }),
+    node("InputTime", { name: "Name", backend: 30 }),
+    node("textbox", { name: "Notes", backend: 40 }),
+    node("spinbutton", { name: "Count", backend: 50 }),
+  );
+  const run = await bootType(t, page);
+  await read(run);
+
+  const time = await act(run, "time", { action: "type", ref: "e2", text: "0930" });
+  const count = await act(run, "count", { action: "type", ref: "e4", text: "42" });
+
+  assert.deepEqual(time.error, spinError("e2", "an InputTime"));
+  assert.equal(count.ok, true, JSON.stringify(count.error));
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 50 }]);
+  assert.deepEqual(keyInput(run).map(({ params }) => params), [...pressOf("4", "Digit4", 52), ...pressOf("2", "Digit2", 50)]);
 });
 
 // --- scroll, select, and drag (#134; spec 17.3, Select, Drag, and CDP, and spec 18,
