@@ -1350,6 +1350,7 @@ export type Modules = {
   promptRouter: any;
   prompts: any;
   quiet: any;
+  recording: any; // recording.js (#415)
   replace: any;
   ring: any;
   rules: any;
@@ -1409,9 +1410,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "recording", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);

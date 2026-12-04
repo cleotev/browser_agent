@@ -275,6 +275,63 @@ test("#223 each marked tab of a live client renders one Dialog open row with its
   assert.equal(textsOf(doc.body).includes("Gone tab"), false, "a tab in no set shows nowhere");
 });
 
+// Board X of #415 (spec 17.5, Copy, item 2): one row "Recording" for each recording tab of a
+// client, with "Tab <id> · <n> frames" and "1 frame" for one. The dot is U+00B7 with a space on
+// each side. The rows come after Tabs, Dialog open, and Popup, and the Note stays the last row.
+// The row "Network" of #414 comes after them (X2); this tree has no such row.
+const recordingRow = (tab: number, frames: string) => `Tab ${tab} · ${frames}`;
+
+test("X1 X3 each recording tab of a client renders one Recording row with Tab <id> · <n> frames after Popup and before Note, 1 frame for one, in the block of its client only, and the row follows recording_tabs", async (t) => {
+  const { chrome, doc } = await panelWith(t, {
+    clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
+    tab_sets: { [CLIENT]: [12, 13, 15], [OTHER_CLIENT]: [14] },
+    dialog_tabs: { 13: "LBA dialog" },
+    popups: { 15: "127.0.0.1:8765" },
+    left_group: { [CLIENT]: 16 },
+    recording_tabs: {
+      13: { client: CLIENT, frames: 1, skipped: 0 },
+      12: { client: CLIENT, frames: 3, skipped: 2 },
+      14: { client: OTHER_CLIENT, frames: 0, skipped: 1 },
+    },
+  });
+  assert.deepEqual(clientBlocks(doc.body).map((block) => textsOf(block)), [
+    ["Client", "codex", "Path", "/bin/codex", "Browser", "not recorded", "Tabs", "1", "Recording", recordingRow(14, "0 frames")],
+    [
+      "Client",
+      "hermes",
+      "Path",
+      "/bin/hermes",
+      "Browser",
+      "Work",
+      "Tabs",
+      "3",
+      "Dialog open",
+      "LBA dialog",
+      "Popup",
+      "127.0.0.1:8765",
+      "Recording",
+      recordingRow(12, "3 frames"),
+      "Recording",
+      recordingRow(13, "1 frame"),
+      "Note",
+      "Tab 16 left the group: no agent call opened it.",
+    ],
+  ]);
+  const hermes = () => clientBlocks(doc.body)[1];
+  assert.equal(rowOf(hermes(), "Recording").tag, "div", "one dl > div row");
+  assert.equal(textsOf(doc.body).join(" ").includes("skipped"), false, "the skipped count does not show");
+
+  await chrome.storage.session.set({ recording_tabs: { 12: { client: CLIENT, frames: 4, skipped: 2 } } });
+  await flush();
+  assert.deepEqual(textsOf(rowOf(hermes(), "Recording")), ["Recording", recordingRow(12, "4 frames")], "X1 with the new count");
+  assert.equal(findAll(doc.body, "dt").filter((term) => term.textContent === "Recording").length, 1);
+
+  await chrome.storage.session.set({ recording_tabs: {} });
+  await flush();
+  assert.equal(find(doc.body, "dt", "Recording"), undefined, "X3: no row");
+  assert.ok(find(doc.body, "dd", "hermes"), "the block stays");
+});
+
 test("#223 an exited client renders no Dialog open row, and a live client renders its own", async (t) => {
   const { doc } = await panelWith(t, {
     clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
@@ -438,6 +495,28 @@ test("C2 a form_fill row with two secret fields shows the tool cell form_fill an
   ]);
   const cells = findAll(findAll(doc.body, "tr").at(-1)!, "td").map((cell) => cell.getAttribute("title"));
   assert.deepEqual(cells, ["09:07:03", "hermes", "form_fill", "127.0.0.1:8371 · Username, Password", "ok"], "the title holds the full value of each cell");
+});
+
+// Plan 8.2, state C2 (#415; spec 17.5, Copy, item 4): the tool cell of a record_gif row names its
+// op, "record_gif start" or "record_gif stop", as "act click", and the row keeps its five cells.
+test("C2 a record_gif row shows record_gif start or record_gif stop in the tool cell and its title, with the site and the status", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("start", { tool: "record_gif", action: "start", site: "127.0.0.1:8765" }),
+      call("stop", { tool: "record_gif", action: "stop", site: "127.0.0.1:8765" }),
+      call("none", { tool: "record_gif", action: "stop", site: "", status: "error", code: "not_recording" }),
+      call("bare", { tool: "record_gif", site: "127.0.0.1:8765" }),
+    ],
+  });
+  assert.deepEqual(rows(doc), [
+    ["09:07:03", "hermes", "record_gif", "127.0.0.1:8765", "ok"],
+    ["09:07:03", "hermes", "record_gif stop", "", "not_recording"],
+    ["09:07:03", "hermes", "record_gif stop", "127.0.0.1:8765", "ok"],
+    ["09:07:03", "hermes", "record_gif start", "127.0.0.1:8765", "ok"],
+  ]);
+  const tools = findAll(doc.body, "td").filter(({ className }) => className === "tool");
+  assert.deepEqual(tools.map((cell) => cell.getAttribute("title")), ["record_gif", "record_gif stop", "record_gif stop", "record_gif start"]);
 });
 
 test("V2 a log row with no field or an empty field shows only the site", async (t) => {

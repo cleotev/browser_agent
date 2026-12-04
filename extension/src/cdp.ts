@@ -499,6 +499,12 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
   return { send, withFocus, withDomain, ready };
 }
 
+// The session of a call for a command after its handler, as the frame of a recording (record_gif,
+// D26). Its send attaches a tab with no link, so the caller checks isLinked before each send.
+export function callSession(call: ToolCall): CdpSession {
+  return sessionFor(call);
+}
+
 // The list comes from `call.cdp`, because a handler past the limit can overlap
 // the next call on its tab. A throw needs no handling here: `call.cdp` keeps what
 // was sent, and dispatch copies it into the response.

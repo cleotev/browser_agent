@@ -94,6 +94,23 @@ test("ringStart gives no action for an unlisted value, a missing one, or another
   }
 });
 
+// Plan 8.2, state C2 (#415): a record_gif entry names its op, for the tool cell "record_gif start",
+// and holds no other value of its args.
+test("ringStart gives a record_gif its op, start or stop, and no other value", () => {
+  for (const op of ["start", "stop"]) {
+    const [entry] = ringStart([], call("a", { tool: "record_gif", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal(entry.action, op);
+  }
+  for (const op of ["pause", "click", 5, undefined]) {
+    const [entry] = ringStart([], call("a", { tool: "record_gif", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal("action" in entry, false, String(op));
+  }
+  const [other] = ringStart([], call("b", { tool: "navigate", args: { op: "start" } }), {}, NOW);
+  assert.equal("action" in other, false, "only a record_gif keeps its op");
+  const [act] = ringStart([], call("c", { tool: "act", args: { action: "stop" } }), {}, NOW);
+  assert.equal("action" in act, false, "an act keeps only an act action");
+});
+
 // Plan 6.2, V2, and spec 17.4, Secrets, item 15 (D55; #259): the slot `field` of a type_secret
 // holds the key name only in the form of the daemon, and never the secret.
 test("ringStart keeps the field of a type_secret in the key-name form only, and no secret", () => {
