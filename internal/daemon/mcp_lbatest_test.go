@@ -109,6 +109,20 @@ func (f *fakeHost) nextTool(t *testing.T, tool string) proto.Envelope {
 	return req
 }
 
+// nextToolArgs reads the next request for tool and fails unless its args are exactly want,
+// with no inner, as the daemon forwards the args of a P1 tool as the client gave them.
+func (f *fakeHost) nextToolArgs(t *testing.T, tool, want string) proto.Envelope {
+	t.Helper()
+	req := f.nextTool(t, tool)
+	if req.Inner != nil {
+		t.Errorf("the %s request has inner: %+v", tool, req)
+	}
+	if string(req.Args) != want {
+		t.Errorf("args = %s, want %s", req.Args, want)
+	}
+	return req
+}
+
 // answer reads the next request for tool and gives it an empty good answer.
 func (f *fakeHost) answer(t *testing.T, tool string) { f.ok(t, f.nextTool(t, tool).ID) }
 

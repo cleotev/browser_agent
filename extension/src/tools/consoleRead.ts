@@ -89,9 +89,8 @@ function timed({ method, params, sessionId }: DomainEvent): Timed | undefined {
     case "Runtime.exceptionThrown": {
       const details = objectOf(params.exceptionDetails);
       const described = text(objectOf(details.exception).description) || text(details.text);
-      const key = exceptionKey(sessionId, details.exceptionId);
       const entry = entryOf("error", "exception", described, text(details.url));
-      return { at: timeOf(params.timestamp), entry, ...(key === undefined ? {} : { key }) };
+      return { at: timeOf(params.timestamp), entry, key: exceptionKey(sessionId, details.exceptionId) };
     }
     case "Log.entryAdded": {
       const entry = objectOf(params.entry);
@@ -129,15 +128,16 @@ async function replaySession(session: CdpSession, tabId: number, sessionId: stri
 }
 
 // A frame session that ended during the call: stale_ref from ready, or Chrome's -32001 "Session with
-// given id not found.", which mapFailure gives as stale_ref. Each other failure goes on.
+// given id not found.", which mapFailure gives as stale_ref. Each other failure goes on. The check of
+// the code and not of the frame map does not depend on whether the detach event of a frame comes
+// before the refusal of its command.
 function skipGone(thrown: unknown): void {
   if (!(thrown instanceof ToolError && thrown.error.code === "stale_ref")) throw thrown;
 }
 
 // The top session, then each frame session that the tab has after that pass, because an unlinked tab
 // has no state before its attach (as networkRead.ts). A frame session that attaches later gets no
-// pass. The check of the code and not of the frame map does not depend on whether the detach event
-// of a frame comes before the refusal of its command.
+// pass.
 async function replay(session: CdpSession, tabId: number, open: () => boolean): Promise<void> {
   await replaySession(session, tabId, undefined, open);
   for (const sessionId of [...(stateOf(tabId)?.sessions.keys() ?? [])]) {

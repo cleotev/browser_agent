@@ -19,20 +19,6 @@ var consolePairs = []string{
 	"Runtime.enable", "Runtime.disable", "Log.enable", "Log.disable",
 }
 
-// nextConsoleRead reads the console_read request and fails unless its args are exactly
-// want, with no inner.
-func (f *fakeHost) nextConsoleRead(t *testing.T, want string) proto.Envelope {
-	t.Helper()
-	req := f.nextTool(t, "console_read")
-	if req.Inner != nil {
-		t.Errorf("the console_read request has inner: %+v", req)
-	}
-	if string(req.Args) != want {
-		t.Errorf("args = %s, want %s", req.Args, want)
-	}
-	return req
-}
-
 // TestChainConsoleReadReachesHost is the hop test of the ## Chain of issue 405, daemon
 // side (T10-P1): the call reaches the host as one console_read request with exactly the
 // args of the client, in key order, and no inner. With no level and no max, the request
@@ -49,7 +35,7 @@ func TestChainConsoleReadReachesHost(t *testing.T) {
 			h, cs := startMCPDaemon(t, netOpts())
 			f := h.connect(t, "b1")
 			ch := mcpSend(t.Context(), cs, "console_read", tt.args)
-			req := f.nextConsoleRead(t, tt.hostArgs)
+			req := f.nextToolArgs(t, "console_read", tt.hostArgs)
 			inner := string(fixtureFile(t, "results", "console_read.json"))
 			f.sendInnerCDP(t, req.ID, inner, consolePairs)
 			block := mcpBlock(t, ch)
@@ -93,7 +79,7 @@ func TestConsoleReadSwitch(t *testing.T) {
 		h, cs := startMCPDaemon(t, netOpts())
 		f := h.connect(t, "b1")
 		ch := mcpSend(t.Context(), cs, "console_read", `{"tab_id":12}`)
-		f.sendFixture(t, f.nextConsoleRead(t, `{"tab_id":12}`).ID, "console_read")
+		f.sendFixture(t, f.nextToolArgs(t, "console_read", `{"tab_id":12}`).ID, "console_read")
 		wantSuccess(t, mcpBlock(t, ch))
 	})
 }
@@ -141,7 +127,7 @@ func TestConsoleReadPageMasksAndScans(t *testing.T) {
 		return func(p map[string]any) { p["console"].([]any)[0].(map[string]any)["text"] = text }
 	}
 	ch = mcpSend(t.Context(), cs, "console_read", `{"tab_id":12}`)
-	f.sendInner(t, f.nextConsoleRead(t, `{"tab_id":12}`).ID, innerWith(t, "console_read", firstText("lba-console-typed: "+value)))
+	f.sendInner(t, f.nextToolArgs(t, "console_read", `{"tab_id":12}`).ID, innerWith(t, "console_read", firstText("lba-console-typed: "+value)))
 	r := mcpWait(t, ch)
 	block := blockOf(t, r.res)
 	wantSuccess(t, block)
@@ -154,7 +140,7 @@ func TestConsoleReadPageMasksAndScans(t *testing.T) {
 	wantNone(t, h, []string{value}, textOf(r))
 
 	ch = mcpSend(t.Context(), cs, "console_read", `{"tab_id":12}`)
-	f.sendInner(t, f.nextConsoleRead(t, `{"tab_id":12}`).ID, innerWith(t, "console_read", firstText(override)))
+	f.sendInner(t, f.nextToolArgs(t, "console_read", `{"tab_id":12}`).ID, innerWith(t, "console_read", firstText(override)))
 	f.ok(t, f.wantSetTabMode(t, modeArgs(12, override)).ID)
 	r = mcpWait(t, ch)
 	wantFlagged(t, blockOf(t, r.res), override)
