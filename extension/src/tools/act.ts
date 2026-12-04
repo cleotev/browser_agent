@@ -24,7 +24,7 @@ import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { HitNode, NodeRef, Viewport } from "../locate.js";
-import { DATE_TIME_TYPES, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import { DATE_TIME_TYPES, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
@@ -320,8 +320,7 @@ function wrongNodeError(name: string, role: string | undefined, none: string, ne
 
 // The path of a date or time field, or of a spinbutton that is no text field (#466): type
 // does not fill it, because the order of the parts of a date depends on the locale, so a
-// date text has no one key order (#402). A click on a part focuses that part, and its
-// digits go in with act key.
+// date text has no one key order (#402).
 const SPIN_PATH =
   "type cannot fill a date, time, or spin field. Click the first spinbutton of the field from read_page, then send each digit with act action key.";
 
@@ -384,7 +383,7 @@ export async function checkField(session: CdpSession, call: ToolCall, target: Ta
   const editable = attributeOf(described, "contenteditable")?.toLowerCase();
   if (!formField && (editable === undefined || editable === "false")) {
     const role = target.role ?? nodeOf(tabId, node.sessionId, node.backendNodeId)?.role;
-    const spin = (tag === "INPUT" && types.some((type) => DATE_TIME_TYPES.has(type))) || role === "spinbutton";
+    const spin = isDateTimeInput(described) || role === "spinbutton";
     const next = spin ? SPIN_PATH : "type needs a textbox. Call find to get one.";
     throw new ToolError(wrongNodeError(nameOf(target), role, "not a text field", next));
   }

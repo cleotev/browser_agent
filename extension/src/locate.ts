@@ -25,9 +25,14 @@ const IFRAME_ROLE = "Iframe";
 const STALE_NODE = staleRefError().message;
 
 // The input types of a date or time field, whose parts (the month, the day, ...) are nodes of
-// the user agent shadow tree of the INPUT (#466, from general knowledge). act.ts spreads it into
-// NOT_TEXT_TYPES. Not `datetime`, which HTML does not know, so it is a text box.
+// the user agent shadow tree of the INPUT (#466).
 export const DATE_TIME_TYPES: ReadonlySet<string> = new Set(["date", "month", "week", "time", "datetime-local"]);
+
+// A described INPUT with a `type`, in any case, of DATE_TIME_TYPES (#466).
+export function isDateTimeInput(node: DomNode): boolean {
+  if (text(node.nodeName).toUpperCase() !== "INPUT") return false;
+  return attributesOf(node, "type").some((type) => DATE_TIME_TYPES.has(type.toLowerCase()));
+}
 
 export interface Rect {
   x: number;
@@ -586,19 +591,13 @@ class Reach {
   }
 
   // A date or time INPUT whose user agent shadow tree holds the target, as the month
-  // spinbutton of a date field (#466). DOM.getNodeForLocation with no
-  // includeUserAgentShadowDOM gives the host of a hit in a user agent shadow tree
-  // (Chromium `inspector_dom_agent.cc`, from general knowledge), so a click at the center
-  // of a part hits the INPUT. The user agent root comes with the DOM.describeNode at depth 1
-  // of the hit, and the part with the subtree of the hit through its shadow roots (verified
-  // live 2026-12-04, the row D2-date-part; spec 17.3, Click, record item 16). Only such a hit
-  // sends one more DOM.describeNode. Another INPUT, an open shadow root, and a date INPUT
-  // whose tree does not hold the target stay covers. The button "Show date picker" is in the
-  // same tree, so its ref is reached too.
+  // spinbutton of a date field (#466): DOM.getNodeForLocation with no
+  // includeUserAgentShadowDOM gives the host of a hit in that tree, so a click at the center
+  // of a part hits the INPUT. Only such a hit sends one more DOM.describeNode, through its
+  // shadow roots (spec 17.3, Click, record item 16, verified live 2026-12-04). The button
+  // "Show date picker" is in the same tree, so its ref is reached too.
   async hostsPart(hit: NodeRef, described: DomNode): Promise<boolean> {
-    if (text(described.nodeName).toUpperCase() !== "INPUT") return false;
-    if (!attributesOf(described, "type").some((type) => DATE_TIME_TYPES.has(type.toLowerCase()))) return false;
-    if (userAgentRoots(described).length === 0) return false;
+    if (!isDateTimeInput(described) || userAgentRoots(described).length === 0) return false;
     const host = await describe(this.session, this.tabId, hit, true);
     return userAgentRoots(host).some((root) => descendants(root).has(this.target.backendNodeId));
   }
@@ -607,10 +606,10 @@ class Reach {
 // The node at a page point (D10, D11, and the I3 and I4 records). A hit on the owner of
 // an out-of-process frame repeats the hit test in that frame session, at the point in
 // the frame. With a target, the walk ends at the target when Reach takes the hit, in
-// the session of the target (under, then labels, hostsText, and hostsPart on the hit at
-// depth 1), and any other node gives `covered` with the cover in the failure page, before
-// any input. With no target, it gives the node at the point, with the frame that
-// DOM.getNodeForLocation names for it. `view` is the top viewport, read when absent.
+// the session of the target, and any other node gives `covered` with the cover in the
+// failure page, before any input. With no target, it gives the node at the point, with the
+// frame that DOM.getNodeForLocation names for it. `view` is the top viewport, read when
+// absent.
 export async function hitTest(
   session: CdpSession,
   tabId: number,
