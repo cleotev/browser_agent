@@ -626,17 +626,19 @@ func (v *rowCheck) check(c *CheckStep) error {
 			return err
 		}
 		forms := 0
-		for _, set := range []bool{k.Contains != "", k.Lacks != "", k.Absent} {
+		for _, set := range []bool{k.Contains != "", k.Lacks != "", k.Absent, len(k.Whole) > 0} {
 			if set {
 				forms++
 			}
 		}
 		switch {
 		case forms != 1:
-			return errors.New("ax needs one of contains, lacks, and absent: true, and only one")
+			return errors.New("ax needs one of contains, lacks, whole, and absent: true, and only one")
 		case k.Absent && k.In == "chrome":
 			// The first row of each read, the application, is in the scope chrome.
 			return errors.New("ax absent: true takes no in: chrome, which each read has")
+		case slices.Contains(k.Whole, ""):
+			return errors.New("whole has an empty name")
 		}
 	case ckNoText:
 		k := c.NoText

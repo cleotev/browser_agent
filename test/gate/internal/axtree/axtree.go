@@ -29,6 +29,13 @@ type Row struct {
 	Raw   string   // The line after its number.
 }
 
+// Box returns the frame of the row as x, y, w, h in screen points. ok is false for a row
+// with no frame.
+func (r Row) Box() (box [4]int, ok bool) {
+	n, _ := fmt.Sscanf(r.Frame, "%d,%d,%d,%d", &box[0], &box[1], &box[2], &box[3])
+	return box, n == 4
+}
+
 var (
 	axLine  = regexp.MustCompile(`^\[\d+\] (role=(\S+) depth=(\d+)(.*))$`)
 	axFrame = regexp.MustCompile(` frame=(-?\d+,-?\d+,-?\d+,-?\d+)$`)

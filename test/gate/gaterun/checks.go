@@ -341,8 +341,8 @@ func (rr *rowRun) checkAX(n int, k *CkAX) error {
 }
 
 // axVerdict judges one read of the window for the check ax. A scope with no row in
-// the read is no evidence, so contains and lacks fail on it, and absent wants just
-// that (#559). file names the read in the message.
+// the read is no evidence, so contains, lacks, and whole fail on it, and absent wants
+// just that (#559). file names the read in the message.
 func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 	texts, ok := scopeTexts(rows, k.In)
 	switch {
@@ -352,12 +352,60 @@ func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 		return nil
 	case !ok:
 		return fmt.Errorf("the read has no scope %s, so the check read nothing, see %s", k.In, file)
+	case len(k.Whole) > 0:
+		return axWhole(rows, k, file)
 	case k.Contains != "" && !hasText(texts, k.Contains):
 		return fmt.Errorf("no text %q in %s, see %s", k.Contains, k.In, file)
 	case k.Lacks != "" && hasText(texts, k.Lacks):
 		return fmt.Errorf("the text %q is in %s, see %s", k.Lacks, k.In, file)
 	}
 	return nil
+}
+
+// axWhole is the form whole of the check ax (test/README.md, #464). Chrome cuts the frame
+// of a node to the visible part (spec 17.1, Web page buttons), so a cut button is lower
+// than a whole one, or, when its whole row is cut alike at the edge of the page, it ends
+// on the edge of the web area; a cut by a scroller inside the page is not seen. The 1
+// point is the rounding of a frame to whole points: in step 1 of #464 the buttons of one
+// prompt, of one CSS height, had frames of height 28 and 29.
+func axWhole(rows []axtree.Row, k *CkAX, file string) error {
+	area, hasArea := scopeArea(rows, k.In)
+	frames, heights := make([]string, len(k.Whole)), make([]int, len(k.Whole))
+	for i, name := range k.Whole {
+		_, row, err := axtree.Find(rows, k.In, roleButton, name)
+		if err != nil {
+			return fmt.Errorf("%v, see %s", err, file)
+		}
+		f, ok := row.Box()
+		switch {
+		case !ok:
+			return fmt.Errorf("the button %q in %s has no frame, see %s", name, k.In, file)
+		case f[3] <= 0:
+			return fmt.Errorf("the button %q in %s has the frame %s, out of view, see %s", name, k.In, row.Frame, file)
+		case hasArea && (f[1] <= area[1] || f[1]+f[3] >= area[1]+area[3]):
+			return fmt.Errorf("the button %q in %s has the frame %s, on the edge of the web area %d,%d,%d,%d, cut, see %s",
+				name, k.In, row.Frame, area[0], area[1], area[2], area[3], file)
+		}
+		frames[i], heights[i] = row.Frame, f[3]
+	}
+	top := slices.Max(heights)
+	for i, h := range heights {
+		if h < top-1 {
+			return fmt.Errorf("the button %q in %s has the frame %s, cut: the largest height of the list is %d, see %s", k.Whole[i], k.In, frames[i], top, file)
+		}
+	}
+	return nil
+}
+
+// scopeArea returns the frame of the first web area of a scope: of the extension page
+// in window, of the side panel in panel. ok is false when the scope has none.
+func scopeArea(rows []axtree.Row, in string) (area [4]int, ok bool) {
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWebArea" {
+			return rows[i].Box()
+		}
+	}
+	return area, false
 }
 
 // checkNoText wants a text in none of the places.

@@ -595,14 +595,16 @@ type CkBadge struct {
 	Text string `json:"text" ref:"y"`
 }
 
-// CkAX reads the AX text of one scope, or with Absent wants no row of it (#559).
+// CkAX reads the AX text of one scope, with Whole the frames of buttons of it (#464), or
+// with Absent wants no row of it (#559).
 type CkAX struct {
-	Kind     string `json:"kind"`
-	What     string `json:"what"`
-	In       string `json:"in"` // panel, window, chrome, or page
-	Contains string `json:"contains" ref:"y"`
-	Lacks    string `json:"lacks" ref:"y"`
-	Absent   bool   `json:"absent"`
+	Kind     string   `json:"kind"`
+	What     string   `json:"what"`
+	In       string   `json:"in"` // panel, window, chrome, or page
+	Contains string   `json:"contains" ref:"y"`
+	Lacks    string   `json:"lacks" ref:"y"`
+	Absent   bool     `json:"absent"`
+	Whole    []string `json:"whole"` // Button names, each whole in view (#464). No reference.
 }
 
 // CkNoText wants a text in none of the places.
