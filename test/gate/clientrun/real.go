@@ -14,7 +14,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -94,25 +93,32 @@ func (r *runner) realRefusal(plan []*planned) string {
 	return ""
 }
 
-// realPage is rule 4: the page of a task is a file under test/pages/, as a clean
-// relative path with no .. (#423; M3 allowed test/pages/m3/t8/ only), whose text names
-// no host but 127.0.0.1 and localhost (some pages under test/pages/ load scripts or
-// frames of other hosts), and the prompt opens it on $base, which is
-// http://127.0.0.1:8765, and names no other URL.
+// realPage is rule 4: the page of a task is a file under test/pages/, as a valid
+// relative path of the test server's file system (#423; M3 allowed test/pages/m3/t8/
+// only), whose text names no host but 127.0.0.1 and localhost (some pages under
+// test/pages/ load scripts or frames of other hosts into the real profile), and the
+// prompt opens it on $base, which is http://127.0.0.1:8765, and names no other URL.
 func (r *runner) realPage(t *Task) string {
 	page := t.Page
+	refuse := func(format string, args ...any) string {
+		return realRule(4, "no page outside the local test pages", format, args...)
+	}
+	// The path check comes first, so no file outside test/pages/ is opened.
+	if !fs.ValidPath(page) {
+		return refuse("task %s has the page %q, not one under test/pages/", t.ID, page)
+	}
 	file := filepath.Join(r.repo, "test", "pages", filepath.FromSlash(page))
+	if !fileIs(file) {
+		return refuse("task %s: no file test/pages/%s", t.ID, page)
+	}
+	if host := foreignHost(file); host != "" {
+		return refuse("task %s: the page test/pages/%s names %s, and only the test server may load in the real profile", t.ID, page, host)
+	}
 	switch {
-	case path.Clean(page) != page || !filepath.IsLocal(filepath.FromSlash(page)):
-		return realRule(4, "no page outside the local test pages", "task %s has the page %q, not one under test/pages/", t.ID, page)
-	case !fileIs(file):
-		return realRule(4, "no page outside the local test pages", "task %s: no file test/pages/%s", t.ID, page)
-	case foreignHost(file) != "":
-		return realRule(4, "no page outside the local test pages", "task %s: the page test/pages/%s names the host %q, which is not the test server", t.ID, page, foreignHost(file))
 	case !strings.Contains(t.Prompt, "$base/"+page):
-		return realRule(4, "no page outside the local test pages", "the prompt of task %s does not open $base/%s", t.ID, page)
+		return refuse("the prompt of task %s does not open $base/%s", t.ID, page)
 	case strings.Contains(t.Prompt, "://"):
-		return realRule(4, "no page outside the local test pages", "the prompt of task %s names a URL that is not on $base", t.ID)
+		return refuse("the prompt of task %s names a URL that is not on $base", t.ID)
 	}
 	return ""
 }
@@ -121,17 +127,24 @@ func (r *runner) realPage(t *Task) string {
 // scheme-relative URL in a quote ("//host) of a page.
 var urlHostRE = regexp.MustCompile(`(?:://|["']//)([^/:?#"'\s<>)\\]*)`)
 
-// foreignHost returns the first host that the page file names other than 127.0.0.1
-// and localhost, the hosts of the test server, or "". A file that cannot be read
-// gives its error text, so the rule refuses it.
+// foreignHost returns the first host other than 127.0.0.1 and localhost, the hosts of
+// the test server, that the page file names in a URL, quoted, or "". It fails closed:
+// a URL whose host the page builds at run time ("http://" + host) and a file that
+// cannot be read count as foreign. It reads the page file only, so it does not follow
+// the frames or scripts of the page, and it cannot see a URL that a script builds from
+// the query of the page; the task files of the real profile name no such page.
 func foreignHost(file string) string {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return err.Error()
+		return "no host that can be read: " + err.Error()
 	}
 	for _, m := range urlHostRE.FindAllSubmatch(data, -1) {
-		if host := string(m[1]); host != "127.0.0.1" && host != "localhost" {
-			return host
+		switch host := string(m[1]); host {
+		case "127.0.0.1", "localhost":
+		case "":
+			return "a host that it builds at run time"
+		default:
+			return fmt.Sprintf("the host %q", host)
 		}
 	}
 	return ""
