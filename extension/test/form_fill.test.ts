@@ -460,8 +460,9 @@ test("AM24 a value with a newline into the textarea Notes sends Input.insertText
 
 // #550 (AM82): an insert of "\n" into a single-line field submits its form on Chrome 158, so the
 // text INPUT gets the value with no "\n" and no "\r", on the key path and in the one insert of a
-// value over 200 code points (LONG_TEXT counts the text after the drop). The fake does not submit:
-// these checks say only that no command carried a newline (the row CC1-newline checks Chrome).
+// value over 200 code points (LONG_TEXT counts the text after the drop: 200 x and a "\n" take the key
+// path). The fake does not submit: these checks say only that no command carried a newline (the row
+// CC1-newline checks Chrome).
 test("#550 AM24 a value with \\n or \\r into the text field Name goes in with no newline and no Enter, also over 200 code points, and the textarea Notes keeps the newline in its one insertText", async (t) => {
   const run = await bootFill(t);
   const long = `${"x".repeat(150)}\n${"y".repeat(150)}`;
@@ -470,6 +471,7 @@ test("#550 AM24 a value with \\n or \\r into the text field Name goes in with no
     ["Ada\nLovelace", "AdaLovelace", []],
     ["Ada\rLove\r\nlace", "AdaLovelace", []],
     [long, longOneLine, [{ text: longOneLine }]],
+    [`${"x".repeat(200)}\n`, "x".repeat(200), []],
   ];
   const inputOf = (before: number) => commandsOf(run).slice(before).filter(({ method }) => method === KEY || method === INSERT);
 
@@ -481,7 +483,6 @@ test("#550 AM24 a value with \\n or \\r into the text field Name goes in with no
     assert.deepEqual(response.result.result.fields, [okEntry(0, ref)]);
     const input = inputOf(before);
     const sentInserts = input.filter(({ method }) => method === INSERT).map(({ params }) => params);
-    assert.equal(sentInserts.some(({ text }) => /[\r\n]/.test(text)), false, `no insert with a newline: ${JSON.stringify(value)}`);
     assert.equal(
       input.some(({ params }) => params.key === "Enter" || params.code === "Enter" || params.text === "\r" || params.text === "\n"),
       false,

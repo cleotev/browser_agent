@@ -52,7 +52,7 @@ interface RequestField {
 }
 
 // A field whose ref passed at the start: its target, its secret, and what its checks gave, the
-// label of an option, the marks of a secret, and the kind of a value field.
+// label of an option and the marks of a secret.
 interface LiveField {
   at: number; // The place of the field in the request.
   field: RequestField;

@@ -332,13 +332,6 @@ export async function typeText(
   }
 }
 
-// A text with no "\n" and no "\r", for a single-line field (#550, AM82): the value sanitization of
-// an <input> drops them too (HTML, from general knowledge), and Input.insertText of "\n" into an
-// <input> submits its form (Chrome 158.0.8127.108, the row CC1-newline of #408).
-export function oneLine(value: string): string {
-  return value.replaceAll("\r", "").replaceAll("\n", "");
-}
-
 // A whole text in one Input.insertText on the top session (#546, AM81): the page gets one input
 // event and no key event, so it never holds a part of the text. It is no key press, so it sets no
 // time of the type-ahead pause (spec 17.3, Select, the record of #199, item 1). An empty text sends

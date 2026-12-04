@@ -24,7 +24,7 @@ import { ToolError, text } from "../dispatch.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
 import type { ClipboardOp } from "../keys.js";
-import { commandsOf, insertWhole, keyOf, onMac, oneLine, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
+import { commandsOf, insertWhole, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { DomNode, HitNode, NodeRef, Viewport } from "../locate.js";
 import { DATE_TIME_TYPES, IFRAME_ROLE, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
@@ -418,17 +418,19 @@ function fieldKind(described: DomNode): FieldKind {
   return tag === "INPUT" && (types.includes("password") || !types.some((type) => NOT_TEXT_TYPES.has(type))) ? "input" : "other";
 }
 
-// DOM.focus goes to the session of the node, and the key events after it to the top
-// session (spec 17.3, Frames).
+// DOM.focus goes to the session of the node, and the key events and the insertText after it to
+// the top session (spec 17.3, Frames).
 export async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
 // The text for a field of its kind (#550, AM82): a single-line field, a text or password INPUT (the
-// kind `input` of checkField), gets no newline, because an insert of "\n" there submits its form
-// (Chrome 158). A TEXTAREA and an editable node keep each newline. act type does not come here.
+// kind `input` of checkField), gets no "\n" and no "\r", because Input.insertText of "\n" there
+// submits its form (Chrome 158.0.8127.108, the row CC1-newline of #408), and the value sanitization
+// of an <input> drops them anyway (HTML, from general knowledge). A TEXTAREA and an editable node
+// keep each newline. act type does not come here.
 function fieldText(kind: FieldKind, value: string): string {
-  return kind === "input" ? oneLine(value) : value;
+  return kind === "input" ? value.replace(/[\r\n]/g, "") : value;
 }
 
 // The text of a form_fill field (spec 17.5, form_fill, item 5): DOM.focus, a select-all, and the
@@ -552,7 +554,7 @@ export async function secretFill(
   await checkSites(tabId, target.frameId, secret);
   if (mark.counts) await takeAttempt(secret.site);
   await focusNode(session, tabId, node);
-  if (replace) await selectAll(session, tabId); // form_fill: the insert replaces the old text.
+  if (replace) await selectAll(session, tabId);
   await insertWhole(session, tabId, fieldText(mark.kind, secret.value));
 }
 
