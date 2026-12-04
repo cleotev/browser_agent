@@ -400,6 +400,21 @@ test("#468 Done of a hand_over on a stored tree with a sign sets captcha_done, a
   assert.equal(stateIn(env), "agent");
 });
 
+test("#468 Done of a hand_over after a top-frame commit sets no captcha_done from the stored tree of the page that the person left", async (t) => {
+  const env = await bootStored(t, root(...buttons("Add one"), node("checkbox", { name: "I'm not a robot" })));
+  const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Solve the check" });
+  assert.equal(handed.ok, true, JSON.stringify(handed.error));
+  await env.mods.cdp.attach(CLIENT, TAB);
+  env.chrome.debugger.emit(TAB, "Page.frameNavigated", { frame: { id: "TOP", loaderId: "L-NEXT", url: PAGE_URL }, type: "Navigation" });
+  await flush();
+
+  await done(env);
+
+  assert.equal(safetyIn(env)?.captcha_done, undefined);
+  assert.equal(stateIn(env), "agent");
+  assert.equal(eventsNamed(env.port, "user_done").length, 1);
+});
+
 test("#468 Done of a hand_over with no sign in the stored tree sets no flag, and a later read of the sign starts a CAPTCHA handover", async (t) => {
   const env = await bootLoad(t);
   const handed = await send(env, "hand_over", { tab_id: TAB, reason: "Pick a seat" });

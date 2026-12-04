@@ -557,7 +557,7 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
 
 // A stored unit keeps only what nodeOf and the CAPTCHA check read, so a big page does not
 // keep its whole AX reply alive for the life of the link. The check skips an ignored node,
-// as the J9 record of #244 did (captcha.ts). A node under a text field keeps the list of
+// as the J9 record of #244 did (captcha_match.ts). A node under a text field keeps the list of
 // fieldsOf, which the mask of a name reads (#305), because the unit keeps no parent ids.
 function slim({ nodes, ...place }: UnitTree): UnitTree {
   const above = fieldsOf(nodes);

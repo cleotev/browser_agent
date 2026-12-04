@@ -12,7 +12,7 @@
 // (checkLoad here, the steps of an act, or the read of the read tool). On a match it starts
 // a handover of kind `captcha` (handover.ts, #254), which sends captcha_detected. The widget
 // reads of wait_for with `until: user_done` use the match too (widgetIn), and Done of a
-// handover reads the stored tree with it (storedWidget, #468).
+// handover reads the stored tree of the current document with it (documentWidget, #468).
 
 import { storedWidget } from "./captcha_match.js";
 import type { CdpSession } from "./cdp.js";

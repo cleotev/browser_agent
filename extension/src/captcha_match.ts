@@ -7,7 +7,7 @@
 // of a rule.
 
 import { text } from "./dispatch.js";
-import { stateOf } from "./tab_state.js";
+import { stateOf, topLoaderId } from "./tab_state.js";
 import type { UnitTree } from "./tree.js";
 import { tableOf } from "./tree.js";
 
@@ -87,4 +87,15 @@ export function widgetIn(tabId: number, units: readonly UnitTree[]): boolean {
 export function storedWidget(tabId: number): boolean {
   const table = tableOf(tabId);
   return table !== undefined && widgetIn(tabId, table.units);
+}
+
+// storedWidget, only for a stored tree of the top document that the tab shows now: its top
+// unit (the first) has the loader id of that document. The stored tree stays through a
+// top-frame commit, so a tree of an earlier document, as of a page that the person left
+// during a hand_over, gives false, and its sign sets no flag on the new document (#468). The
+// stored tree lives in the state of the debugger link, which each detach drops, so both ids
+// are absent only when no top commit came on this link since the read: the same document.
+export function documentWidget(tabId: number): boolean {
+  const table = tableOf(tabId);
+  return table !== undefined && table.units[0]?.loaderId === topLoaderId(tabId) && widgetIn(tabId, table.units);
 }
