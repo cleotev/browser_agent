@@ -3,7 +3,8 @@
 // state, and the site permission of the top site. Here come the ref, the rule for a frame
 // session with no URL yet (unknownFrame) and the site permission of its frame (spec 17.4, Site
 // permission, item 5), focus emulation around the steps and the quiet wait, the protected check of a press after the aim (spec 17.4, Protected
-// actions; #255) and of Enter, Space, a newline, and a key with a point (#256), and the result.
+// actions; #255) and of Enter, Space, a newline, and a key with a point (#256), the copy check and
+// the paste prompt of the clipboard chords of key (#419), and the result.
 // This build has the mouse actions, type and key (#133), scroll, select, and drag (#134),
 // dialog, and type_secret (#259). A dialog ends every action at once (spec 17.3, Dialogs).
 // form_fill (#403, formFill.ts) runs the checks and the fills of type, select, and type_secret
@@ -15,30 +16,32 @@ import { withCall } from "../cdp.js";
 import { detachedError, isNoDialog, noDialogError, staleSessionError } from "../cdp_errors.js";
 import { refuseLanded } from "../checks/block.js";
 import { need, protectedStep } from "../checks/pipeline.js";
-import { keyStep, noFocusVerdict } from "../checks/protected.js";
+import { chordOp, keyStep, noFocusVerdict, pasteVerdict } from "../checks/protected.js";
 import { frameSite, landedOk, passes } from "../checks/site.js";
 import { dialogClosed, dialogOf, keepReply, raceDialog, takeReply } from "../dialog.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
+import type { ClipboardOp } from "../keys.js";
 import { commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
-import type { HitNode, NodeRef, Viewport } from "../locate.js";
-import { DATE_TIME_TYPES, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
+import type { DomNode, HitNode, NodeRef, Viewport } from "../locate.js";
+import { DATE_TIME_TYPES, IFRAME_ROLE, WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, isDateTimeInput, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
 import type { ItemState, ProtocolError } from "../proto.js";
 import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
 import { nodeKey } from "../target.js";
 import { closingWait, quietMark, runSteps, withDialog } from "../quiet.js";
-import type { Secret } from "../secrets.js";
-import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
+import type { CopyNodes, Secret } from "../secrets.js";
+import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, refuseSecretCopy, takeAttempt, takeSecret } from "../secrets.js";
+import type { FieldKind } from "../tab_safety.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
 import { frameOf, frameSession, hasFrameSessions, sessionOfFrame, shotOf, stateOf } from "../tab_state.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
-import type { AXNode, UnitTree } from "../tree.js";
-import { cutValue, hasState, mayBeCut, namesIn, nodeOf, pageItems, readNodes, resolveRef, rowOf, tableOf } from "../tree.js";
+import type { AXNode, NameSource, UnitTree } from "../tree.js";
+import { NO_MASK, currentNode, cutValue, hasState, mayBeCut, namesIn, nodeOf, pageItems, readNodes, resolveRef, rowOf, shownName, tableOf } from "../tree.js";
 
 export const ACT_ITEMS = 20; // At most, with page_changed (spec 17.3, Results, item 3).
 
@@ -362,21 +365,28 @@ const NOT_TEXT_TYPES = new Set([
 // text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
 // disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
 // DOM attribute. With `secret` (type_secret, #259) a password field passes as a text INPUT,
-// and the check gives true for it. A date or time INPUT and a spinbutton that is no text
-// field get the fix of SPIN_PATH, after the disabled check (#466). form_fill runs it for
+// and the check gives `password` true for it. It gives the kind of the node too (fieldKind), which
+// the masked record of a type_secret keeps (#419). A date or time INPUT and a spinbutton that is
+// no text field get the fix of SPIN_PATH, after the disabled check (#466). form_fill runs it for
 // each value and secret field.
-export async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, secret = false): Promise<boolean> {
+export async function checkField(
+  session: CdpSession,
+  call: ToolCall,
+  target: Target,
+  node: NodeRef,
+  secret = false,
+): Promise<{ password: boolean; kind: FieldKind }> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
   const tag = text(described.nodeName).toUpperCase();
-  const types = attributesOf(described, "type").map((type) => type.toLowerCase());
-  const password = tag === "INPUT" && types.includes("password");
+  const password = tag === "INPUT" && typesOf(described).includes("password");
   if (password && !secret) {
     call.masked = true;
     throw new ToolError(useTypeSecretError());
   }
   const state = target.state ?? rowOf(tabId, node.sessionId, node.backendNodeId)?.state ?? [];
-  const formField = password || (tag === "INPUT" && !types.some((type) => NOT_TEXT_TYPES.has(type))) || tag === "TEXTAREA";
+  const kind = fieldKind(described);
+  const formField = kind !== "other";
   if (state.includes("disabled") || (formField && attributeOf(described, "disabled") !== undefined)) {
     throw new ToolError(disabledError(nameOf(target)));
   }
@@ -390,7 +400,22 @@ export async function checkField(session: CdpSession, call: ToolCall, target: Ta
   if (state.includes("readonly") || (formField && attributeOf(described, "readonly") !== undefined)) {
     throw new ToolError(readOnlyError(nameOf(target)));
   }
-  return password;
+  return { password, kind };
+}
+
+// The `type` pairs of a node in lower case: each counts, because a namespaced one can come first.
+function typesOf(described: DomNode): string[] {
+  return attributesOf(described, "type").map((type) => type.toLowerCase());
+}
+
+// The kind of a node for a masked record and for the copy check of a chord (#419, AM45): a text
+// INPUT or a password INPUT is `input`, a TEXTAREA is `textarea`, and each other node, as a
+// contenteditable node or an INPUT that is no text field, is `other` (store.ts, MaskedNode).
+function fieldKind(described: DomNode): FieldKind {
+  const tag = text(described.nodeName).toUpperCase();
+  if (tag === "TEXTAREA") return "textarea";
+  const types = typesOf(described);
+  return tag === "INPUT" && (types.includes("password") || !types.some((type) => NOT_TEXT_TYPES.has(type))) ? "input" : "other";
 }
 
 // DOM.focus goes to the session of the node, and the key events after it to the top
@@ -470,11 +495,13 @@ const typeSecretAction: ActStep = async (session, call) => {
 };
 
 // The marks of a secret fill from its checks: `marked` for the masked record that the fill
-// writes (a password field, or a node whose record says that it was one), and `counts` for a
-// fill that takes an attempt (a marked node, or a key with "password").
+// writes (a password field, or a node whose record says that it was one), `counts` for a fill
+// that takes an attempt (a marked node, or a key with "password"), and `kind`, the kind of the
+// node, which the record keeps for the copy check of a chord (#419).
 export interface SecretMark {
   marked: boolean;
   counts: boolean;
+  kind: FieldKind;
 }
 
 // The checks of a secret fill before the aim: the field checks of type, where a password field
@@ -482,14 +509,14 @@ export interface SecretMark {
 export async function secretCheck(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, field: string): Promise<SecretMark> {
   const tabId = call.args.tab_id as number;
   const passwordKey = isPasswordKey(field);
-  const password = await checkField(session, call, target, node, true);
+  const { password, kind } = await checkField(session, call, target, node, true);
   // A password field counts and takes a password key anyway, so only another field reads its record.
   const record = password ? undefined : await maskedRecord(tabId, node);
   if (passwordKey && !password && record === undefined) throw new ToolError(passwordKeyError());
   // The mark of the record read here goes in too: a read during the aim can end that record (an
   // empty field), and the record that this fill writes in its place must keep the mark (#309).
   const marked = password || record?.password === true;
-  return { marked, counts: marked || passwordKey };
+  return { marked, counts: marked || passwordKey, kind };
 }
 
 // The fill of a secret after its checks: the aim (covered), the masked node and secret_typed
@@ -507,7 +534,7 @@ export async function secretFill(
 ): Promise<void> {
   const tabId = call.args.tab_id as number;
   await target.aim(session);
-  await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), mark.marked);
+  await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), mark.marked, mark.kind);
   await markSecretTyped(tabId);
   // The aim and the store writes await, so a navigation can commit after the first check (item
   // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
@@ -578,18 +605,71 @@ async function focusWalk(session: CdpSession, call: ToolCall): Promise<FocusEnd 
 // The checks of the frame of the focused node, before the first key event of key (spec 17.3,
 // Type and key, item 11; 17.4, Site permission, items 5 and 11 (3)): key events on the top
 // session go to the frame that has the focus (the I3 record), also after the DOM.focus of a ref
-// that owns a frame. A frame of another Chrome site has a frame session (I3), so when the URL of
-// each frame session root is known (unknownFrame) and each such root and each frame of the frame
-// map passes its frame site (the top site, a saved answer, or a grant of this call; a
-// same-process frame can have another site key), nothing goes out. Else the walk runs, and a
-// focus only on the root of a document passes too.
+// that owns a frame. It takes the early return (focusFramesPass), else the walk, where a focus only
+// on the root of a document passes too.
 async function focusCheck(session: CdpSession, call: ToolCall): Promise<void> {
+  if (await focusFramesPass(call)) return;
+  if ((await focusWalk(session, call)) === undefined) throw new ToolError(focusUnknownError());
+}
+
+// The early return of focusCheck, which sends nothing. A frame of another Chrome site has a frame
+// session (I3), so it holds when the URL of each frame session root is known (unknownFrame) and
+// each such root and each frame of the frame map passes its frame site with no new prompt (the top
+// site, a saved answer, or a grant of this call; a same-process frame can have another site key).
+async function focusFramesPass(call: ToolCall): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   const state = stateOf(tabId);
   // A root with a URL is in the frame map, so the frames of the map cover the roots.
   const known = [...(state?.sessions.values() ?? [])].every(({ frameId }) => !unknownFrame(tabId, frameId));
-  if (known && (await framesPass(call, [...(state?.frames.keys() ?? [])]))) return;
-  if ((await focusWalk(session, call)) === undefined) throw new ToolError(focusUnknownError());
+  return known && (await framesPass(call, [...(state?.frames.keys() ?? [])]));
+}
+
+// The nodes of a clipboard chord (#419), with the names of the read that found them: the target
+// node of a ref or a point, else the focused nodes of the walk.
+interface ChordNodes extends CopyNodes {
+  nodes: readonly TargetNode[];
+  names: NameSource;
+}
+
+// The focused nodes of a clipboard chord with no target (#419): the walk always runs, also on a
+// tab whose frames pass the early return of focusCheck, because the copy check and the name of the
+// paste prompt need the focused node. A walk that finds no focused node has the rule of focusCheck:
+// it passes with no node and `focusMayMove` when the frames pass, and else gives the focus_unknown
+// bad_args. A focus only on the root of a document gives no node.
+async function chordFocus(session: CdpSession, call: ToolCall): Promise<ChordNodes> {
+  const end = await focusWalk(session, call);
+  if (end !== undefined) return { nodes: end.nodes, names: namesIn(end.units) };
+  if (!(await focusFramesPass(call))) throw new ToolError(focusUnknownError());
+  return { nodes: [], names: () => undefined, focusMayMove: true };
+}
+
+// The name of the first node of a chord, through the mask of each reader of the tree, as the
+// prompt of ask_each shows a name (#305), or undefined for none.
+async function chordName(tabId: number, { nodes, names }: ChordNodes): Promise<string | undefined> {
+  const [first] = nodes;
+  if (first === undefined) return undefined;
+  const found = names(first.sessionId, first.backendNodeId);
+  if (found === undefined || found.name === "") return undefined;
+  return shownName({ ...found, sessionId: first.sessionId }, await readMask(tabId));
+}
+
+// A clipboard chord with no target walks for the name of the paste prompt, and for the copy check
+// on a tab with a mask. A copy or a cut on a tab with no mask passes that check on any node, so it
+// takes focusCheck and reads nothing more.
+async function chordWalks(tabId: number, op: ClipboardOp): Promise<boolean> {
+  return op === "paste" || (await readMask(tabId)) !== NO_MASK;
+}
+
+// The checks of a clipboard chord before its first key event (#419; spec 17.5, clipboard and the
+// chords, item 4; D34, AM16, AM45): the paste chord asks with clipboard_read (pasteVerdict), and
+// the copy and the cut chords get the copy check of secrets.ts, with the kind of a node from
+// DOM.describeNode, a command of the row of act key. With a target it runs after the aim and the
+// protected step and before the focus or the click, so a refusal or a prompt sends no input, and
+// the send after an allow runs the same steps again.
+async function clipboardCheck(session: CdpSession, call: ToolCall, op: ClipboardOp, chord: ChordNodes): Promise<void> {
+  const tabId = call.args.tab_id as number;
+  if (op === "paste") return need(call, await pasteVerdict(call, await chordName(tabId, chord)));
+  await refuseSecretCopy(tabId, chord, async (node) => fieldKind(await describe(session, tabId, node)));
 }
 
 // The protected check of Enter or Space with no target (spec 17.3, Type and key, item 11; 17.4,
@@ -608,21 +688,33 @@ async function keyCheck(session: CdpSession, call: ToolCall): Promise<void> {
 // the key goes to the focused node, after the checks of its frame. On macOS the keyDown
 // has the editing command of the chord. The protected step of keyStep runs with no target on
 // the focused nodes for Enter and Space, and with a ref or a point on the target after the aim
-// and before the focus or the click (A25), for a point with each key (A4).
+// and before the focus or the click (A25), for a point with each key (A4). A clipboard chord
+// (chordOp: Meta alone with c, x, or v) gets clipboardCheck next: on the target, or with no
+// target on the focused nodes of the walk (chordFocus) in place of focusCheck (#419), unless it is
+// a copy or a cut on a tab with no mask (chordWalks). Each other key reads nothing more.
 const keyAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const modifiers = modifierMask(call.args.modifiers);
   const key = keyOf(text(call.args.key));
   const commands = onMac() ? commandsOf(key.code, modifiers) : [];
+  const op = chordOp(call);
   const step = keyStep(call);
   const target = call.args.ref === undefined && call.args.point === undefined ? undefined : await targetOf(call, call.args);
   return actOn(session, call, async () => {
     if (target === undefined) {
       if (step?.keys === true) await keyCheck(session, call);
+      else if (op !== null && (await chordWalks(tabId, op))) await clipboardCheck(session, call, op, await chordFocus(session, call));
       else await focusCheck(session, call);
     } else {
       const { at, node } = await target.aim(session);
       if (step !== undefined) await protectedStep(session, call, [node], step);
+      if (op !== null) {
+        const names: NameSource = (sessionId, backendNodeId) => currentNode(tabId, sessionId, backendNodeId);
+        // The click of a point can move the focus, and the DOM.focus of the ref of an <iframe> moves
+        // it into its frame, to a focused node there that the chord does not name.
+        const focusMayMove = target.node === undefined || target.role === IFRAME_ROLE;
+        await clipboardCheck(session, call, op, { nodes: [node], names, focusMayMove });
+      }
       if (target.node !== undefined) await focusNode(session, tabId, node);
       else await clickAt(session, tabId, at);
       await focusCheck(session, call);

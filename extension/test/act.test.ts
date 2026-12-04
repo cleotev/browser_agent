@@ -2595,15 +2595,12 @@ test("a dialog that the first keyDown opens ends the type with the dialog, and n
   assert.deepEqual(sent(run, KEY).map(({ params }) => params.type), ["keyDown"]);
 });
 
-test("HOP UC12 key a with Meta on macOS sends commands selectAll and no text, and no key event has copy, cut, or paste", async (t) => {
+test("HOP UC12 key a with Meta on macOS sends commands selectAll and no text, z with Meta sends undo, and ArrowLeft with Alt and Shift sends moveWordLeftAndModifySelection", async (t) => {
   stubNavigator(t, { platform: "macOS" });
   const run = await bootType(t, fieldPage());
   await read(run);
 
   const response = await act(run, "all", { action: "key", ref: "e2", key: "a", modifiers: ["Meta"] });
-  // The daemon refuses these chords (field rule 5). The extension sends no clipboard
-  // command for them either.
-  for (const key of ["c", "x", "v", "C"]) await act(run, `clip-${key}`, { action: "key", key, modifiers: ["Meta"] });
   await act(run, "undo", { action: "key", key: "z", modifiers: ["Meta"] });
   await act(run, "word", { action: "key", key: "ArrowLeft", modifiers: ["Alt", "Shift"] });
 
@@ -2612,11 +2609,8 @@ test("HOP UC12 key a with Meta on macOS sends commands selectAll and no text, an
   assert.deepEqual(downs[0], { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 4, commands: ["selectAll"] });
   assert.deepEqual(
     downs.map(({ commands }) => commands),
-    [["selectAll"], undefined, undefined, undefined, undefined, ["undo"], ["moveWordLeftAndModifySelection"]],
+    [["selectAll"], ["undo"], ["moveWordLeftAndModifySelection"]],
   );
-  for (const { commands } of sent(run, KEY).map(({ params }) => params)) {
-    for (const banned of ["copy", "cut", "paste"]) assert.equal(commands?.includes(banned) ?? false, false);
-  }
 });
 
 test("key with Meta sends no commands when the platform is not macOS", async (t) => {
@@ -5348,11 +5342,12 @@ test("the key calls that reach the protected step are Enter and Space with any m
   assert.deepEqual(records(run), []);
 });
 
-test("the prompt window draws press Enter on \"Place order\" on the site, press Enter on the site for no_focus, and type into \"Email\", with the reason lines", async (t) => {
+test("the prompt window draws press Enter on \"Place order\" on the site, press Enter on the site for no_focus, type into \"Email\", and press Meta+V on \"Note\" for a paste chord (Q7), with the reason lines", async (t) => {
   for (const [name, focus, args, lines] of [
     ["Place order", 72, ENTER, [`hermes wants to press Enter on "Place order" on ${TOP_SITE}.`, WORDS]],
     ["no_focus", undefined, ENTER, [`hermes wants to press Enter on ${TOP_SITE}.`, "LBA cannot see which control gets the key."]],
     ["Email", undefined, { action: "type", ref: "e1", text: "a\nb" }, [`hermes wants to type into "Email" on ${TOP_SITE}.`, "The form asks for a new password or for card data."]],
+    ["paste", undefined, { action: "key", key: "v", modifiers: ["Meta"], ref: "e4" }, [`hermes wants to press Meta+V on "Note" on ${TOP_SITE}.`, "The clipboard can hold data from outside the browser."]],
   ] as const) {
     await t.test(name, async (t) => {
       const run = await bootType(t, keyPage(focus));
@@ -5418,6 +5413,439 @@ test("a key with no target reads the names of its walk: a focused Continue that 
   assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::72`, show: ORDER_SHOW }]);
   assert.equal(sent(run).slice(start).filter(({ method }) => method === TREE).length, 1, "the read of the walk only");
   assert.deepEqual(sent(run, KEY), []);
+});
+
+// --- The clipboard chords of act key (#419; spec 17.5, clipboard and the chords, item 4; plan D34,
+// AM16, AM45, Q7, and row 2 of the Field Migration Table of plan 7.4): the rows
+// Meta+KeyC, Meta+KeyX, and Meta+KeyV of the key map, the paste prompt with the rule
+// clipboard_read, and secret_visible for a copy or a cut on a secret. A masked record here is the
+// record that a type_secret writes (maskNode with the kind of the node), and a read keeps it,
+// because "Name" and "Notes" of chordPage hold a value (D52). The fake trees do not move the AX
+// state focused on a click or a focus, so a test puts it where the page would have it.
+
+const [ALT, CONTROL, META, SHIFT] = [1, 2, 4, 8]; // The CDP modifier bits.
+// The copy or the cut chord on a secret (plan 7.1), as the fixture of the schema has it.
+const COPY_SECRET = readFixture("response_error_secret_visible_chord.json").error;
+// The prompt of a paste chord on the top site and its grant, with no id.
+const CLIP_PROMPT = { kind: "protected", rules: ["clipboard_read"], source: "builtin", site: TOP_SITE };
+// The keyDown and the keyUp of v with Meta on macOS.
+const PASTE_DOWN = { type: "keyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: META, commands: ["paste"] };
+const PASTE_UP = { type: "keyUp", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: META };
+
+// commandsOf of each row of MAC_COMMANDS before #419, by chord: computed on 965ad5e, the base of
+// #419, from the map of that commit (111 rows). A row whose command inserts text gives [].
+const COMMANDS_BEFORE_419: Readonly<Record<string, readonly string[]>> = {
+  Backspace: ["deleteBackward"], Enter: [], NumpadEnter: [], Escape: ["cancelOperation"],
+  ArrowUp: ["moveUp"], ArrowDown: ["moveDown"], ArrowLeft: ["moveLeft"], ArrowRight: ["moveRight"],
+  F5: ["complete"], Delete: ["deleteForward"], Home: ["scrollToBeginningOfDocument"],
+  End: ["scrollToEndOfDocument"], PageUp: ["scrollPageUp"], PageDown: ["scrollPageDown"],
+  "Shift+Backspace": ["deleteBackward"], "Shift+Enter": [], "Shift+NumpadEnter": [],
+  "Shift+Escape": ["cancelOperation"], "Shift+ArrowUp": ["moveUpAndModifySelection"],
+  "Shift+ArrowDown": ["moveDownAndModifySelection"], "Shift+ArrowLeft": ["moveLeftAndModifySelection"],
+  "Shift+ArrowRight": ["moveRightAndModifySelection"], "Shift+F5": ["complete"],
+  "Shift+Delete": ["deleteForward"], "Shift+Home": ["moveToBeginningOfDocumentAndModifySelection"],
+  "Shift+End": ["moveToEndOfDocumentAndModifySelection"], "Shift+PageUp": ["pageUpAndModifySelection"],
+  "Shift+PageDown": ["pageDownAndModifySelection"], "Shift+Numpad5": ["delete"],
+  "Control+Tab": ["selectNextKeyView"], "Control+Enter": [], "Control+NumpadEnter": [], "Control+Quote": [],
+  "Control+KeyA": ["moveToBeginningOfParagraph"], "Control+KeyB": ["moveBackward"],
+  "Control+KeyD": ["deleteForward"], "Control+KeyE": ["moveToEndOfParagraph"],
+  "Control+KeyF": ["moveForward"], "Control+KeyH": ["deleteBackward"],
+  "Control+KeyK": ["deleteToEndOfParagraph"], "Control+KeyL": ["centerSelectionInVisibleArea"],
+  "Control+KeyN": ["moveDown"], "Control+KeyO": ["moveBackward"], "Control+KeyP": ["moveUp"],
+  "Control+KeyT": ["transpose"], "Control+KeyV": ["pageDown"], "Control+KeyY": ["yank"],
+  "Control+Backspace": ["deleteBackwardByDecomposingPreviousCharacter"], "Control+ArrowUp": ["scrollPageUp"],
+  "Control+ArrowDown": ["scrollPageDown"], "Control+ArrowLeft": ["moveToLeftEndOfLine"],
+  "Control+ArrowRight": ["moveToRightEndOfLine"], "Shift+Control+Enter": [], "Shift+Control+NumpadEnter": [],
+  "Shift+Control+Tab": ["selectPreviousKeyView"], "Shift+Control+Quote": [],
+  "Shift+Control+KeyA": ["moveToBeginningOfParagraphAndModifySelection"],
+  "Shift+Control+KeyB": ["moveBackwardAndModifySelection"],
+  "Shift+Control+KeyE": ["moveToEndOfParagraphAndModifySelection"],
+  "Shift+Control+KeyF": ["moveForwardAndModifySelection"],
+  "Shift+Control+KeyN": ["moveDownAndModifySelection"], "Shift+Control+KeyP": ["moveUpAndModifySelection"],
+  "Shift+Control+KeyV": ["pageDownAndModifySelection"],
+  "Shift+Control+Backspace": ["deleteBackwardByDecomposingPreviousCharacter"],
+  "Shift+Control+ArrowUp": ["scrollPageUp"], "Shift+Control+ArrowDown": ["scrollPageDown"],
+  "Shift+Control+ArrowLeft": ["moveToLeftEndOfLineAndModifySelection"],
+  "Shift+Control+ArrowRight": ["moveToRightEndOfLineAndModifySelection"],
+  "Alt+Backspace": ["deleteWordBackward"], "Alt+Enter": [], "Alt+NumpadEnter": [],
+  "Alt+Escape": ["complete"], "Alt+ArrowUp": ["moveBackward", "moveToBeginningOfParagraph"],
+  "Alt+ArrowDown": ["moveForward", "moveToEndOfParagraph"], "Alt+ArrowLeft": ["moveWordLeft"],
+  "Alt+ArrowRight": ["moveWordRight"], "Alt+Delete": ["deleteWordForward"], "Alt+PageUp": ["pageUp"],
+  "Alt+PageDown": ["pageDown"], "Shift+Alt+Backspace": ["deleteWordBackward"], "Shift+Alt+Enter": [],
+  "Shift+Alt+NumpadEnter": [], "Shift+Alt+Escape": ["complete"],
+  "Shift+Alt+ArrowUp": ["moveParagraphBackwardAndModifySelection"],
+  "Shift+Alt+ArrowDown": ["moveParagraphForwardAndModifySelection"],
+  "Shift+Alt+ArrowLeft": ["moveWordLeftAndModifySelection"],
+  "Shift+Alt+ArrowRight": ["moveWordRightAndModifySelection"], "Shift+Alt+Delete": ["deleteWordForward"],
+  "Shift+Alt+PageUp": ["pageUp"], "Shift+Alt+PageDown": ["pageDown"],
+  "Control+Alt+KeyB": ["moveWordBackward"], "Control+Alt+KeyF": ["moveWordForward"],
+  "Control+Alt+Backspace": ["deleteWordBackward"],
+  "Shift+Control+Alt+KeyB": ["moveWordBackwardAndModifySelection"],
+  "Shift+Control+Alt+KeyF": ["moveWordForwardAndModifySelection"],
+  "Shift+Control+Alt+Backspace": ["deleteWordBackward"], "Meta+NumpadSubtract": ["cancel"],
+  "Meta+Backspace": ["deleteToBeginningOfLine"], "Meta+ArrowUp": ["moveToBeginningOfDocument"],
+  "Meta+ArrowDown": ["moveToEndOfDocument"], "Meta+ArrowLeft": ["moveToLeftEndOfLine"],
+  "Meta+ArrowRight": ["moveToRightEndOfLine"], "Shift+Meta+NumpadSubtract": ["cancel"],
+  "Shift+Meta+Backspace": ["deleteToBeginningOfLine"],
+  "Shift+Meta+ArrowUp": ["moveToBeginningOfDocumentAndModifySelection"],
+  "Shift+Meta+ArrowDown": ["moveToEndOfDocumentAndModifySelection"],
+  "Shift+Meta+ArrowLeft": ["moveToLeftEndOfLineAndModifySelection"],
+  "Shift+Meta+ArrowRight": ["moveToRightEndOfLineAndModifySelection"], "Meta+KeyA": ["selectAll"],
+  "Meta+KeyZ": ["undo"], "Shift+Meta+KeyZ": ["redo"],
+};
+
+// fieldPage with a value in "Name" (30, e2) and in "Notes" (40, e3), and the AX state focused on
+// `focus`: "Press me" (10, e1), "Name", "Notes", or the root of the document. With no `focus`, no
+// node has it.
+function chordPage(focus?: 10 | 30 | 40 | "root"): Page {
+  const page = fieldPage();
+  const on = (backend: number) => (focus === backend ? FOCUSED : {});
+  const top = root(
+    node("button", { name: "Press me", backend: 10, ...on(10) }),
+    node("textbox", { name: "Name", backend: 30, value: "lba-name", ...on(30) }),
+    node("textbox", { name: "Notes", backend: 40, value: "lba-notes", ...on(40) }),
+  );
+  page.trees.top = focus === "root" ? { ...top, props: [...top.props!, ...FOCUSED.props] } : top;
+  return page;
+}
+
+// A worker on chordPage on macOS, after a read that stores the refs e1 to e3.
+async function bootChord(t: TestContext, focus?: 10 | 30 | 40 | "root") {
+  stubNavigator(t, { platform: "macOS" });
+  const run = await bootType(t, chordPage(focus));
+  await read(run);
+  return run;
+}
+
+// The masked record that a type_secret into the node writes, with the kind of the node; with no
+// kind, as a worker before #419 wrote it.
+function maskField(run: Run, backend: number, field?: "input" | "textarea" | "other") {
+  return run.mods.tabSafety.maskNode(TAB, { node: backend }, false, field);
+}
+
+const chordDowns = (run: Run) => keyDowns(run).map(({ params }) => params);
+const copies = (run: Run) => chordDowns(run).filter(({ commands }) => commands?.includes("copy") || commands?.includes("cut"));
+const metaKey = (key: string, extra: Record<string, unknown> = {}) => ({ action: "key", key, modifiers: ["Meta"], ...extra });
+
+test("#419 row 2 of the Field Migration Table: commandsOf gives copy, cut, and paste for KeyC, KeyX, and KeyV with Meta, and each other row of MAC_COMMANDS gives what it gave before #419", async (t) => {
+  const { keys, input } = (await bootWorker(t)).mods;
+
+  assert.deepEqual(["KeyC", "KeyX", "KeyV"].map((code) => keys.commandsOf(code, META)), [["copy"], ["cut"], ["paste"]]);
+  const chords: string[] = Object.keys(keys.MAC_COMMANDS);
+  const at = chords.indexOf("Meta+KeyA");
+  assert.deepEqual(chords.slice(at, at + 5), ["Meta+KeyA", "Meta+KeyC", "Meta+KeyX", "Meta+KeyV", "Meta+KeyZ"], "the rows in the order of Playwright");
+  const added = ["Meta+KeyC", "Meta+KeyX", "Meta+KeyV"];
+  const others = chords.filter((chord) => !added.includes(chord)).map((chord) => {
+    const parts = chord.split("+");
+    const code = parts.pop()!;
+    return [chord, keys.commandsOf(code, input.modifierMask(parts))];
+  });
+  assert.deepEqual(Object.fromEntries(others), COMMANDS_BEFORE_419);
+});
+
+test("#419 clipboardOp is copy, cut, or paste only for Meta alone with c, x, or v in any case", async (t) => {
+  const { keys } = (await bootWorker(t)).mods;
+  const cases: [unknown, number, string | null][] = [
+    ["c", META, "copy"],
+    ["C", META, "copy"],
+    ["x", META, "cut"],
+    ["X", META, "cut"],
+    ["v", META, "paste"],
+    ["V", META, "paste"],
+    ["c", SHIFT | META, null],
+    ["v", SHIFT | META, null],
+    ["x", ALT | META, null],
+    ["v", CONTROL | META, null],
+    ["v", CONTROL, null],
+    ["c", 0, null],
+    ["a", META, null],
+    ["z", META, null],
+    [42, META, null],
+    [undefined, META, null],
+    ["", META, null],
+  ];
+  for (const [key, mask, op] of cases) assert.equal(keys.clipboardOp(key, mask), op, `${JSON.stringify(key)} with the mask ${mask}`);
+});
+
+// Playwright has no row for Shift and Meta with c or v, so clipboardOp gives null, and the chord takes
+// the path of any other key: no command, no copy check, and no prompt.
+test("#419 intentional divergence: Shift with Meta and c or v passes the daemon now, and on macOS the extension sends one keyDown with no commands and opens no prompt", async (t) => {
+  const run = await bootChord(t);
+
+  for (const [key, code, keyCode] of [["c", "KeyC", 67], ["v", "KeyV", 86]] as const) {
+    const start = sent(run, KEY).length;
+    const response = await act(run, `shift-${key}`, { action: "key", ref: "e2", key, modifiers: ["Shift", "Meta"] });
+    assert.equal(response.ok, true, JSON.stringify(response.error ?? response.prompt));
+    assert.deepEqual(sent(run, KEY).slice(start).map(({ params }) => params), [
+      { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers: SHIFT | META },
+      { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers: SHIFT | META },
+    ], `${key}: one key press with no commands`);
+  }
+  assert.deepEqual(records(run), [], "no prompt");
+});
+
+test("UC11 key c with Meta on the ref of a plain field sends one keyDown with commands copy and x sends cut, no prompt opens, and the copy sends the same CDP methods as a select-all with that ref, also with no target", async (t) => {
+  const run = await bootChord(t, 30);
+  const methodsOf = async (id: string, args: object) => {
+    const start = sent(run).length;
+    const response = await act(run, id, args);
+    assert.equal(response.ok, true, `${id}: ${JSON.stringify(response.error ?? response.prompt)}`);
+    return sent(run).slice(start).map(({ method }) => method);
+  };
+
+  const all = await methodsOf("all", metaKey("a", { ref: "e2" }));
+  const copy = await methodsOf("copy", metaKey("c", { ref: "e2" }));
+  const cut = await methodsOf("cut", metaKey("x", { ref: "e2" }));
+  // With no target, a tab with no mask: the path of key a, with no walk.
+  const allFocused = await methodsOf("all-focused", metaKey("a"));
+  const start = sent(run).length;
+  const copyFocused = await methodsOf("copy-focused", metaKey("c"));
+
+  assert.deepEqual(copy, all, "the copy sends no new command");
+  assert.deepEqual(cut, all, "the cut sends no new command");
+  assert.deepEqual(copyFocused, allFocused, "the copy with no target sends no new command");
+  assert.equal(beforeKey(run, start).includes(TREE), false, "no tree read before the key");
+  assert.deepEqual(chordDowns(run), [
+    { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: META, commands: ["selectAll"] },
+    { type: "keyDown", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: META, commands: ["copy"] },
+    { type: "keyDown", key: "x", code: "KeyX", windowsVirtualKeyCode: 88, modifiers: META, commands: ["cut"] },
+    { type: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: META, commands: ["selectAll"] },
+    { type: "keyDown", key: "c", code: "KeyC", windowsVirtualKeyCode: 67, modifiers: META, commands: ["copy"] },
+  ]);
+  assert.deepEqual(records(run), [], "no prompt");
+});
+
+test("Chain #419 a paste chord with only {tab_id, action: key, key: v, modifiers: [Meta], ref} asks one protected prompt clipboard_read with the part <tab>:paste and show.key Meta+V before any DOM.focus or key event, and after an allow the second send hands on one keyDown with commands [paste]", async (t) => {
+  const run = await bootChord(t);
+  const send = async (id: string) => {
+    run.port.deliver(request(id, "act", { tab_id: TAB, action: "key", key: "v", modifiers: ["Meta"], ref: "e3" }));
+    await flush();
+    return answerOf(run, id);
+  };
+
+  const prompt = promptOf(await send("paste-1"));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...CLIP_PROMPT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}:paste`, show: { action: "key", key: "Meta+V", name: "Notes" } }]);
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus before the answer");
+  assert.deepEqual(sent(run, KEY), [], "no key event before the answer");
+
+  await answer(run, prompt.id, "allow");
+  const ran = await send("paste-2");
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error ?? ran.prompt));
+  assert.deepEqual(ran.grant, CLIP_PROMPT);
+  assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 40 }]);
+  assert.deepEqual(sent(run, KEY).map(({ params }) => params), [PASTE_DOWN, PASTE_UP], "one keyDown with the command paste, then the keyUp");
+  assert.deepEqual(records(run), [], "one prompt");
+  validateResult("act", ran.result);
+});
+
+test("#419 a declined paste chord gives protected_action_declined with the source builtin, keeps no declined target, and sends no key event, and the same chord within 120 s gets the kept decline with no new prompt", async (t) => {
+  const run = await bootChord(t);
+
+  const prompt = promptOf(await act(run, "paste-1", metaKey("v", { ref: "e3" })));
+  await answer(run, prompt.id, "decline");
+  const declined = await act(run, "paste-2", metaKey("v", { ref: "e3" }));
+
+  assert.deepEqual(declined.error, PROTECTED_DECLINED);
+  assert.deepEqual(declined.grant, CLIP_PROMPT);
+  assert.equal(run.chrome.storage.session.data.declined_targets, undefined, "no declined target");
+  const kept = await act(run, "paste-3", metaKey("v", { ref: "e3" }));
+  assert.deepEqual(kept.error, PROTECTED_DECLINED);
+  assert.deepEqual(records(run), [], "no new prompt");
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
+  assert.deepEqual(sent(run, KEY), [], "no key event");
+});
+
+test("UC11 a paste chord with no target asks with the name of the focused node of the walk, and with only a focused root it asks with no name", async (t) => {
+  for (const [focus, show] of [
+    [30, { action: "key", key: "Meta+V", name: "Name" }],
+    ["root", { action: "key", key: "Meta+V" }],
+  ] as const) {
+    await t.test(focus === "root" ? "only a focused root" : "a focused Name", async (t) => {
+      const run = await bootChord(t, focus);
+      const start = sent(run).length;
+
+      const prompt = promptOf(await act(run, "paste", metaKey("v")));
+
+      assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...CLIP_PROMPT });
+      assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}:paste`, show }]);
+      assert.ok(beforeKey(run, start).includes(TREE), "the walk read the tree");
+      assert.deepEqual(sent(run, KEY), [], "no key event before the answer");
+    });
+  }
+});
+
+test("AM45 after a type_secret into the contenteditable Notes, a click on Press me, a with Meta, and c with Meta with the focus on the button give secret_visible and no copy, and c with Meta on the ref of the plain Name copies after one DOM.describeNode of it; with only an INPUT record the copy with the focus on the button passes with no DOM.describeNode for its kind", async (t) => {
+  for (const [name, field] of [
+    ["a record of the kind other", "other"],
+    ["a record of a worker before #419, with no kind", undefined],
+  ] as const) {
+    await t.test(name, async (t) => {
+      const run = await bootChord(t, 10);
+      await maskField(run, 40, field);
+
+      const click = await act(run, "click", { action: "click", ref: "e1" });
+      const all = await act(run, "all", metaKey("a"));
+      const start = describes(run).length;
+      const copy = await act(run, "copy", metaKey("c"));
+
+      assert.equal(click.ok, true, JSON.stringify(click.error));
+      assert.equal(all.ok, true, JSON.stringify(all.error));
+      assert.deepEqual(copy.error, COPY_SECRET);
+      assert.deepEqual(describes(run).slice(start), [{ backendNodeId: 10 }, { backendNodeId: 10 }], "the walk, then the kind of the focused button");
+      assert.deepEqual(copies(run), [], "no key event with copy");
+
+      const before = sent(run).length;
+      const described = describes(run).length;
+      const byRef = await act(run, "copy-name", metaKey("c", { ref: "e2" }));
+
+      assert.equal(byRef.ok, true, JSON.stringify(byRef.error));
+      const methods = beforeKey(run, before);
+      assert.deepEqual(describes(run).slice(described, described + 1), [{ backendNodeId: 30 }], "the kind of Name");
+      assert.ok(methods.indexOf("DOM.describeNode") < methods.indexOf(FOCUS_NODE), "the check before the focus");
+      assert.deepEqual(copies(run).map(({ key, commands }) => ({ key, commands })), [{ key: "c", commands: ["copy"] }]);
+    });
+  }
+
+  await t.test("only a record of the kind input", async (t) => {
+    const run = await bootChord(t, 10);
+    await maskField(run, 30, "input");
+    const start = sent(run).length;
+    const described = describes(run).length;
+
+    const copy = await act(run, "copy", metaKey("c"));
+
+    assert.equal(copy.ok, true, JSON.stringify(copy.error));
+    assert.deepEqual(describes(run).slice(described, described + 1), [{ backendNodeId: 10 }], "the walk only");
+    assert.equal(beforeKey(run, start).filter((method) => method === "DOM.describeNode").length, 1, "no DOM.describeNode for the kind");
+    assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
+  });
+});
+
+test("UC13 c and x with Meta on the ref of the masked Name give secret_visible with the fix of plan 7.1 and no DOM.focus or key event, and with no ref and the focus on Name the walk finds it and gives the same", async (t) => {
+  const run = await bootChord(t, 30);
+  await maskField(run, 30, "input");
+
+  for (const key of ["c", "x"]) {
+    const response = await act(run, `ref-${key}`, metaKey(key, { ref: "e2" }));
+    assert.deepEqual(response.error, COPY_SECRET, key);
+  }
+  const start = sent(run).length;
+  const walked = await act(run, "walk", metaKey("c"));
+
+  assert.deepEqual(walked.error, COPY_SECRET);
+  assert.deepEqual(COPY_SECRET, {
+    code: "secret_visible",
+    message: "A secret is visible on this page.",
+    fix: "Do not copy a secret. Use act with action type_secret to enter it.",
+    source: "builtin",
+  });
+  assert.ok(sent(run).slice(start).some(({ method }) => method === TREE), "the walk read the tree");
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
+  assert.deepEqual(sent(run, KEY), [], "no key event");
+});
+
+test("R7 (4) after a history move of a tab that got a type_secret, c with Meta on Name, on Notes, and with no target gives secret_visible and no key event", async (t) => {
+  const run = await bootChord(t, 30);
+  run.chrome.storage.session.data.tab_safety = { [TAB]: { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, history_move: true } };
+
+  for (const [id, target] of [
+    ["name", { ref: "e2" }],
+    ["notes", { ref: "e3" }],
+    ["focus", {}],
+  ] as const) {
+    const response = await act(run, id, metaKey("c", target));
+    assert.deepEqual(response.error, COPY_SECRET, id);
+  }
+  assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
+  assert.deepEqual(sent(run, KEY), [], "no key event");
+});
+
+test("AM16 keyText gives Meta+V for v with Meta, Shift+Enter for Enter with Shift, and Enter with no modifier or an empty list, with the modifiers in the order of the call", async (t) => {
+  const { protect } = (await bootWorker(t)).mods;
+
+  assert.equal(protect.keyText("v", ["Meta"]), "Meta+V");
+  assert.equal(protect.keyText("Enter", ["Shift"]), "Shift+Enter");
+  assert.equal(protect.keyText("Enter", undefined), "Enter");
+  assert.equal(protect.keyText("Enter", []), "Enter");
+  assert.equal(protect.keyText("a", ["Shift", "Meta"]), "Shift+Meta+A");
+  assert.equal(protect.keyText("a", ["Meta", "Shift"]), "Meta+Shift+A");
+});
+
+// Decisions 2 and 3 of #419: a copy whose node is not known, and a copy with a point, whose click
+// can move the focus elsewhere (a <label> into its field), refuse on a tab with any masked node,
+// unless the hit node is a plain INPUT or TEXTAREA with no mask.
+test("#419 a copy with no target whose walk finds no focused node gives secret_visible on a tab with a masked INPUT and copies on a tab with no mask, and a copy with a point gives secret_visible on a button while the tab has only a masked INPUT and copies on the plain Name while Notes is masked", async (t) => {
+  await t.test("no focused node", async (t) => {
+    const run = await bootChord(t);
+
+    const plain = await act(run, "plain", metaKey("c"));
+    await maskField(run, 30, "input");
+    const masked = await act(run, "masked", metaKey("c"));
+
+    assert.equal(plain.ok, true, JSON.stringify(plain.error));
+    assert.deepEqual(masked.error, COPY_SECRET);
+    assert.equal(copies(run).length, 1, "only the copy on the tab with no mask");
+  });
+
+  await t.test("a point on Press me with a masked INPUT", async (t) => {
+    const run = await bootChord(t);
+    await maskField(run, 30, "input");
+
+    const response = await act(run, "point", metaKey("c", { point: { x: 140, y: 120 } }));
+
+    assert.deepEqual(response.error, COPY_SECRET);
+    assert.deepEqual(presses(run), [], "no click");
+    assert.deepEqual(sent(run, KEY), [], "no key event");
+  });
+
+  await t.test("a point on the plain Name with a masked Notes", async (t) => {
+    const run = await bootChord(t);
+    await maskField(run, 40, "other");
+
+    const response = await act(run, "point", metaKey("c", { point: { x: 200, y: 315 } }));
+
+    assert.equal(response.ok, true, JSON.stringify(response.error));
+    assert.equal(presses(run).length, 2, "the click");
+    assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
+  });
+});
+
+// The DOM.focus of the ref of an <iframe> moves the focus into its frame, to a node that the chord
+// does not name, so that ref counts as a point: on a tab with only a masked INPUT, the kind of the
+// <iframe> (`other`) refuses. adPage with the <iframe> "Ad frame" (e2) of example.com, both sites
+// saved, and the plain INPUT "Name" (30).
+test("#419 a copy chord on the ref of an iframe counts as a point: with a masked input on the tab it gives secret_visible and sends no DOM.focus or key event, and with no mask it copies", async (t) => {
+  for (const masked of [true, false]) {
+    await t.test(masked ? "a masked input" : "no mask", async (t) => {
+      stubNavigator(t, { platform: "macOS" });
+      const page = adPage();
+      page.docs.top.nodes.push({ backend: 30, box: [100, 300, 200, 30], name: "INPUT", attrs: {} });
+      page.trees.top = root(
+        node("button", { name: "Press me", backend: 10 }),
+        node("Iframe", { name: "Ad frame", backend: 55 }),
+        node("textbox", { name: "Name", backend: 30, value: "lba-name" }),
+      );
+      const run = await bootType(t, page, [], { sites: [TOP_SITE, AD_SITE] });
+      await attachFrame(run, "s2", AD_URL);
+      assert.equal((await read(run)).result.page.items[1].name, "Ad frame");
+      if (masked) await maskField(run, 30, "input");
+
+      const response = await act(run, "copy", metaKey("c", { ref: "e2" }));
+
+      if (masked) {
+        assert.deepEqual(response.error, COPY_SECRET);
+        assert.deepEqual(sent(run, FOCUS_NODE), [], "no focus");
+        assert.deepEqual(sent(run, KEY), [], "no key event");
+      } else {
+        assert.equal(response.ok, true, JSON.stringify(response.error));
+        assert.deepEqual(sent(run, FOCUS_NODE).map(({ params }) => params), [{ backendNodeId: 55 }], "the focus moved into the frame");
+        assert.deepEqual(copies(run).map(({ commands }) => commands), [["copy"]]);
+      }
+    });
+  }
 });
 
 // --- The CAPTCHA check after an act (#257; spec 17.4, Hand over and CAPTCHA, item 6; D62).

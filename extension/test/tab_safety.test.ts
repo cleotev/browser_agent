@@ -405,6 +405,31 @@ test("maskNode of a password field stores the mark password, a record keeps it a
   assert.deepEqual(stored(env)[OTHER_TAB].masked[0], { node: 3, later: 1, password: true }, "the other property stays");
 });
 
+// #419 (AM45): the kind `field` of a masked node, which the copy check of a chord reads.
+test("#419 maskNode stores the kind field, a stored record with none or another kind gets it in one write with its mark and its other properties, and a mask of the same kind or with no kind writes nothing", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.maskNode(TAB, { node: 8, extra: 1 }, false, "other");
+  await s.maskNode(TAB, IN_FRAME, true, "input");
+  assert.deepEqual(stored(env)[TAB].masked, [{ node: 8, field: "other" }, { ...IN_FRAME, password: true, field: "input" }]);
+
+  const count = writes(env);
+  await s.maskNode(TAB, { node: 8 }, false, "other");
+  await s.maskNode(TAB, IN_FRAME);
+  await s.maskNode(TAB, IN_FRAME, true, "input");
+  assert.equal(writes(env), count, "a mask of the same kind, or with no kind, writes nothing");
+
+  // A record of a worker before #419 (no field), with a property of a later issue.
+  await env.mods.store.changeSession("tab_safety", () => ({ [OTHER_TAB]: { ...DEFAULT, masked: [{ node: 3, later: 1 }, FIELD] } }));
+  const before = writes(env);
+  await s.maskNode(OTHER_TAB, { node: 3 }, true, "textarea");
+  assert.equal(writes(env), before + 1, "the mark and the kind in one write");
+  assert.deepEqual(stored(env)[OTHER_TAB].masked, [{ node: 3, later: 1, password: true, field: "textarea" }, FIELD], "only that record changes, in its place");
+  await s.maskNode(OTHER_TAB, { node: 3 }, false, "other");
+  assert.equal(writes(env), before + 2, "another kind in one write");
+  assert.deepEqual(stored(env)[OTHER_TAB].masked[0], { node: 3, later: 1, password: true, field: "other" }, "the mark and the other property stay");
+});
+
 test("an entry that returns to the default leaves the key, and the key goes with its last entry", async (t) => {
   const env = await bootSafety(t);
   const s = safety(env);

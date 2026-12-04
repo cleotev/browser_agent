@@ -443,7 +443,7 @@ The US layout rows are derived from USKeyboardLayout.ts of Puppeteer
 (https://github.com/puppeteer/puppeteer), Copyright 2017 Google Inc. The macOS editing
 command map is copied from macEditingCommands.ts of Playwright
 (https://github.com/microsoft/playwright), Copyright 2017 Google Inc., modifications
-copyright (c) Microsoft Corporation, without its clipboard rows. The Apache-2.0 terms
+copyright (c) Microsoft Corporation. The Apache-2.0 terms
 are the ones in the file LICENSE of this repository. Puppeteer has no NOTICE file.
 
 Playwright's NOTICE file:

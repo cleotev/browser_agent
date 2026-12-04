@@ -368,6 +368,30 @@ test("Q6 a clipboard_read view reads <client> wants to read the clipboard on <si
   ]);
 });
 
+// Q7 (#419; spec 17.5, clipboard and the chords, item 4; AM16): the paste chord is the key press of
+// Q4 with the key text of the chord and the reason of clipboard_read.
+test('Q7 a paste chord view reads <client> wants to press Meta+V on "Notes" on <site>., the clipboard reason, Source: built-in rule, and Allow and Decline, and with no name it reads <client> wants to press Meta+V on <site>.', () => {
+  const named = protectedPrompt({ action: "key", key: "Meta+V", name: "Notes", rules: ["clipboard_read"] });
+  assert.deepEqual(shape(named), ["p", "p.path", "ul", "p.help", "div.buttons"]);
+  assert.deepEqual(textsOf(named), [
+    'Claude Code wants to press Meta+V on "Notes" on shop.example.',
+    "/opt/homebrew/bin/claude",
+    "The clipboard can hold data from outside the browser.",
+    "Source: built-in rule",
+    "Allow",
+    "Decline",
+  ]);
+  const bare = protectedPrompt({ action: "key", key: "Meta+V", rules: ["clipboard_read"] });
+  assert.deepEqual(textsOf(bare), [
+    "Claude Code wants to press Meta+V on shop.example.",
+    "/opt/homebrew/bin/claude",
+    "The clipboard can hold data from outside the browser.",
+    "Source: built-in rule",
+    "Allow",
+    "Decline",
+  ]);
+});
+
 test("Q each button of the protected action prompt gives its value one time", () => {
   for (const [text, value] of [["Allow", "allow"], ["Decline", "decline"]]) {
     const { calls, call } = recorder<string>();

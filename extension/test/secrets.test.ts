@@ -417,7 +417,7 @@ test("R7 (1) a key name with password goes only into a password field or a maske
   // A fill of a masked node counts when its record says that it was a password field (item 20, #309),
   // or when its key has "password" (item 20 (2), #312).
   assert.deepEqual(attempts(run), { [SITE]: 2 }, "the fills of a password key count, into the password field and into the masked User name field, and the Username fills do not");
-  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }, { node: 30 }, { node: 32 }]);
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }, { node: 30, field: "input" }, { node: 32, field: "input" }]);
 });
 
 test("type_secret on a node that is no text field, a disabled field, or a read-only one gives the bad_args of type, and with no secret it gives bad_args", async (t) => {
@@ -547,7 +547,7 @@ test("UC33 after a type_secret, read_page and the act items give *** for the fie
   assert.equal(typed.ok, true, JSON.stringify(typed.error));
   assert.equal(typed.result.result.page_changed, true);
   assert.equal(valueOf(typed.result.page.items, "User name"), "***");
-  assert.deepEqual(maskedOf(run), [{ node: 30 }]);
+  assert.deepEqual(maskedOf(run), [{ node: 30, field: "input" }]);
   assert.equal(session(run).tab_safety[TAB].secret_typed, true);
   assert.equal(valueOf(await readItems(run), "User name"), "***");
 
@@ -574,7 +574,7 @@ test("UC33 A9 while a record holds, find and wait_for text read *** for the type
   const notes = await refOf(run, "Notes");
   assert.equal((await typeSecret(run, notes, "Username")).ok, true);
   assert.equal((await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER })).ok, true);
-  assert.deepEqual(maskedOf(run), [{ node: 40 }, { node: 30 }]);
+  assert.deepEqual(maskedOf(run), [{ node: 40, field: "other" }, { node: 30, field: "input" }]);
 
   const items = await readItems(run);
   const texts = items.filter((item) => item.role === "StaticText").map(({ name }) => name);
@@ -609,7 +609,7 @@ test("R7 (3) a field that leaves the tree with no navigation ends the record at 
 
   run.chrome.debugger.failMethod(TREE, "Internal error");
   assert.equal((await call(run, "read_page", {})).ok, false);
-  assert.deepEqual(maskedOf(run), [{ node: 30 }], "a failed read ends nothing");
+  assert.deepEqual(maskedOf(run), [{ node: 30, field: "input" }], "a failed read ends nothing");
   run.trees.top = () => root(node("heading", { name: "Signed in", backend: 90 }));
   assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE, "the mask holds until a read");
 
@@ -626,7 +626,7 @@ test("R7 (3) a masked field of a frame session ends only at a read that holds th
   const ref = await refOf(run, "Frame password");
   assert.deepEqual((await secretSite(run, ref)).result.result, { top_site: SITE, frame_site: SITE });
   assert.equal((await typeSecret(run, ref, "Password")).ok, true);
-  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60, password: true }]);
+  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60, password: true, field: "input" }]);
   assert.equal(valueOf(await readItems(run), "Frame password"), "***");
 
   // The frame now holds another document, and its read fails (a gone session): the read has no
@@ -636,7 +636,7 @@ test("R7 (3) a masked field of a frame session ends only at a read that holds th
     throw chromeFailure(SESSION_GONE_TEXT, "json");
   };
   await readItems(run);
-  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60, password: true }], "a read with no unit of the frame ends nothing");
+  assert.deepEqual(maskedOf(run), [{ frame: "S1", node: 60, password: true, field: "input" }], "a read with no unit of the frame ends nothing");
   assert.deepEqual((await call(run, "screenshot", {})).error, VISIBLE);
 
   run.trees.s1 = next;
@@ -668,7 +668,7 @@ test("R7 (3) a masked field of a same-process frame ends when the document of th
   await sameNavigated(run, "L2");
   const ref = await refOf(run, "Inner password");
   assert.equal((await typeSecret(run, ref, "Password")).ok, true);
-  assert.deepEqual(maskedOf(run), [{ node: 76, password: true }], "a same-process frame is in the top session");
+  assert.deepEqual(maskedOf(run), [{ node: 76, password: true, field: "input" }], "a same-process frame is in the top session");
   assert.equal(valueOf(await readItems(run), "Inner password"), "***");
 
   // Chrome refuses the read of the frame, so the read leaves it out (#164): the top unit of the
@@ -677,7 +677,7 @@ test("R7 (3) a masked field of a same-process frame ends when the document of th
     throw new Error(NO_FRAME_TEXT);
   };
   await readItems(run);
-  assert.deepEqual(maskedOf(run), [{ node: 76, password: true }], "a read that left out the frame ends nothing");
+  assert.deepEqual(maskedOf(run), [{ node: 76, password: true, field: "input" }], "a read that left out the frame ends nothing");
 
   frames.SAME = rootAt(SAME_URL, node("heading", { name: "Welcome", backend: 77 }));
   await sameNavigated(run, "L3");
@@ -740,7 +740,7 @@ for (const [name, teardown] of TEARDOWNS) {
 
     await teardown(run);
     assert.deepEqual(session(run).tab_sets ?? {}, {}, "the teardown emptied the sets");
-    assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "the mark of a password field stays too");
+    assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }], "the mark of a password field stays too");
     await sayHello(run, "hermes");
     await run.mods.store.addTab(CLIENT, TAB); // As tab_add does.
 
@@ -859,7 +859,7 @@ test("#305 UC36 after two password fills, a page script turns the field into typ
   assert.equal(typedText(run), keys, "no key of the third fill");
   assert.equal(run.fields.get(31), "", "the field stays empty");
   assert.deepEqual(attempts(run), { [SITE]: 2 });
-  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "the record keeps the mark of a password field (#309)");
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }], "the record keeps the mark of a password field (#309)");
 });
 
 // --- #309: a masked node counts only when it was a password field (item 20)
@@ -872,14 +872,14 @@ test("#309 UC36 a username fill, a password fill, then a username fill and a pas
   for (let round = 1; round <= 2; round++) {
     const user = await typeSecret(run, await refOf(run, "User name"), "Username", { site: SITE, value: USER });
     assert.equal(user.ok, true, JSON.stringify(user.error));
-    if (round === 2) assert.deepEqual(maskedOf(run)[0], { node: 30 }, "the second user name fill went into a masked node");
+    if (round === 2) assert.deepEqual(maskedOf(run)[0], { node: 30, field: "input" }, "the second user name fill went into a masked node");
     const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
     assert.equal(pass.ok, true, `password fill ${round}: ${JSON.stringify(pass.error)}`);
     assert.deepEqual(attempts(run), { [SITE]: round }, `only the password fills count, round ${round}`);
     if (round === 1) run.fields.set(31, ""); // The sign-in failed, and the page emptied the password field.
   }
   assert.equal(typedText(run), USER + VALUE + USER + VALUE, "each fill typed");
-  assert.deepEqual(maskedOf(run), [{ node: 30 }, { node: 31, password: true }], "the user name field has no mark");
+  assert.deepEqual(maskedOf(run), [{ node: 30, field: "input" }, { node: 31, password: true, field: "input" }], "the user name field has no mark");
 
   const keys = typedText(run);
   assert.deepEqual((await typeSecret(run, await refOf(run, "Password"), "Password")).error, ATTEMPTS, "the limit of D51 still holds");
@@ -902,13 +902,13 @@ test("#309 a masked record with no password mark is no password field: a fill of
   assert.equal(asText.ok, true, JSON.stringify(asText.error));
   assert.equal(run.fields.get(31), VALUE, "the masked node takes the fill");
   assert.equal(attempts(run), undefined, "the old record is of no password field");
-  assert.deepEqual(maskedOf(run), [{ node: 31 }], "a fill of a text field adds no mark");
+  assert.deepEqual(maskedOf(run), [{ node: 31, field: "input" }], "a fill of a text field adds no mark");
 
   // The field holds text now, so a read keeps its record.
   docNode(run, 31).attrs = { type: "password" };
   assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
   assert.deepEqual(attempts(run), { [SITE]: 1 }, "a password field now counts");
-  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "and its record gets the mark");
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }], "and its record gets the mark");
 
   toText(run);
   assert.equal((await typeSecret(run, await refOf(run, "Password"), "PIN")).ok, true);
@@ -937,7 +937,7 @@ test("#309 a marked record that ends during the aim of a fill comes back with th
   assert.equal((await typeSecret(run, ref, "PIN")).ok, true);
   assert.equal(ended, true, "the aim ran");
   assert.deepEqual(attempts(run), { [SITE]: 2 });
-  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }], "the new record has the mark");
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }], "the new record has the mark");
   assert.deepEqual((await typeSecret(run, ref, "PIN")).error, ATTEMPTS, "the next fill after the toggle counts");
 });
 
@@ -966,7 +966,7 @@ test("#312 UC36 a field toggled to type=text before any fill: a Username fill, t
   assert.equal(typedText(run), keys, "no key of the third fill");
   assert.equal(run.fields.get(31), "", "the field stays empty");
   assert.deepEqual(attempts(run), { [SITE]: 2 });
-  assert.deepEqual(maskedOf(run), [{ node: 31 }], "the record has no mark, so the key counted");
+  assert.deepEqual(maskedOf(run), [{ node: 31, field: "input" }], "the record has no mark, so the key counted");
 });
 
 // A read ends the marked record of a toggled field that the page emptied (item 11). A Password fill
@@ -976,7 +976,7 @@ test("#312 UC36 after a read ends the marked record of a toggled field that the 
   const run = await bootSecrets(t);
   assert.equal((await typeSecret(run, await refOf(run, "Password"), "Password")).ok, true);
   assert.deepEqual(attempts(run), { [SITE]: 1 });
-  assert.deepEqual(maskedOf(run), [{ node: 31, password: true }]);
+  assert.deepEqual(maskedOf(run), [{ node: 31, password: true, field: "input" }]);
 
   // The toggle, after a sign-in that failed and emptied the field, and then a read.
   toText(run);
@@ -988,7 +988,7 @@ test("#312 UC36 after a read ends the marked record of a toggled field that the 
   const user = await typeSecret(run, ref, "Username", { site: SITE, value: USER });
   assert.equal(user.ok, true, JSON.stringify(user.error));
   assert.deepEqual(attempts(run), { [SITE]: 1 }, "the Username fill does not count");
-  assert.deepEqual(maskedOf(run), [{ node: 31 }], "the new record has no mark");
+  assert.deepEqual(maskedOf(run), [{ node: 31, field: "input" }], "the new record has no mark");
   const pass = await typeSecret(run, await refOf(run, "Password"), "Password");
   assert.equal(pass.ok, true, JSON.stringify(pass.error));
   assert.deepEqual(attempts(run), { [SITE]: 2 }, "the Password fill counts by its key");
@@ -999,7 +999,7 @@ test("#312 UC36 after a read ends the marked record of a toggled field that the 
   const again = await typeSecret(run, await refOf(run, "Password"), "Username", { site: SITE, value: USER });
   assert.equal(again.ok, true, "a Username refill still types, with no count");
   assert.deepEqual(attempts(run), { [SITE]: 2 });
-  assert.deepEqual(maskedOf(run), [{ node: 31 }]);
+  assert.deepEqual(maskedOf(run), [{ node: 31, field: "input" }]);
 });
 
 // --- #305: the cover of covered and the name of a prompt pass through the mask (item 19 (2))
@@ -1043,7 +1043,7 @@ test("#305 a click whose target is covered by a node in a masked field gives cov
   run.fields.set(40, "");
   assert.equal((await typeSecret(run, await refOf(run, "Notes"), "Username")).ok, true);
   assert.equal(run.fields.get(40), VALUE);
-  assert.deepEqual(maskedOf(run), [{ node: 40 }]);
+  assert.deepEqual(maskedOf(run), [{ node: 40, field: "other" }]);
 
   const covered = await click(run, await refOf(run, "Go"));
   assert.equal(covered.error.code, "covered");

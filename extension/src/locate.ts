@@ -20,7 +20,7 @@ export const WHEEL_PAUSE_MS = 50; // So the scroll of a wheel step or of the fal
 const MAX_FRAME_DEPTH = 10; // Frames in frames, as a guard against a loop.
 // The Chrome role of an <iframe> node in the AX tree (the Chrome 156 capture of
 // test/fixtures/ax_contenteditable.json).
-const IFRAME_ROLE = "Iframe";
+export const IFRAME_ROLE = "Iframe";
 // The message of a backend node id with no node, not of a gone frame session.
 const STALE_NODE = staleRefError().message;
 

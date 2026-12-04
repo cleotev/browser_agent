@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -75,7 +74,6 @@ var actVariants = variantTable{
 			choices:  []choice{{groups: refOrPoint.groups}}, // None targets the focused node.
 			required: []string{"key"},
 			optional: []string{"modifiers"},
-			rule:     clipboardChord,
 			takes:    "tab_id, key, and optional ref or point (only one), modifiers, and quiet_ms",
 		},
 		{
@@ -239,21 +237,6 @@ func (vt *variantTable) check(values map[string]json.RawMessage, row *variantRow
 func textNotEmpty(values map[string]json.RawMessage, fix string) *proto.Error {
 	if s, _ := jsonString(bytes.TrimSpace(values["text"])); s == "" {
 		return new(fieldRefusal("type needs text that is not empty", fix))
-	}
-	return nil
-}
-
-// clipboardChord refuses Meta with c, x, or v, in any case and with any other
-// modifier (spec 17.3, field rule 5). The tool clipboard (#416) does not cover the
-// chords: #419 moves them into MAC_COMMANDS and drops this refusal (spec 17.5,
-// clipboard and the chords, item 4). The text names no milestone (spec 17.4,
-// Secrets, item 13).
-func clipboardChord(values map[string]json.RawMessage, _ string) *proto.Error {
-	key, _ := jsonString(bytes.TrimSpace(values["key"]))
-	var modifiers []string
-	_ = json.Unmarshal(values["modifiers"], &modifiers) // Absent leaves it empty.
-	if slices.Contains(modifiers, "Meta") && slices.Contains([]string{"c", "x", "v"}, strings.ToLower(key)) {
-		return new(fieldRefusal("LBA has no clipboard.", "Do not copy or paste. Use act with action type, or type_secret for a secret."))
 	}
 	return nil
 }

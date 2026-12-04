@@ -218,19 +218,26 @@ export async function isSticky(tabId: number, key: NodeKey): Promise<boolean> {
   return (await safetyOf(tabId)).sticky.some((stored) => sameKey(stored, key));
 }
 
+// The kind of a masked node (#419, AM45; store.ts, MaskedNode).
+export type FieldKind = NonNullable<MaskedNode["field"]>;
+
 // The record of a type_secret (#259). `password` says that the node is an <input type="password">
 // now, or that the record that the fill read had the mark (#309): a new record gets the mark, a
 // stored record with none gets it, and a record keeps it once it has it, so a show-password toggle
-// cannot take it away. Each other property of a stored record stays.
-export function maskNode(tabId: number, key: NodeKey, password = false): Promise<void> {
+// cannot take it away. `field` is the kind of the node at this type_secret (#419): a new record
+// gets it, and a stored record gets it when it has none or another kind. Both changes of a stored
+// record go in one write, and each other property of it stays. A call with no `field` writes none.
+export function maskNode(tabId: number, key: NodeKey, password = false, field?: FieldKind): Promise<void> {
+  const patch: Pick<MaskedNode, "password" | "field"> = {
+    ...(password ? { password: true } : {}),
+    ...(field === undefined ? {} : { field }),
+  };
   return changeTab(tabId, (entry) => {
     const at = entry.masked.findIndex((stored) => sameKey(stored, key));
-    if (at === -1) {
-      const record: MaskedNode = password ? { ...keyOf(key), password: true } : keyOf(key);
-      return { ...entry, masked: [...entry.masked, record] };
-    }
-    if (!password || entry.masked[at].password === true) return entry;
-    return { ...entry, masked: entry.masked.with(at, { ...entry.masked[at], password: true }) };
+    if (at === -1) return { ...entry, masked: [...entry.masked, { ...keyOf(key), ...patch }] };
+    const stored = entry.masked[at];
+    if ((!password || stored.password === true) && (field === undefined || stored.field === field)) return entry;
+    return { ...entry, masked: entry.masked.with(at, { ...stored, ...patch }) };
   });
 }
 
