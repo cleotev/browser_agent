@@ -1169,13 +1169,15 @@ Contradiction C1, question Q11 (research). Decisions D18, D31, and AM5. Owners #
 
 1. Open the page, `link` the tab, and a mark. No command of the part turns `Runtime` on.
 2. Four evaluations, each with a deadline of 15 s: `document.title`; a promise that resolves to `lba-j10-late` after 100 ms; `throw new Error("LBA-THROW-1")`; and last `while (true) {}` with `timeout: 1000` (a renderer that ignores the timeout hangs, so it goes last). Each reply, its `exceptionDetails`, and its time.
-3. 500 ms, then each `Runtime` event of the tab since the mark, on each session.
+3. `document.title` once more, with `timeout: 10000`: it shows whether the page still answers after the time limit of the loop.
+4. 500 ms, then each `Runtime` event of the tab since the mark, on each session.
+5. The measure of the fallback: `Runtime.enable`, the loop `while (true) {}` with `timeout: 1000` again, then `Runtime.disable`. It comes after step 4, so its events do not count there.
 
 **Pass.** Each call answers with no enable. The title comes back, and the promise gives its value after 100 ms or more. The throw and the time limit give `exceptionDetails`. No `Runtime` event comes.
 
-**Fallback (D18).** `Runtime.enable` and `Runtime.disable` inside the call, as the old 18.1 row says. The defect tells #406 and #416.
+**Fallback (D18).** `Runtime.enable` and `Runtime.disable` inside the call, as the old 18.1 row says. The defect tells #406 and #416. `fallback_loop` is its measure for the time limit.
 
-Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or error, ms>; throw=<exceptionDetails text, ms>; loop=<exceptionDetails text or no reply, ms>; runtime_events=<Runtime events on each session of the tab: method:count, or none>
+Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or error, ms>; throw=<exceptionDetails text, ms>; loop=<exceptionDetails text or no reply, ms>; after_loop=<value or error, ms>; runtime_events=<Runtime events on each session of the tab: method:count, or none>; fallback_loop=<the loop inside Runtime.enable and Runtime.disable: exceptionDetails text or no reply, ms, and the two replies>
 
 ```js snippet=j10
 (() => {
@@ -1184,7 +1186,7 @@ Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or er
   const valueText = (o) => (o.kind === "resolved" ? `${JSON.stringify(o.value)}, ${o.ms} ms` : `${o.text}, ${o.ms} ms`);
   inv4.row("J10", {
     main: async () => {
-      const record = inv4.blank(["title", "promise", "throw", "loop", "runtime_events"]);
+      const record = inv4.blank(["title", "promise", "throw", "loop", "after_loop", "runtime_events", "fallback_loop"]);
       const fails = [];
       const detail = {};
       let L = null;
@@ -1198,12 +1200,19 @@ Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or er
         const promise = await run('new Promise((done) => setTimeout(() => done("lba-j10-late"), 100))', 10000);
         const thrown = await run('throw new Error("LBA-THROW-1")', 10000);
         const loop = await run("while (true) {}", 1000);
+        const after = await run("document.title", 10000);
         await inv4.sleep(500);
         record.title = valueText(title);
         record.promise = valueText(promise);
         record.throw = `${thrown.text}, ${thrown.ms} ms`;
         record.loop = `${loop.text}, ${loop.ms} ms`;
+        record.after_loop = valueText(after);
         record.runtime_events = inv4.counts(inv4.pick({ tab: tabId, prefix: "Runtime.", from: m }));
+        // The measure of the fallback (D18), after the count above.
+        const on = await inv4.raw(L.t, "Runtime.enable", {}, 5000);
+        const loopOn = await run("while (true) {}", 1000);
+        const off = await inv4.raw(L.t, "Runtime.disable", {}, 5000);
+        record.fallback_loop = `${loopOn.text}, ${loopOn.ms} ms, Runtime.enable ${inv4.replyText(on)}, Runtime.disable ${inv4.replyText(off)}`;
 
         for (const [name, o] of [["title", title], ["promise", promise]]) {
           if (o.kind !== "resolved") fails.push(`C1: Runtime.evaluate with no enable gave ${o.text} for the ${name}`);
@@ -1212,7 +1221,9 @@ Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or er
         if (title.kind === "resolved" && title.value !== "LBA m4 script") fails.push(`C1: the title came back as ${JSON.stringify(title.value)}`);
         if (promise.kind === "resolved" && (promise.value !== "lba-j10-late" || promise.ms < 100)) fails.push(`C1: the promise gave ${JSON.stringify(promise.value)} after ${promise.ms} ms`);
         if (thrown.kind !== "rejected" || !thrown.text.includes("LBA-THROW-1")) fails.push(`C1: the throw gave no exceptionDetails with LBA-THROW-1: ${thrown.text}`);
-        if (loop.kind !== "rejected") fails.push(`D18: the timeout of 1000 ms did not stop the loop: ${loop.text}`);
+        if (loop.kind === "pending") fails.push(`D18: the timeout of 1000 ms did not stop the loop: ${loop.text}`);
+        else if (loop.kind !== "rejected") fails.push(`D18: the timeout of 1000 ms gave ${loop.text} after ${loop.ms} ms, not exceptionDetails`);
+        if (after.kind !== "resolved") fails.push(`D18: after the loop the page gave ${after.text} for the title`);
         if (record.runtime_events !== "none") fails.push(`C1: Runtime.evaluate with no enable sent ${record.runtime_events}`);
         return inv4.done("J10", record, fails, detail);
       } finally {
