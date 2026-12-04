@@ -631,8 +631,12 @@ func (v *rowCheck) check(c *CheckStep) error {
 				forms++
 			}
 		}
-		if forms != 1 {
+		switch {
+		case forms != 1:
 			return errors.New("ax needs one of contains, lacks, and absent: true, and only one")
+		case k.Absent && k.In == "chrome":
+			// The first row of each read, the application, is in the scope chrome.
+			return errors.New("ax absent: true takes no in: chrome, which each read has")
 		}
 	case ckNoText:
 		k := c.NoText
