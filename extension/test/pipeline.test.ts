@@ -294,6 +294,7 @@ const TOP_ARGS: Record<string, object> = {
   find: { query: "a" },
   wait_for: { until: "text", value: "a" },
   record_gif: { op: "start" }, // D12: a stop is not gated.
+  eval_js: { script: "document.title" },
 };
 
 // UC12 in the extension: a tool issue that adds its name to TOP_TOOLS gets this case with no
@@ -305,6 +306,8 @@ test("AM55 each tool of TOP_TOOLS on a tab whose top site is in the block list o
   const { TOP_TOOLS } = env.mods.site;
   const handled: any[] = [];
   const sent = commands(env.chrome).length;
+  // UC12 needs Page scripts on, because script_off comes in the step stop, before the step block (#406).
+  env.chrome.storage.session.data.page_scripts = true;
 
   for (const tool of TOP_TOOLS) {
     // Also in place of the handler of a P1 tool that worker.ts registers.

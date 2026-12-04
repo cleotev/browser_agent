@@ -19,14 +19,17 @@ import {
   NO_GROUP,
   openEntry,
   openPanel,
+  PAGE_SCRIPTS_OFF,
+  PAGE_SCRIPTS_ON,
   panelWith,
   readFixture,
+  recordedPage,
   request,
   responseTo,
   restart,
   tick,
 } from "./fake_chrome.ts";
-import { allTags, type FakeDocument, type FakeElement, find, findAll, textsOf } from "./fake_dom.ts";
+import { allTags, type FakeDocument, type FakeElement, find, findAll, shape, textsOf } from "./fake_dom.ts";
 import { FIXTURES_DIR, readJson } from "./support.ts";
 
 const OTHER_CLIENT = "777";
@@ -97,11 +100,11 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("A4 renders no client with the M2.1 line and the stop area as A1", async (t) => {
-  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(await shown(t, {}), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("renders client connected", async (t) => {
@@ -122,6 +125,7 @@ test("renders client connected", async (t) => {
     "2",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     "09:07:03",
     "hermes",
     "navigate",
@@ -146,6 +150,7 @@ test("renders not recorded for a null label", async (t) => {
     "0",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
 });
@@ -170,6 +175,7 @@ test("D20 each agent tab with no group renders a Popup row with its host after T
     "127.0.0.1:8765",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
   const block = findAll(doc.body, "dl").find((dl) => find(dl, "dt", "Popup") !== undefined)!;
@@ -204,6 +210,7 @@ test("#227 the last tab that left the group of a client renders one Note row aft
     "Tab 15 left the group: no agent call opened it.",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
   const block = clientBlocks(doc.body).find((dl) => find(dl, "dt", "Note") !== undefined)!;
@@ -222,6 +229,7 @@ test("renders client gone", async (t) => {
     "hermes (exited)",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     "09:07:03",
     "hermes",
     "navigate",
@@ -238,6 +246,7 @@ test("a gone client with a set shows with no call", async (t) => {
     "hermes (exited)",
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
 });
@@ -387,6 +396,76 @@ test("X2 X3 each listening tab of a client renders one Network row with Tab <id>
   assert.deepEqual(textsOf(rowOf(hermes(), "Recording")), ["Recording", recordingRow(12, "3 frames")], "the row Recording stays");
 });
 
+// Board W of #406 (spec 17.5, Copy, item 1; plan 8.2): the block "Page scripts" after the block
+// Categories, in the form of the block Sites: a title, one line with the state and one button, and
+// the help. W1 is off (no page_scripts, or false), and W2 is on.
+
+// The section of the block whose h2 is title: Page scripts here, and Sites below.
+function blockTitled(doc: FakeDocument, title: string) {
+  return findAll(doc.body, "section").find((section) => find(section, "h2", title) !== undefined)!;
+}
+
+// The shape of the block in both states: section.block > h2, div.line > (span, button), p.help.
+function assertPageScripts(doc: FakeDocument, on: boolean) {
+  const texts = on ? PAGE_SCRIPTS_ON : PAGE_SCRIPTS_OFF;
+  const block = blockTitled(doc, "Page scripts");
+  assert.equal(block.className, "block");
+  assert.deepEqual(shape(block), ["h2", "div.line", "p.help"]);
+  assert.deepEqual(textsOf(block), texts);
+  const line = findAll(block, "div").find(({ className }) => className === "line")!;
+  assert.deepEqual(shape(line), ["span", "button"]);
+  assert.deepEqual(textsOf(line), texts.slice(1, 3));
+  const buttons = findAll(block, "button");
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].textContent, texts[2]);
+  assert.equal(buttons[0].getAttribute("aria-label"), `${texts[2]} page scripts`);
+}
+
+test("W1 with no page_scripts the block Page scripts comes after Categories and before the stop area, in a section with the class block, with the line Page scripts · off in a div with the class line, the button Turn on with aria-label Turn on page scripts, and the help in a p with the class help", async (t) => {
+  const { doc } = await panelWith(t, { clients: HERMES });
+  assertPageScripts(doc, false);
+  const texts = textsOf(doc.body);
+  assert.deepEqual(texts.slice(-ASK_CATEGORIES.length - PAGE_SCRIPTS_OFF.length - A1.length), [...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
+  assert.ok(texts.indexOf("Page scripts") > texts.indexOf("/bin/hermes"), "after the client block");
+  assert.equal(find(stopArea(doc), "h2", "Page scripts"), undefined, "outside the stop area");
+});
+
+test("W2 with page_scripts true the line reads Page scripts · on and the button Turn off has aria-label Turn off page scripts, with the same help, and page_scripts false reads W1", async (t) => {
+  const { chrome, doc } = await panelWith(t, { page_scripts: true });
+  assertPageScripts(doc, true);
+  assert.deepEqual(textsOf(doc.body).slice(-PAGE_SCRIPTS_ON.length - A1.length), [...PAGE_SCRIPTS_ON, ...A1]);
+
+  await chrome.storage.session.set({ page_scripts: false });
+  await flush();
+  assertPageScripts(doc, false);
+
+  await chrome.storage.session.set({ page_scripts: true });
+  await flush();
+  assertPageScripts(doc, true);
+  await chrome.storage.session.remove("page_scripts");
+  await flush();
+  assertPageScripts(doc, false);
+});
+
+test("the press of Turn on sends {type: page_scripts, on: true}, and the press of Turn off sends on: false, and the panel writes no storage", async (t) => {
+  const page = recordedPage(t, {});
+  const doc = await openPanel(page);
+  const writes = page.chrome.storage.session.writes;
+  find(blockTitled(doc, "Page scripts"), "button", "Turn on")!.click();
+  await flush();
+  assert.deepEqual(page.sent, [{ type: "page_scripts", on: true }]);
+  assert.equal(page.chrome.storage.session.writes, writes, "the panel writes no storage");
+  assertPageScripts(doc, false);
+
+  // The worker owns the state: W2 comes with its write.
+  await page.chrome.storage.session.set({ page_scripts: true });
+  await flush();
+  find(blockTitled(doc, "Page scripts"), "button", "Turn off")!.click();
+  await flush();
+  assert.deepEqual(page.sent, [{ type: "page_scripts", on: true }, { type: "page_scripts", on: false }]);
+  assertPageScripts(doc, true);
+});
+
 test("#223 an exited client renders no Dialog open row, and a live client renders its own", async (t) => {
   const { doc } = await panelWith(t, {
     clients: { ...HERMES, [OTHER_CLIENT]: client("codex", "/bin/codex") },
@@ -421,6 +500,7 @@ test("a gone client with no set and no call does not render", async (t) => {
     ...NO_CLIENT,
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
 });
@@ -453,6 +533,7 @@ test("renders the bind prompt", async (t) => {
     ...NO_CLIENT,
     ...NO_SITES,
     ...ASK_CATEGORIES,
+    ...PAGE_SCRIPTS_OFF,
     ...A1,
   ]);
 });
@@ -673,12 +754,12 @@ for (const [name, session, next] of PROMPT_STATES) {
 
 test("a prompt for another window does not render", async (t) => {
   const prompts = { browser: panelPrompt({ panel_window_id: OTHER_WINDOW }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("a window surface prompt renders in no panel", async (t) => {
   const prompts = { browser: panelPrompt({ surface: "window", panel_window_id: undefined }) };
-  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(await shown(t, { prompts }), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("a title with img markup renders as text", async (t) => {
@@ -725,7 +806,7 @@ test("a title with img markup renders as text", async (t) => {
 
 test("the panel repaints on a storage change", async (t) => {
   const { chrome, doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 
   await chrome.storage.session.set({ clients: HERMES });
   await flush();
@@ -785,7 +866,7 @@ test("a burst of changes ends on the final state", async (t) => {
   const second = chrome.storage.session.set({ gone: [CLIENT], tab_sets: { [CLIENT]: [12] } });
   await Promise.all([first, second]);
   await flush();
-  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, "Client", "hermes (exited)", ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("the panel holds a port that names its window", async (t) => {
@@ -884,7 +965,7 @@ test("UC42 an act click call shows as act click in the panel, with no args", asy
 test("the panel entry boots on document", async (t) => {
   const env = bootPage(t, fakeChrome());
   const { doc } = await openEntry(t, env, "panel");
-  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(textsOf(doc.body), [...B5, ...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("T1 a navigate call shows in the panel as running, then ok", async (t) => {
@@ -964,7 +1045,7 @@ test("A3 with no key shows Shortcut: none and the warning", async (t) => {
 
 test("A4 the Stop button shows also with no client", async (t) => {
   const { doc } = await panelWith(t, {});
-  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - NO_SITES.length - ASK_CATEGORIES.length - A1.length), [...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...A1]);
+  assert.deepEqual(textsOf(doc.body).slice(-NO_CLIENT.length - NO_SITES.length - ASK_CATEGORIES.length - PAGE_SCRIPTS_OFF.length - A1.length), [...NO_CLIENT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
   assert.ok(classed(stopArea(doc), "button", "stop"));
 });
 
@@ -1173,10 +1254,6 @@ test("#225 a live client stays, also as the oldest start and with an exited clie
 
 // --- The block "Sites" (#252; spec 17.4, Site permission, item 7; plan section 6, board U)
 
-function sitesBlock(doc: FakeDocument) {
-  return findAll(doc.body, "section").find((section) => find(section, "h2", "Sites") !== undefined)!;
-}
-
 function sitesPanel(t: TestContext, always: string[], session: string[], extra: object = {}) {
   const chrome = fakeChrome({ storage: { local: { site_always: always }, session: { site_session: session, ...extra } } });
   return openPanel(bootPage(t, chrome)).then((doc) => ({ chrome, doc }));
@@ -1185,7 +1262,7 @@ function sitesPanel(t: TestContext, always: string[], session: string[], extra: 
 test("U1 the block Sites lists always first, then this session, each by name, after the client blocks, with a labeled Remove on each line", async (t) => {
   const { doc } = await sitesPanel(t, ["shop.example", "example.com"], ["localhost:8765", "127.0.0.1:8765"], { clients: HERMES });
 
-  assert.deepEqual(textsOf(sitesBlock(doc)), [
+  assert.deepEqual(textsOf(blockTitled(doc, "Sites")), [
     "Sites",
     "example.com · always",
     "Remove",
@@ -1198,7 +1275,7 @@ test("U1 the block Sites lists always first, then this session, each by name, af
   ]);
   const texts = textsOf(doc.body);
   assert.ok(texts.indexOf("Sites") > texts.indexOf("/bin/hermes"), "after the client block");
-  assert.deepEqual(findAll(sitesBlock(doc), "button").map((button) => button.getAttribute("aria-label")), [
+  assert.deepEqual(findAll(blockTitled(doc, "Sites"), "button").map((button) => button.getAttribute("aria-label")), [
     "Remove example.com",
     "Remove shop.example",
     "Remove 127.0.0.1:8765",
@@ -1208,7 +1285,7 @@ test("U1 the block Sites lists always first, then this session, each by name, af
 
 test("U2 with no saved site the block Sites says No saved site., also with no client", async (t) => {
   const { doc } = await sitesPanel(t, [], []);
-  assert.deepEqual(textsOf(sitesBlock(doc)), ["Sites", "No saved site."]);
+  assert.deepEqual(textsOf(blockTitled(doc, "Sites")), ["Sites", "No saved site."]);
 });
 
 test("a press of Remove sends remove_site with the site of its line, and the panel writes no storage", async (t) => {
@@ -1217,7 +1294,7 @@ test("a press of Remove sends remove_site with the site of its line, and the pan
   chrome.runtime.onMessage.addListener((message: unknown) => sent.push(message));
   const writes = [chrome.storage.local.writes, chrome.storage.session.writes];
 
-  for (const button of findAll(sitesBlock(doc), "button")) button.click();
+  for (const button of findAll(blockTitled(doc, "Sites"), "button")) button.click();
   await flush();
 
   assert.deepEqual(sent, [
@@ -1232,11 +1309,11 @@ test("the block Sites paints again when site_always of the local area or site_se
 
   await chrome.storage.local.set({ site_always: ["a.example", "example.com"] });
   await flush();
-  assert.deepEqual(textsOf(sitesBlock(doc)).filter((text) => text !== "Remove"), ["Sites", "a.example · always", "example.com · always"]);
+  assert.deepEqual(textsOf(blockTitled(doc, "Sites")).filter((text) => text !== "Remove"), ["Sites", "a.example · always", "example.com · always"]);
 
   await chrome.storage.session.set({ site_session: ["b.example"] });
   await flush();
-  assert.deepEqual(textsOf(sitesBlock(doc)).filter((text) => text !== "Remove"), [
+  assert.deepEqual(textsOf(blockTitled(doc, "Sites")).filter((text) => text !== "Remove"), [
     "Sites",
     "a.example · always",
     "example.com · always",
@@ -1246,5 +1323,5 @@ test("the block Sites paints again when site_always of the local area or site_se
   await chrome.storage.local.remove("site_always");
   await chrome.storage.session.remove("site_session");
   await flush();
-  assert.deepEqual(textsOf(sitesBlock(doc)), ["Sites", "No saved site."]);
+  assert.deepEqual(textsOf(blockTitled(doc, "Sites")), ["Sites", "No saved site."]);
 });

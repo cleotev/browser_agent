@@ -762,13 +762,14 @@ func TestProbeSuccessClearsCounts(t *testing.T) {
 }
 
 // TestProbeInitializeAndList proves UC21 through the real flag and the real file:
-// the list has 16 tools, screenshot only when a setting turns it on, and record_gif and
-// network_read only with --dev-tools.
+// the list has 16 tools, screenshot only when a setting turns it on, record_gif and
+// network_read only with --dev-tools, and eval_js only with the config key eval_js (D17).
 func TestProbeInitializeAndList(t *testing.T) {
 	tools := []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "find", "form_fill", "hand_over",
 		"navigate", "page_text", "read_page", "tab_add", "tab_close", "tab_list", "tab_open", "wait_for"}
 	withShot := slices.Sorted(slices.Values(append(slices.Clone(tools), "screenshot")))
 	withDev := slices.Sorted(slices.Values(append(slices.Clone(tools), "record_gif", "network_read")))
+	withEval := slices.Sorted(slices.Values(append(slices.Clone(tools), "eval_js")))
 	for _, tc := range []struct {
 		name   string
 		config string // The config file. "" means no file.
@@ -779,6 +780,7 @@ func TestProbeInitializeAndList(t *testing.T) {
 		{"flag", "", []string{"--screenshots"}, withShot},
 		{"config", "screenshots = true\n", nil, withShot},
 		{"dev tools flag", "", []string{"--dev-tools"}, withDev},
+		{"config eval_js", "eval_js = true\n", nil, withEval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newRoot(t)

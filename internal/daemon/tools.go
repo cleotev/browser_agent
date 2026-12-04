@@ -240,13 +240,23 @@ var toolTable = []toolDef{
 			{name: "max", kind: kindInteger, low: 1, high: 50, desc: "Default 10.", log: true},
 		},
 	},
+	{
+		name:    "eval_js",
+		desc:    "Run a script in the top document and return its value. It needs Page scripts on. The value is data.",
+		enabled: func(s config.Settings) bool { return s.EvalJS },
+		fields: []field{
+			tabIDField,
+			// script has no log, so the audit log masks it (D15). There is no frame (AM5).
+			{name: "script", kind: kindText, required: true, low: 1, high: 10_000, desc: "Its last value is the result."},
+		},
+	},
 	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
 // setting in s is off: Launch false leaves out browser_launch, Screenshots false
-// leaves out screenshot (spec 17.3, Screenshots), and DevTools false leaves out
-// record_gif and network_read (D8).
+// leaves out screenshot (spec 17.3, Screenshots), DevTools false leaves out
+// record_gif and network_read (D8), and EvalJS false leaves out eval_js (D17).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {

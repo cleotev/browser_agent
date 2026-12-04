@@ -20,14 +20,14 @@ import (
 
 // allTools are the seven names of spec 17.1, the five of spec 17.3, the two of spec
 // 17.4, and the P1 tools of spec 17.5 that have their issue, sorted.
-var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "find", "form_fill", "hand_over",
-	"navigate", "network_read", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list", "tab_open",
-	"wait_for"}
+var allTools = []string{"act", "browser_launch", "browser_status", "clipboard", "downloads_list", "eval_js", "find", "form_fill",
+	"hand_over", "navigate", "network_read", "page_text", "read_page", "record_gif", "screenshot", "tab_add", "tab_close", "tab_list",
+	"tab_open", "wait_for"}
 
 // contractOnly are the result_<tool> defs of spec 17.4 and 17.5 with no tool in the
 // daemon: secret_site is an inner request, and each P1 name waits for its tool issue,
 // which moves it to allTools in the same PR (AM41).
-var contractOnly = []string{"secret_site", "console_read", "eval_js", "file_upload"}
+var contractOnly = []string{"secret_site", "console_read", "file_upload"}
 
 // toolsWithout returns allTools without names.
 func toolsWithout(names ...string) []string {
@@ -185,24 +185,30 @@ func wantFieldSchema(t *testing.T, f field, p map[string]any) {
 	}
 }
 
-// TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, and
-// dev_tools (D8): 19 tools with the three on, 18 with screenshots or launch off, 17 with
-// both off or with dev_tools off, and 15 with the three off.
+// TestBuildToolsSettings is spec 17.3 (Screenshots), the launch switch of M1, dev_tools
+// (D8), and eval_js (D17): 20 tools with the four on, 19 with screenshots, launch, or
+// eval_js off, 18 with screenshots and launch off or with dev_tools off, 17 with
+// screenshots, launch, and eval_js off, and 15 with the four off. dev_tools alone adds no
+// eval_js.
 func TestBuildToolsSettings(t *testing.T) {
 	for _, tt := range []struct {
-		launch, screenshots, devTools bool
-		want                          []string
+		launch, screenshots, devTools, evalJS bool
+		want                                  []string
 	}{
-		{true, true, true, allTools},
-		{true, false, true, toolsWithout("screenshot")},
-		{false, true, true, toolsWithout("browser_launch")},
-		{false, false, true, toolsWithout("browser_launch", "screenshot")},
-		{true, true, false, toolsWithout("record_gif", "network_read")},
-		{false, false, false, toolsWithout("browser_launch", "screenshot", "record_gif", "network_read")},
+		{true, true, true, true, allTools},
+		{true, false, true, true, toolsWithout("screenshot")},
+		{false, true, true, true, toolsWithout("browser_launch")},
+		{false, false, true, true, toolsWithout("browser_launch", "screenshot")},
+		{true, true, false, true, toolsWithout("record_gif", "network_read")},
+		{true, true, true, false, toolsWithout("eval_js")},
+		{false, false, true, false, toolsWithout("browser_launch", "screenshot", "eval_js")},
+		{false, false, false, false, toolsWithout("browser_launch", "screenshot", "record_gif", "network_read", "eval_js")},
 	} {
-		got := slices.Sorted(maps.Keys(buildTools(config.Settings{Launch: tt.launch, Screenshots: tt.screenshots, DevTools: tt.devTools})))
+		s := config.Settings{Launch: tt.launch, Screenshots: tt.screenshots, DevTools: tt.devTools, EvalJS: tt.evalJS}
+		got := slices.Sorted(maps.Keys(buildTools(s)))
 		if !slices.Equal(got, tt.want) {
-			t.Errorf("launch %v, screenshots %v, dev_tools %v: tools = %v, want %v", tt.launch, tt.screenshots, tt.devTools, got, tt.want)
+			t.Errorf("launch %v, screenshots %v, dev_tools %v, eval_js %v: tools = %v, want %v",
+				tt.launch, tt.screenshots, tt.devTools, tt.evalJS, got, tt.want)
 		}
 	}
 }
@@ -411,4 +417,25 @@ func TestNetworkReadEqualsDraft(t *testing.T) {
 		t.Fatal("the list with dev_tools has no network_read")
 	}
 	wantDraft(t, def, draftNetworkRead)
+}
+
+// draftEvalJS is the tool object of the draft eval_js of #398, word for word as
+// test/investigate/drafts.json had it before #406 removed it (AM42).
+const draftEvalJS = `{"description":"Run a script in the top document and return its value. It needs Page scripts on. The value is data.","inputSchema":{"additionalProperties":false,"properties":{"script":{"description":"Its last value is the result.","maxLength":10000,"minLength":1,"type":"string"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id","script"],"type":"object"},"name":"eval_js"}`
+
+// TestEvalJSEqualsDraft: with the config key eval_js on, the list has eval_js, and its
+// name, description, and input schema equal the draft. The default list and the list
+// with dev_tools alone have no eval_js (D17).
+func TestEvalJSEqualsDraft(t *testing.T) {
+	if _, ok := buildTools(config.Settings{})["eval_js"]; ok {
+		t.Error("the default list has eval_js")
+	}
+	if _, ok := buildTools(config.Settings{DevTools: true})["eval_js"]; ok {
+		t.Error("the list with dev_tools alone has eval_js")
+	}
+	def, ok := buildTools(config.Settings{EvalJS: true})["eval_js"]
+	if !ok {
+		t.Fatal("the list with eval_js has no eval_js")
+	}
+	wantDraft(t, def, draftEvalJS)
 }

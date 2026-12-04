@@ -21,12 +21,13 @@ import {
 } from "../dispatch.js";
 import { dialogOf } from "../dialog.js";
 import { findKept, grantOf } from "../grants.js";
+import { scriptOffError } from "../page_scripts.js";
 import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
 import { siteKey } from "../site_key.js";
-import { getTabs, isStopped } from "../store.js";
+import { getTabs, isStopped, pageScriptsOn } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
 import type { TargetNode } from "../target.js";
@@ -80,8 +81,13 @@ async function owner({ call, tabId }: CheckContext): Promise<Verdict> {
   return { error: unknownTabError(tabId) };
 }
 
+// Stop first, so a stopped agent gives stopped. Page scripts come in this step, before the steps
+// block and site, so a refused eval_js opens no prompt and sends no command (spec 17.5, Rules for
+// each P1 tool, item 4; AM9).
 async function stop({ call }: CheckContext): Promise<Verdict> {
-  return !STOP_FREE.includes(call.tool) && (await isStopped()) ? { error: stoppedError() } : null;
+  if (!STOP_FREE.includes(call.tool) && (await isStopped())) return { error: stoppedError() };
+  if (call.tool === "eval_js" && !(await pageScriptsOn())) return { error: scriptOffError() };
+  return null;
 }
 
 async function dialog({ call, tabId, met }: CheckContext): Promise<Verdict> {
