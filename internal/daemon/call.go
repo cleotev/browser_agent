@@ -265,11 +265,12 @@ func (d *Daemon) roundTrip(ctx context.Context, l *link, id string, m sealed, re
 // nothing.
 func (d *Daemon) forwardCancel(l *link, id string) {
 	e, err := proto.NewControl(newID(), proto.ControlCancel, proto.CancelArgs{ID: id})
-	var m sealed
-	if err == nil {
-		m, err = d.seal(e)
+	if err != nil {
+		d.logf("link %d: cancel: %v", l.seq, err)
+		return
 	}
-	if err != nil { // A short control always encodes, so this does not happen.
+	m, err := d.seal(e)
+	if err != nil {
 		d.logf("link %d: cancel: %v", l.seq, err)
 		return
 	}

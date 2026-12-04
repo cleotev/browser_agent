@@ -60,8 +60,9 @@ export function buttonsDown(tabId: number): MouseButton[] {
   return [...(pointers.get(tabId)?.down ?? [])];
 }
 
-// The drag state: dragTo sets it from its press to its end, so that Stop also cancels
-// the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
+// The drag state: dragTo sets it from its press to its end, so that Stop and a cancel of
+// the client also cancel the drag (spec 17.3, Stop, item 2, D16; spec 17.5, Cancel of a
+// call). A reset clears it.
 function setDragging(tabId: number, dragging: boolean): void {
   const pointer = dragging ? pointerOf(tabId) : pointers.get(tabId);
   if (pointer !== undefined) pointer.dragging = dragging;
@@ -155,8 +156,7 @@ export function mouseEvent(session: CdpSession, tabId: number, params: object): 
 // button that is down, at the last point, then Input.cancelDragging during a drag. The
 // buttons count as up from this turn, and the abort of Stop or the end of the cancel that
 // follows ends the call, so a handler that runs on sends no second release. No call owns
-// these sends, so they do not go through mouseEvent. Stop releases each tab (releaseAll),
-// and a cancel of the client the tab of its call (spec 17.5, Cancel of a call).
+// these sends, so they do not go through mouseEvent.
 export function releaseTab(tabId: number, send: RawSend): Promise<void>[] {
   const pointer = pointers.get(tabId);
   if (pointer === undefined) return [];
@@ -281,8 +281,8 @@ export async function clickAt(
 
 // A drag (spec 17.3, Drag, D15, and the I7 record): the path to `from`, a press of the
 // left button, DRAG_STEPS moves to `to` with the button down, and the release there.
-// The drag state is on from the turn of the press, so a Stop during the drag sends
-// Input.cancelDragging after its release (Stop, item 2, D16), and it goes off at the
+// The drag state is on from the turn of the press, so a Stop or a cancel during the drag
+// sends Input.cancelDragging after its release (Stop, item 2, D16), and it goes off at the
 // end of the drag on every way out.
 export async function dragTo(session: CdpSession, tabId: number, from: Point, to: Point): Promise<void> {
   await moveTo(session, tabId, from);

@@ -158,7 +158,7 @@ export type Checks = (call: ToolCall, tabId: number | null, met: FailureDialog |
 type Answer = ToolResult | (Refusal & { cdp?: string[] });
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
-// because a handler that passed the limit cannot be cancelled. `done` settles at
+// because a handler that passed the limit cannot be stopped. `done` settles at
 // the answer, whatever gave it: the handler, the limit, a dialog, an abort, or a cancel.
 interface Flight {
   // A promise takes the flight at once, and its answer goes out when it settles.
@@ -169,7 +169,9 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
+// `ran` is true once the request passed the checks and reached its handler. `chained` is true
+// for a request that runs on the chain of its tab, and false for one that runs beside it, such
+// as act dialog. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
 // loss rules read. `decidedAt` is the end of the quiet limit of the quiet wait that ends the
 // call (decideAt).
@@ -177,6 +179,7 @@ interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  chained: boolean;
   downloadTab?: number;
   decidedAt?: number;
 }
@@ -539,8 +542,7 @@ async function runTool(
   flight: Flight,
   met: FailureDialog | null = null,
 ): Promise<void> {
-  // A request that an abort or a dialog ended while it waited on the chain reads
-  // no store and no tab.
+  // A request that ended while it waited on the chain reads no store and no tab.
   if (flight.finished()) return;
   try {
     const refused = checks === null ? { error: noChecksError() } : await checks(call, tabId, met);
@@ -584,14 +586,14 @@ export function abort(code: keyof typeof ABORT_ERRORS): void {
 // The cancel of the client (spec 17.5, Cancel of a call): the open request `id` of `client`
 // ends at once through the end path of the limit. A request that ran on the chain of its tab
 // first releases the tab, as Stop does, so a press in its pause leaves no button down. A
-// request that waits on the chain, and act dialog, which runs beside the call that holds the
-// tab, release nothing: a button that is down belongs to the call that runs. The release does
-// not hold the answer. A cancel that finds no open request ends nothing.
+// request that waits on the chain, and a request that runs beside it, such as an act dialog,
+// release nothing: a button that is down belongs to the call that runs. The release does not
+// hold the answer. A cancel that finds no open request ends nothing.
 function cancelRequest(client: string, id: string): void {
   for (const [call, open] of openRequests) {
     if (call.id !== id || call.client !== client) continue;
     if (open.flight.finished()) return; // Its answer is on the way.
-    if (open.ran && open.tabId !== null && !isDialogAct(call)) tabRelease?.(open.tabId);
+    if (open.ran && open.chained && open.tabId !== null) tabRelease?.(open.tabId);
     open.flight.finish({ error: cancelledError() });
     return;
   }
@@ -801,7 +803,8 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight, ran: false });
+  const open: OpenRequest = { tabId: onTab, flight, ran: false, chained: false };
+  openRequests.set(call, open);
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
@@ -823,6 +826,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   if (isDialogAct(call) || dialog !== null) {
     void runTool(call, tabId, flight, dialog);
   } else {
+    open.chained = true;
     // The race lets the chain move on from a hung or an ended handler.
     void onChain(tabChains, tabId, () => Promise.race([runTool(call, tabId, flight), flight.done]));
   }
