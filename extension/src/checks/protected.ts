@@ -9,12 +9,15 @@
 // a tab mode (#262; spec 17.4, Injection, modes, categories, item 5; A13) joins the rules of the
 // handler steps in their one ask, and the pipeline step asks it for each other act call (type,
 // scroll, select, hover, dialog, other keys), for secret_site, and for form_fill (AM22), before
-// the handler and so before the ref check. hasHandlerStep says which path a call takes.
+// the handler and so before the ref check. hasHandlerStep says which path a call takes. The
+// read of clipboard asks in its handler too, with the rule clipboard_read and ask_each in one
+// ask (clipboardVerdict, #416). clipboard is no tool of the pipeline step, so a read asks once
+// and a write asks nothing.
 //
-// The check of a handler is protectedVerdict or noFocusVerdict here, and protectedStep of
-// pipeline.ts or `need` turns it into a throw, as frameSite of site.ts does, so this module
-// imports no value of the pipeline and the import graph keeps no cycle (spec 17.4, Prompt page,
-// item 6 (1)).
+// The check of a handler is protectedVerdict, noFocusVerdict, or clipboardVerdict here, and
+// protectedStep of pipeline.ts or `need` turns it into a throw, as frameSite of site.ts does, so
+// this module imports no value of the pipeline and the import graph keeps no cycle (spec 17.4,
+// Prompt page, item 6 (1)).
 
 import type { CdpSession } from "../cdp.js";
 import type { ToolCall } from "../dispatch.js";
@@ -231,6 +234,17 @@ export async function noFocusVerdict(call: ToolCall): Promise<Verdict> {
   const { url, mode } = await topMode(tabId);
   const rules: RuleMatch[] = [{ rule: "no_focus", source: "builtin" }, ...askEachRules(mode)];
   return protectedAsk(`${tabId}:no_focus`, rules, promptSite(url), withReason({ action: "key", key: text(call.args.key) }, mode));
+}
+
+// clipboard read (spec 17.5, clipboard, item 2; D32, D37): the rule clipboard_read on the top
+// site, and ask_each in the same ask on a tab in a mode. The reads of one tab join one prompt,
+// and a decline keeps no target: show has no target_key (PROTECTED_KIND). #419 asks the paste
+// chord with the same rule and the part <tab>:paste.
+export async function clipboardVerdict(call: ToolCall): Promise<Verdict> {
+  const tabId = call.args.tab_id as number;
+  const { url, mode } = await topMode(tabId);
+  const rules: RuleMatch[] = [{ rule: "clipboard_read", source: "builtin" }, ...askEachRules(mode)];
+  return protectedAsk(`${tabId}:clipboard_read`, rules, promptSite(url), withReason({ action: "clipboard_read" }, mode));
 }
 
 // The `url` of a navigate or a tab_open whose declined key is in declined_targets (D33, UC21):

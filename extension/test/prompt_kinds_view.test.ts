@@ -205,6 +205,7 @@ test("Q the first text has a form for each action, with and with no name", () =>
     text({ action: "tab_open", target: "shop.example/signup" }),
     "Claude Code wants to open shop.example/signup.",
   );
+  assert.equal(text({ action: "clipboard_read" }), "Claude Code wants to read the clipboard on shop.example.");
 });
 
 test("Q each rule has its reason line, and each source its source line", () => {
@@ -215,6 +216,7 @@ test("Q each rule has its reason line, and each source its source line", () => {
     r_url: "The address of the page is a sign-up or checkout page.",
     target_path: "The target is a sign-up or checkout address.",
     no_focus: "LBA cannot see which control gets the key.",
+    clipboard_read: "The clipboard can hold data from outside the browser.",
   };
   for (const [rule, reason] of Object.entries(REASONS)) {
     const items = findAll(protectedPrompt({ rules: [rule] }), "li");
@@ -345,6 +347,21 @@ test("Q4 a key press has the form with the name and the form with no focused nod
     "Claude Code wants to press Enter on shop.example.",
     "/opt/homebrew/bin/claude",
     "LBA cannot see which control gets the key.",
+    "Source: built-in rule",
+    "Allow",
+    "Decline",
+  ]);
+});
+
+// Q6 (#416; spec 17.5, clipboard, item 2): the prompt of a clipboard read names no text of the
+// clipboard, because the read runs only after the allow.
+test("Q6 a clipboard_read view reads <client> wants to read the clipboard on <site>., the reason line, Source: built-in rule, and the buttons Allow and Decline", () => {
+  const block = protectedPrompt({ action: "clipboard_read", rules: ["clipboard_read"] });
+  assert.deepEqual(shape(block), ["p", "p.path", "ul", "p.help", "div.buttons"]);
+  assert.deepEqual(textsOf(block), [
+    "Claude Code wants to read the clipboard on shop.example.",
+    "/opt/homebrew/bin/claude",
+    "The clipboard can hold data from outside the browser.",
     "Source: built-in rule",
     "Allow",
     "Decline",

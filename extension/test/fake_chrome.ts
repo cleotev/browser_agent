@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { OFFSCREEN_READ } from "../dist/clipboard_read.js";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
@@ -539,6 +540,51 @@ function callFailures<Op extends string>() {
     },
   };
 }
+
+type OffscreenOp = "createDocument" | "closeDocument";
+
+// The offscreen document of a clipboard read (#416; clipboard_read.ts and offscreen.ts): one at
+// most, as in Chrome. `log` holds each step in order: "create <url> <reasons>", "read", or
+// "close", with a create or a close also when it fails. `reply` is the answer of the document to
+// a read: a value, or a function that gives it or throws; each answer is a copy. Chrome rejects a create while a document is open and
+// a close with none (both texts from general knowledge, not verified). The reason for this fake
+// (spec 10.1, rule 7): the read handler and clipboard_read.ts need chrome.offscreen and a reply of
+// the document, and no other fake has them.
+function fakeOffscreen() {
+  const failures = callFailures<OffscreenOp>();
+  const offscreen = {
+    Reason: { CLIPBOARD: "CLIPBOARD" },
+    open: false,
+    log: [] as string[],
+    justification: undefined as string | undefined, // Of the last create.
+    reply: { ok: true, text: "" } as unknown,
+    failNext: failures.failNext,
+    async createDocument({ url, reasons, justification }: { url: string; reasons: string[]; justification: string }) {
+      offscreen.log.push(`create ${url} ${reasons.join(",")}`);
+      await failures.enter("createDocument");
+      if (offscreen.open) throw new Error("Only a single offscreen document may be created.");
+      offscreen.open = true;
+      offscreen.justification = justification;
+    },
+    async closeDocument() {
+      offscreen.log.push("close");
+      await failures.enter("closeDocument");
+      if (!offscreen.open) throw new Error("No current offscreen document.");
+      offscreen.open = false;
+    },
+    // A read message of runtime.sendMessage: with no document, no receiver.
+    read(): unknown {
+      if (!offscreen.open) throw new Error(NO_RECEIVER);
+      offscreen.log.push("read");
+      const { reply } = offscreen;
+      return structuredClone(typeof reply === "function" ? reply() : reply);
+    },
+  };
+  return offscreen;
+}
+
+const isOffscreenRead = (message: unknown) =>
+  typeof message === "object" && message !== null && (message as { type?: unknown }).type === OFFSCREEN_READ;
 
 type FakeTab = {
   groupId: number;
@@ -1129,9 +1175,12 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return page;
       },
 
+      // The read message of the worker goes to the offscreen document only: Chrome does not
+      // give a message to its sender. Each other message goes to the worker.
       async sendMessage(message: unknown) {
         const copy = structuredClone(message);
         await flush(1);
+        if (isOffscreenRead(copy)) return chrome.offscreen.read();
         if (chrome.runtime.onMessage.listeners.length === 0) throw new Error(NO_RECEIVER);
         chrome.runtime.onMessage.fire(copy, {}, () => {});
       },
@@ -1146,6 +1195,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return port;
       },
     },
+    offscreen: fakeOffscreen(),
     storage: {
       local: new FakeArea(options.storage?.local, noteStorage),
       session: new FakeArea(options.storage?.session, noteStorage),
@@ -1344,6 +1394,7 @@ export type Modules = {
   captcha: any;
   categories: any;
   cdp: any;
+  clipboardRead: any; // clipboard_read.js (#416)
   dialog: any;
   dispatch: any;
   downloads: any;
@@ -1421,9 +1472,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "recording", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "clipboard_read", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "recording", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, clipboardRead, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, clipboardRead, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);

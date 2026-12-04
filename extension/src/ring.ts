@@ -2,7 +2,7 @@
 // never the path, the query, or the args.
 
 import type { CallEvent, ToolCall } from "./dispatch.js";
-import type { ProtocolError, RecordGifArgs, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
+import type { ClipboardArgs, ProtocolError, RecordGifArgs, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
 import { ACT_ACTIONS } from "./proto.js";
 import type { PromptOutcome } from "./prompts.js";
 import type { CallAction, CallEntry, Clients } from "./store.js";
@@ -11,12 +11,15 @@ import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 export const RING_SIZE = 200;
 
 const RECORD_OPS: readonly RecordGifArgs["op"][] = ["start", "stop"];
+const CLIPBOARD_OPS: readonly ClipboardArgs["op"][] = ["read", "write"];
 
 // The ring keeps only a listed action, so a panel cell never shows other text: the action of an
-// act, and the op of a record_gif, for the tool cell "record_gif start" (plan 8.2, C2).
+// act, and the op of a record_gif or a clipboard, for the tool cells "record_gif start" and
+// "clipboard read" (plan 8.2, C2). The text of a clipboard write is never in an entry.
 function actionOf({ tool, args }: ToolCall): CallAction | undefined {
   if (tool === "act") return ACT_ACTIONS.find((listed) => listed === args.action);
   if (tool === "record_gif") return RECORD_OPS.find((op) => op === args.op);
+  if (tool === "clipboard") return CLIPBOARD_OPS.find((op) => op === args.op);
   return undefined;
 }
 

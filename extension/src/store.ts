@@ -169,15 +169,16 @@ export function labelOk(label: string): boolean {
   return length >= 1 && length <= LABEL_MAX;
 }
 
-// The action of an act (spec 17.3, UI state C1), or the op of a record_gif, for the tool cell
-// "record_gif start" (plan 8.2, C2). read and write are the ops of clipboard (#416, AM17).
+// The action of an act (spec 17.3, UI state C1), or the op of a record_gif or a clipboard, for the
+// tool cells "record_gif start" and "clipboard read" (plan 8.2, C2; #415, #416, AM17).
 export type CallAction = ActAction | "start" | "stop" | "read" | "write";
 
-// `action` is only on an act and a record_gif (spec 17.3, UI state C1; plan 8.2, C2). `field` is
-// the key name of a `type_secret` and never its value (plan 6.2, V), or the key names of the
-// secret fields of a `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry still holds no
-// args. A call that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds
-// the prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
+// `action` is only on an act, a record_gif, and a clipboard (spec 17.3, UI state C1; plan 8.2,
+// C2). `field` is the key name of a `type_secret` and never its value (plan 6.2, V), or the key
+// names of the secret fields of a `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry
+// still holds no args. A call that ended with `prompt` is `waiting` until its prompt ends, and
+// `prompt` holds the prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row
+// waiting").
 export interface CallEntry {
   id: string;
   client: string;

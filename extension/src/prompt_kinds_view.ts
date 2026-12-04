@@ -69,6 +69,7 @@ const REASONS: Partial<Record<PromptRule, string>> = {
   r_url: "The address of the page is a sign-up or checkout page.",
   target_path: "The target is a sign-up or checkout address.",
   no_focus: "LBA cannot see which control gets the key.",
+  clipboard_read: "The clipboard can hold data from outside the browser.",
 };
 
 const SOURCES: Record<ErrorSource, string> = {
@@ -121,9 +122,11 @@ export function renderSitePrompt(
 }
 
 // The first text of Q. A view with `key` is a key press (Q4). A view with no name, as
-// in the mode "ask each action" before the ref check (Q3), has the form with no name.
+// in the mode "ask each action" before the ref check (Q3), has the form with no name. The
+// action clipboard_read is a clipboard read (Q6); a paste chord is a key, so it keeps Q4.
 function actionText({ client_name, site, action, name, key, target }: ProtectedView): string {
   const wants = `${client_name} wants to`;
+  if (action === "clipboard_read") return `${wants} read the clipboard on ${site}.`;
   if ((action === "navigate" || action === "tab_open") && target !== undefined) {
     return `${wants} open ${target}.`;
   }
