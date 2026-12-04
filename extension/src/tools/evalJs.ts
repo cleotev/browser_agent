@@ -80,7 +80,7 @@ function refusalText(thrown: unknown, elapsed: number): string {
   throw thrown;
 }
 
-// The three checks come after the attach, the last wait before the send.
+// Each check here comes after the attach, the last wait before the send.
 async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<string> {
   await session.ready(tabId);
   // The switch again: a Turn off can come while the call waits for the attach or the header, and then
@@ -88,7 +88,7 @@ async function run(call: ToolCall, session: CdpSession, tabId: number): Promise<
   if (!(await pageScriptsOn())) throw new ToolError(scriptOffError());
   // The secret check again: the calls of a tab run one at a time, but a commit is an event of Chrome,
   // so a history move of the person or of the page can come while the call waits for the attach or
-  // the header (ruling R7, rule 4), and then no script runs (spec 17.5, eval_js, item 4; #544).
+  // the header (R7 (4)), and then no script runs (spec 17.5, eval_js, item 4; #544).
   await checkScript(tabId);
   // With no time left for the reply, no script goes: it would run on after NO_END, and a retry would
   // run it twice.

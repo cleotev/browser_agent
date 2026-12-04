@@ -165,14 +165,14 @@ export async function maskedRecord(tabId: number, node: NodeRef): Promise<Masked
   return (await safetyOf(tabId)).masked.find((key) => isKey(tabId, key, node.sessionId, node.backendNodeId));
 }
 
-// eval_js while a secret can be in the page (spec 17.5, eval_js, item 4; AM44, AM57, AM80), as
-// schema/fixtures/valid/response_error_secret_visible_eval_js.json has it.
+// The error of checkScript, as schema/fixtures/valid/response_error_secret_visible_eval_js.json
+// has it (AM57).
 function scriptSecretError(): ProtocolError {
   return { ...secretVisibleError(), fix: "A page script works again after the page changes." };
 }
 
 // eval_js while a secret can be in the page (spec 17.5, eval_js, item 4; AM44, AM57, AM80; #544): a
-// mask holds (the rule of checkShot: a masked node, or R7 (4)), or the document got a type_secret
+// mask holds (maskOf: a masked node, or R7 (4)), or the document got a type_secret
 // (secret_in_page), whose value can stay in the page after its masked node ended. The mask also
 // covers the moment between the record and the flag of secretFill. A script can read a secret and
 // return it in a form that the mask does not match. It reads the entry once.

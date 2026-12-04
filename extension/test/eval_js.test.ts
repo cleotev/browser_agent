@@ -526,13 +526,11 @@ for (const left of [1_000, 500]) {
 
 // --- Secrets (AM44, AM80)
 
-// The entry of a tab whose document got a type_secret, with no masked node left (#544).
-const SECRET_IN_PAGE = { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, secret_in_page: true };
 
 const MASKS: [string, object][] = [
   ["a masked node on the tab", { state: "agent", mode: null, sticky: [], masked: [{ node: 30 }] }],
   ["after a history move of a tab that got a type_secret (R7 (4))", { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, history_move: true }],
-  ["after a type_secret in this document, also with no masked node (#544)", SECRET_IN_PAGE],
+  ["after a type_secret in this document, also with no masked node (#544)", { state: "agent", mode: null, sticky: [], masked: [], secret_typed: true, secret_in_page: true }],
 ];
 
 for (const [name, entry] of MASKS) {

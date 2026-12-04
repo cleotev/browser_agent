@@ -1,9 +1,9 @@
 // Secrets in the extension (#259; spec 17.4, Secrets; plan D48 to D55, A2, A7 to A10, A26,
 // A31, R2, R7, R12, R21): the inner secret_site, act type_secret, both site keys again, the
-// attempt count, the rule for a password key, and the read-back mask of each reader of the tree
-// (read_page, the act items, find, wait_for with text, screenshot, and eval_js, #544), driven by
-// the frames that reach the worker, on the fake layout of fake_page.ts, the fake debugger, and the
-// fake storage.
+// attempt count, the rule for a password key, the read-back mask of each reader of the tree
+// (read_page, the act items, find, wait_for with text, screenshot), and the eval_js refusal after
+// a type_secret (#544), driven by the frames that reach the worker, on the fake layout of
+// fake_page.ts, the fake debugger, and the fake storage.
 // The fields of the fake page hold what the key events typed, and the AX tree shows it in the
 // form of the fixtures of page_text: a field with its value and a static text node under it
 // (fixtures/ax_fields.json), a password field with bullets (the J12 record of #244), and a
