@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
@@ -352,12 +353,56 @@ func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 		return nil
 	case !ok:
 		return fmt.Errorf("the read has no scope %s, so the check read nothing, see %s", k.In, file)
+	case len(k.Whole) > 0:
+		return axWhole(rows, k, file)
 	case k.Contains != "" && !hasText(texts, k.Contains):
 		return fmt.Errorf("no text %q in %s, see %s", k.Contains, k.In, file)
 	case k.Lacks != "" && hasText(texts, k.Lacks):
 		return fmt.Errorf("the text %q is in %s, see %s", k.Lacks, k.In, file)
 	}
 	return nil
+}
+
+// axWhole wants each name of whole to be one button of the scope, found as a ui click
+// finds it, with a frame whose height is above 0 and at most 1 point below the largest
+// height of the list. Chrome cuts the frame of a node to the visible part, and a node
+// all out of view has the height 0 (spec 17.1, Web page buttons), so a cut button
+// fails (#464). The 1 point is the rounding of a frame to whole points: in step 1 of
+// #464 the buttons of one prompt, of one CSS height, had frames of height 28 and 29.
+func axWhole(rows []axtree.Row, k *CkAX, file string) error {
+	frames, heights := make([]string, len(k.Whole)), make([]int, len(k.Whole))
+	for i, name := range k.Whole {
+		_, row, err := axtree.Find(rows, k.In, roleButton, name)
+		if err != nil {
+			return fmt.Errorf("%v, see %s", err, file)
+		}
+		h, ok := frameHeight(row.Frame)
+		switch {
+		case !ok:
+			return fmt.Errorf("the button %q in %s has no frame, see %s", name, k.In, file)
+		case h <= 0:
+			return fmt.Errorf("the button %q in %s has the frame %s, out of view, see %s", name, k.In, row.Frame, file)
+		}
+		frames[i], heights[i] = row.Frame, h
+	}
+	top := slices.Max(heights)
+	for i, h := range heights {
+		if h < top-1 {
+			return fmt.Errorf("the button %q in %s has the frame %s, cut: the largest height of the list is %d, see %s", k.Whole[i], k.In, frames[i], top, file)
+		}
+	}
+	return nil
+}
+
+// frameHeight reads the height of a frame "x,y,w,h" of a uidrive list. ok is false
+// for a row with no frame.
+func frameHeight(frame string) (h int, ok bool) {
+	parts := strings.Split(frame, ",")
+	if len(parts) != 4 {
+		return 0, false
+	}
+	h, err := strconv.Atoi(parts[3])
+	return h, err == nil
 }
 
 // checkNoText wants a text in none of the places.
