@@ -155,7 +155,8 @@ function toolCell(entry: CallEntry): string {
 }
 
 // The site cell of a `type_secret` row names the key too, as "example.com · Password"
-// (plan section 6, state V2). The row keeps its five cells.
+// (plan section 6, state V2), and the one of a `form_fill` row the key of each secret field, as
+// "127.0.0.1:8371 · Username, Password" (plan 8.2, C2; AM3). The row keeps its five cells.
 function siteCell(entry: CallEntry): string {
   return entry.field === undefined || entry.field === "" ? entry.site : `${entry.site} · ${entry.field}`;
 }

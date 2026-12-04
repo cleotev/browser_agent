@@ -78,6 +78,7 @@ import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.j
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
 import { find } from "./tools/find.js";
+import { formFill } from "./tools/formFill.js";
 import { handOver } from "./tools/handOver.js";
 import { navigate } from "./tools/navigate.js";
 import { pageText } from "./tools/pageText.js";
@@ -100,6 +101,7 @@ registerTool("screenshot", screenshot);
 registerTool("read_page", readPage);
 registerTool("find", find);
 registerTool("act", act);
+registerTool("form_fill", formFill);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);

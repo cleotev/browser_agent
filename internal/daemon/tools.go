@@ -79,8 +79,8 @@ var cursorField = field{
 	desc: "more_cursor of the last result.",
 }
 
-// toolTable is every tool of M1, M2.1, and M2.2. The field order is the order of the
-// checks and of the fields in a fix.
+// toolTable is every tool of M1, M2.1, M2.2, and the P1 tools of M4 that have their
+// issue. The field order is the order of the checks and of the fields in a fix.
 var toolTable = []toolDef{
 	{name: "browser_status", desc: "Show the browser, its profile, and the agent tab group."},
 	{
@@ -158,6 +158,16 @@ var toolTable = []toolDef{
 			{name: "accept", kind: kindBoolean, desc: "dialog: true to accept, false to dismiss.", log: true},
 			{name: "field", kind: kindKeyName, desc: "type_secret: the key name, for example Password.", log: true},
 			{name: "quiet_ms", kind: kindInteger, high: config.MaxQuietMS, desc: "Limit on the wait for a quiet page after the action, in ms.", log: true},
+		},
+	},
+	{
+		name:  "form_fill",
+		desc:  "Set the fields of a form. It never submits. Use act click for a checkbox, a radio, or submit.",
+		quiet: true, // The handler adds quiet_ms of the setting (formFill); the client has no quiet_ms (AM59).
+		fields: []field{
+			tabIDField,
+			{name: "fields", kind: kindFormFields, required: true, low: 1, high: maxFormFields,
+				desc: "Each item: ref and one of value, option, or secret.", log: true},
 		},
 	},
 	{

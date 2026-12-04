@@ -19,10 +19,20 @@ function actionOf({ tool, args }: ToolCall): ActAction | undefined {
 // checks `field` (keyNamePattern of internal/daemon/fields.go).
 const KEY_NAME = /^[A-Za-z0-9 _-]{1,40}$/;
 
+const isKeyName = (field: unknown): field is string => typeof field === "string" && KEY_NAME.test(field);
+
 // The key name of a type_secret, for the row `act type_secret · Password` (plan 6.2, V2), and
-// only in that form, so the slot holds no other text. An entry never holds `secret`.
-function fieldOf(action: ActAction | undefined, { field }: Record<string, unknown>): string | undefined {
-  return action === "type_secret" && typeof field === "string" && KEY_NAME.test(field) ? field : undefined;
+// only in that form, so the slot holds no other text. For a form_fill, the key names of its
+// secret fields in field order, joined with ", ", for the row `form_fill` with the site cell
+// "127.0.0.1:8371 · Username, Password", and none with no secret field (plan 8.2, C2; AM3). An
+// entry never holds `secret`, a `value`, or an `option`.
+function fieldOf(call: ToolCall, action: ActAction | undefined): string | undefined {
+  const { field, fields } = call.args;
+  if (call.tool === "form_fill") {
+    const keys = (Array.isArray(fields) ? fields : []).map((item: unknown) => (item as { field?: unknown } | null)?.field).filter(isKeyName);
+    return keys.length === 0 ? undefined : keys.join(", ");
+  }
+  return action === "type_secret" && isKeyName(field) ? field : undefined;
 }
 
 export function hostOf(url: unknown): string {
@@ -48,7 +58,7 @@ export function ringStart(
   now: number,
 ): CallEntry[] {
   const action = actionOf(call);
-  const field = fieldOf(action, call.args);
+  const field = fieldOf(call, action);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,

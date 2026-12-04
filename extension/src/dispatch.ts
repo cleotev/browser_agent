@@ -46,7 +46,9 @@ const MARK_FIXES: DialogFixes = {
   navigate: "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call navigate again.",
 };
 
-// The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
+// The tools whose end time the new-tab rule reads (spec 17.3, New tabs). form_fill is not one:
+// it sends no click and no Enter key, so it opens no tab, and a download that a page starts on
+// its input comes as download_pending after the response (AM57).
 const ACTION_TOOLS = ["act", "navigate"];
 
 // The tools whose open call takes the prompt of a download of its tab, and whose end time the
@@ -508,13 +510,18 @@ export function abort(code: keyof typeof ABORT_ERRORS): void {
   for (const { flight } of [...openRequests.values()]) flight.finish({ error: ABORT_ERRORS[code]() });
 }
 
+// The tools that race the dialog signal themselves: an act (#135), and a form_fill, which keeps
+// the fields before the dialog in its result (spec 17.5, Rules for each P1 tool, item 3; AM33,
+// AM50).
+const RACES_DIALOG = ["act", "form_fill"];
+
 // The dialog signal (spec 17.3, Dialogs, item 8): each open request of the tab ends
-// with dialog_open, except an act, which races the signal itself (#135), and act
+// with dialog_open, except a tool of RACES_DIALOG, which races the signal itself, and act
 // with action dialog, which answers it. Only requests of the client of the link
 // end, so a request of another client keeps its own owner check.
 export function endForDialog(tabId: number, client: string, dialog: FailureDialog): void {
   const ending = [...openRequests].filter(
-    ([call, { tabId: on }]) => on === tabId && call.client === client && call.tool !== "act",
+    ([call, { tabId: on }]) => on === tabId && call.client === client && !RACES_DIALOG.includes(call.tool),
   );
   if (ending.length === 0) return;
   // One read of the top page for all of them. Each flight is taken now, so that no
@@ -525,8 +532,8 @@ export function endForDialog(tabId: number, client: string, dialog: FailureDialo
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also
 // in a pause where no command is out (#131, #132). A later send of the handler
-// refuses, because the call has its answer.
-const LOSS_TOOLS = ["act", "wait_for"];
+// refuses, because the call has its answer. form_fill ends as an act (AM50).
+const LOSS_TOOLS = ["act", "form_fill", "wait_for"];
 
 export function endForTab(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight }] of [...openRequests]) {
@@ -540,8 +547,8 @@ export function endForTab(tabId: number, error: ProtocolError): void {
 // chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
 // net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
 // site_blocked comes first. A wait_for with `until: user_done` waits on, because the person has
-// control of the tab, as the step `block` lets it pass.
-const BLOCK_TOOLS = ["act", "navigate", "wait_for"];
+// control of the tab, as the step `block` lets it pass. A form_fill ends as an act (AM50).
+const BLOCK_TOOLS = ["act", "form_fill", "navigate", "wait_for"];
 
 export function endForBlock(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight, ran }] of [...openRequests]) {

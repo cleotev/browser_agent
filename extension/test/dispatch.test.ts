@@ -826,6 +826,36 @@ test("a timeout keeps the cdp list of the call", async (t) => {
   assert.deepEqual(response.cdp, ["Page.navigate"]);
 });
 
+// form_fill (#403; spec 17.5, Rules for each P1 tool, item 3; AM50, AM57): it races a dialog
+// itself, as an act, so the dialog signal leaves it open, and a tab loss and a blocked load end it
+// at once. It is no action of the new-tab rule and claims no download.
+test("AM50 AM57 endForDialog leaves an open form_fill, as an act, and endForTab and endForBlock end it", async (t) => {
+  const env = await bootWorker(t, { after: ({ dispatch }) => dispatch.registerTool("form_fill", never) });
+  env.chrome.tabs.state.set(12, { groupId: NO_GROUP, windowId: FIRST_WINDOW, url: "http://127.0.0.1:8765/m4/form.html", status: "complete" });
+  await env.mods.store.addTab(CLIENT, 12);
+  const { downloadCalls, endForBlock, endForDialog, endForTab, openActions, openCalls } = env.mods.dispatch;
+  const args = { tab_id: 12, fields: [], form_fill: [{ ref: "e1" }] };
+
+  env.port.deliver(request("dialog", "form_fill", args));
+  await flush();
+  assert.deepEqual(openCalls(12).map(({ id }: any) => id), ["dialog"]);
+  endForDialog(12, CLIENT, { type: "alert", message: "Hi" });
+  await flush();
+  assert.deepEqual(responses(env.port).filter(({ id }) => id === "dialog"), [], "the dialog signal leaves it open");
+  assert.deepEqual(openActions(12), [], "no action of the new-tab rule");
+  assert.deepEqual(downloadCalls(12, CLIENT), [], "no claim of a download");
+  endForTab(12, unknownTab(12));
+  await flush();
+  assert.deepEqual(responseTo(env.port, "dialog").error, unknownTab(12));
+
+  const blocked = readFixture("response_error_site_blocked.json").error;
+  env.port.deliver(request("block", "form_fill", args));
+  await flush();
+  endForBlock(12, blocked);
+  await flush();
+  assert.deepEqual(responseTo(env.port, "block").error, blocked, "a form_fill that reached its handler ends at a blocked load");
+});
+
 test("client_gone marks the client gone before any hook runs", async (t) => {
   const seen: unknown[] = [];
   const env = await bootWorker(t, {

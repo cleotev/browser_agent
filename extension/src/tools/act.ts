@@ -6,6 +6,8 @@
 // actions; #255) and of Enter, Space, a newline, and a key with a point (#256), and the result.
 // This build has the mouse actions, type and key (#133), scroll, select, and drag (#134),
 // dialog, and type_secret (#259). A dialog ends every action at once (spec 17.3, Dialogs).
+// form_fill (#403, formFill.ts) runs the checks and the fills of type, select, and type_secret
+// through the exports of this module, so both tools run one code.
 
 import { checkCaptcha } from "../captcha.js";
 import type { CdpSession } from "../cdp.js";
@@ -20,7 +22,7 @@ import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, text } from "../dispatch.js";
 import type { MouseButton, Point } from "../input.js";
 import { clickAt, dragTo, modifierMask, wheelAt, wheelSteps } from "../input.js";
-import { commandsOf, keyOf, onMac, pressKey, pressText, typeAheadLeft, typeText } from "../keys.js";
+import { commandsOf, keyOf, onMac, pressKey, pressText, selectAll, typeAheadLeft, typeText } from "../keys.js";
 import type { HitNode, NodeRef, Viewport } from "../locate.js";
 import { WHEEL_PAUSE_MS, aimPoint, aimRef, attributeOf, attributesOf, collapse, describe, optionsOf, scrollRef, viewportOf } from "../locate.js";
 import { newTabOf } from "../new_tab.js";
@@ -29,6 +31,7 @@ import type { QuietResult } from "../quiet.js";
 import type { TargetNode } from "../target.js";
 import { nodeKey } from "../target.js";
 import { closingWait, quietMark, runSteps, withDialog } from "../quiet.js";
+import type { Secret } from "../secrets.js";
 import { checkSites, isPasswordKey, maskedRecord, noSecretError, passwordKeyError, readMask, takeAttempt, takeSecret } from "../secrets.js";
 import { markSecretTyped, maskNode } from "../tab_safety.js";
 import type { Shot } from "../tab_state.js";
@@ -54,8 +57,9 @@ type ActMethod = "fallback" | "keys";
 // A target after the checks that send nothing (targetOf). A ref has its node, role, states,
 // and frame from the tree, and a point has none of them. `aim` runs inside focus emulation
 // and gives the page point and the node there: the ref node, or the node of the hit
-// test of a point. `moved` is true when the aim scrolled the page.
-interface Target {
+// test of a point. `moved` is true when the aim scrolled the page. form_fill takes it for each
+// field (formFill.ts).
+export interface Target {
   ref?: string;
   role?: string;
   state?: readonly ItemState[];
@@ -143,8 +147,8 @@ export function cssPoint(tabId: number, point: unknown): Point {
 // point. The hit node of a point is marked, so the protected check runs its rules on it and
 // on its nearest parent with a name (D35). The daemon sends exactly one of ref and point.
 // `args` holds the target, which is the `to_ref` or the `to_point` of a drag for its second
-// end.
-async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDisabled = true } = {}): Promise<Target> {
+// end, or the `ref` of a field of form_fill.
+export async function targetOf(call: ToolCall, args: Record<string, unknown>, { checkDisabled = true } = {}): Promise<Target> {
   const tabId = call.args.tab_id as number;
   if (typeof args.ref === "string") {
     const target = await refTarget(call, args.ref);
@@ -354,8 +358,8 @@ const NOT_TEXT_TYPES = new Set([
 // text field is a text INPUT, a TEXTAREA, or a node with contenteditable. A field is
 // disabled or read only by the tree state, and a text INPUT or a TEXTAREA also by its
 // DOM attribute. With `secret` (type_secret, #259) a password field passes as a text INPUT,
-// and the check gives true for it.
-async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, secret = false): Promise<boolean> {
+// and the check gives true for it. form_fill runs it for each value and secret field.
+export async function checkField(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, secret = false): Promise<boolean> {
   const tabId = call.args.tab_id as number;
   const described = await describe(session, tabId, node);
   const tag = text(described.nodeName).toUpperCase();
@@ -383,8 +387,17 @@ async function checkField(session: CdpSession, call: ToolCall, target: Target, n
 
 // DOM.focus goes to the session of the node, and the key events after it to the top
 // session (spec 17.3, Frames).
-async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
+export async function focusNode(session: CdpSession, tabId: number, node: NodeRef): Promise<void> {
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
+}
+
+// The text of a form_fill field (spec 17.5, form_fill, item 5): DOM.focus, a select-all, and the
+// keys of the value with each newline as text, so the field ends with only its value and no Enter
+// key goes out (AM24).
+export async function replaceText(session: CdpSession, tabId: number, node: NodeRef, value: string): Promise<void> {
+  await focusNode(session, tabId, node);
+  await selectAll(session, tabId);
+  await typeText(session, tabId, value, { insertNewlines: true });
 }
 
 // type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref gets the
@@ -431,7 +444,8 @@ const typeAction: ActStep = async (session, call) => {
 // a password key, and a fill of a password key into a node that is no password field writes no
 // mark. Then DOM.focus and the keys of the value. The result is the normal act form (D50), whose
 // items show the field as `***`. The rule ask_each ran in the step `protected` of the pipeline, on
-// the grant of secret_site (A2).
+// the grant of secret_site (A2). form_fill runs the same two parts for a secret field
+// (secretCheck, secretFill).
 const typeSecretAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const secret = takeSecret(call);
@@ -439,27 +453,62 @@ const typeSecretAction: ActStep = async (session, call) => {
   // type_secret takes a ref only (the daemon checks it), so a missing one is stale.
   const target = await targetOf(call, { ref: text(call.args.ref) }, { checkDisabled: false });
   await checkSites(tabId, target.frameId, secret);
-  const passwordKey = isPasswordKey(text(call.args.field));
+  const field = text(call.args.field);
   const node = target.node!;
   return actOn(session, call, async () => {
-    const password = await checkField(session, call, target, node, true);
-    // A password field counts and takes a password key anyway, so only another field reads its record.
-    const record = password ? undefined : await maskedRecord(tabId, node);
-    if (passwordKey && !password && record === undefined) throw new ToolError(passwordKeyError());
-    await target.aim(session);
-    // The mark of the record read above goes in too: a read during the aim can end that record (an
-    // empty field), and the record that this fill writes in its place must keep the mark (#309).
-    const marked = password || record?.password === true;
-    await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), marked);
-    await markSecretTyped(tabId);
-    // The aim and the store writes await, so a navigation can commit after the first check (item
-    // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
-    await checkSites(tabId, target.frameId, secret);
-    if (marked || passwordKey) await takeAttempt(secret.site);
-    await focusNode(session, tabId, node);
-    await typeText(session, tabId, secret.value);
+    const mark = await secretCheck(session, call, target, node, field);
+    await secretFill(session, call, target, node, secret, mark);
   });
 };
+
+// The marks of a secret fill from its checks: `marked` for the masked record that the fill
+// writes (a password field, or a node whose record says that it was one), and `counts` for a
+// fill that takes an attempt (a marked node, or a key with "password").
+export interface SecretMark {
+  marked: boolean;
+  counts: boolean;
+}
+
+// The checks of a secret fill before the aim: the field checks of type, where a password field
+// passes, and the rule for a password key (R7 (1)) on the key name `field`.
+export async function secretCheck(session: CdpSession, call: ToolCall, target: Target, node: NodeRef, field: string): Promise<SecretMark> {
+  const tabId = call.args.tab_id as number;
+  const passwordKey = isPasswordKey(field);
+  const password = await checkField(session, call, target, node, true);
+  // A password field counts and takes a password key anyway, so only another field reads its record.
+  const record = password ? undefined : await maskedRecord(tabId, node);
+  if (passwordKey && !password && record === undefined) throw new ToolError(passwordKeyError());
+  // The mark of the record read here goes in too: a read during the aim can end that record (an
+  // empty field), and the record that this fill writes in its place must keep the mark (#309).
+  const marked = password || record?.password === true;
+  return { marked, counts: marked || passwordKey };
+}
+
+// The fill of a secret after its checks: the aim (covered), the masked node and secret_typed
+// (R7 (4)), both site keys again, the attempt, DOM.focus, and the keys of the value. With `replace`
+// (form_fill) the value goes in as the text of a form_fill field (replaceText). act type_secret
+// types it as act type does.
+export async function secretFill(
+  session: CdpSession,
+  call: ToolCall,
+  target: Target,
+  node: NodeRef,
+  secret: Secret,
+  mark: SecretMark,
+  { replace = false }: { replace?: boolean } = {},
+): Promise<void> {
+  const tabId = call.args.tab_id as number;
+  await target.aim(session);
+  await maskNode(tabId, nodeKey(tabId, node.sessionId, node.backendNodeId), mark.marked);
+  await markSecretTyped(tabId);
+  // The aim and the store writes await, so a navigation can commit after the first check (item
+  // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
+  await checkSites(tabId, target.frameId, secret);
+  if (mark.counts) await takeAttempt(secret.site);
+  if (replace) return replaceText(session, tabId, node, secret.value);
+  await focusNode(session, tabId, node);
+  await typeText(session, tabId, secret.value);
+}
 
 // The focused node of a key with no target is not known (the record of #175).
 function focusUnknownError(): ProtocolError {
@@ -677,7 +726,8 @@ function showsLabel(value: string, label: string): boolean {
 // key press on the tab, so the keys start a new text and do not continue the text of an
 // act just before (the record of #199). The wait comes before the focus, so the page
 // cannot move the focus between the focus and the keys. The row of select has no box,
-// scroll, or hit test. After the quiet wait, the stored tree must show the label.
+// scroll, or hit test. After the quiet wait, the stored tree must show the label. form_fill
+// runs the same three parts for an option field (optionLabel, typeOption, checkChosen).
 const selectAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const target = await targetOf(call, call.args); // select takes a ref only (the daemon checks it).
@@ -686,34 +736,55 @@ const selectAction: ActStep = async (session, call) => {
   const wanted = text(call.args.option);
   let label = "";
   const stepped = await runSteps(session, call, async () => {
-    // The options are children of the <select>, so the read does not pierce.
-    const described = await describe(session, tabId, node, true, false);
-    if (text(described.nodeName).toUpperCase() !== "SELECT") {
-      throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
-    }
-    const options = optionsOf(described);
-    const option = options.find((entry) => entry.label === wanted || entry.value === wanted);
-    if (option === undefined) throw new ToolError(noOptionError());
-    const key = (entry: { label: string }): string => cutValue(entry.label.toLowerCase());
-    if (option.label === "" || options.some((other) => other !== option && key(other) === key(option))) {
-      throw new ToolError(untypableError(ref));
-    }
-    label = option.label;
-    const before = shownValue(tabId, node);
-    const types = before === undefined || !showsLabel(before, label);
-    const left = types ? typeAheadLeft(tabId) : 0;
-    if (left > 0) await sleep(left);
-    await focusNode(session, tabId, node);
-    if (types) await pressText(session, tabId, label);
+    label = await optionLabel(session, call, target, wanted);
+    await typeOption(session, tabId, node, label);
     return "keys" as const;
   }, { ends: true });
   const body = await actResult(call, tabId, stepped.quiet, stepped.method);
   // With no dialog, the steps ran to their end and set the label. A wait that the cut ended
   // with no read left the tree of before the steps, so it cannot show the label (#333).
-  const after = body.result.dialog === undefined && stepped.quiet.unread !== true ? shownValue(tabId, node) : undefined;
-  if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
+  if (body.result.dialog === undefined && stepped.quiet.unread !== true) checkChosen(tabId, node, ref, label);
   return body;
 };
+
+// The checks of a select target before any key: the node is a <select> with an option of the
+// label or the value `wanted`, which type-ahead can single out. It gives the label of the option.
+// A ref target has its node and its ref.
+export async function optionLabel(session: CdpSession, call: ToolCall, target: Target, wanted: string): Promise<string> {
+  const tabId = call.args.tab_id as number;
+  const ref = target.ref!;
+  // The options are children of the <select>, so the read does not pierce.
+  const described = await describe(session, tabId, target.node!, true, false);
+  if (text(described.nodeName).toUpperCase() !== "SELECT") {
+    throw new ToolError(wrongNodeError(ref, target.role, "not a select list", "select needs a <select> list."));
+  }
+  const options = optionsOf(described);
+  const option = options.find((entry) => entry.label === wanted || entry.value === wanted);
+  if (option === undefined) throw new ToolError(noOptionError());
+  const key = (entry: { label: string }): string => cutValue(entry.label.toLowerCase());
+  if (option.label === "" || options.some((other) => other !== option && key(other) === key(option))) {
+    throw new ToolError(untypableError(ref));
+  }
+  return option.label;
+}
+
+// The keys of a select: the wait for the rest of the type-ahead pause, DOM.focus, and a key press
+// for each character of the label, unless the stored tree shows that option already.
+export async function typeOption(session: CdpSession, tabId: number, node: NodeRef, label: string): Promise<void> {
+  const before = shownValue(tabId, node);
+  const types = before === undefined || !showsLabel(before, label);
+  const left = types ? typeAheadLeft(tabId) : 0;
+  if (left > 0) await sleep(left);
+  await focusNode(session, tabId, node);
+  if (types) await pressText(session, tabId, label);
+}
+
+// After the quiet wait, the stored tree must show the label: another value gives the not-chosen
+// bad_args. A node that is no longer in the tree, or a list box, has no value and passes.
+export function checkChosen(tabId: number, node: NodeRef, ref: string, label: string): void {
+  const after = shownValue(tabId, node);
+  if (after !== undefined && !showsLabel(after, label)) throw new ToolError(notChosenError(ref));
+}
 
 // A scroll for the target moved the source of a drag out of view, or a source point.
 function apartError(): ProtocolError {
