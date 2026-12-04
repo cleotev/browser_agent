@@ -26,9 +26,9 @@
 // download_log (#407; spec 17.5, downloads_list): each hold writes an entry in the list of its
 // client id, newest first, LOG_MAX at most, before any outward sign of the hold. One search after
 // the pause gives its state and its local path, an answer and Stop write the end state through
-// endItem, and onChanged writes state and filename. declined never changes, and complete changes
-// only to declined. client_gone drops the list (dropClientLog); a worker start and a port loss
-// keep it.
+// endItem, and onChanged writes state and filename. declined never changes, complete changes
+// only to declined, and the state of a search changes only a held entry. client_gone drops the
+// list (dropClientLog); a worker start and a port loss keep it.
 
 import { capText, capUrl } from "./caps.js";
 import type { WillBegin } from "./cdp.js";
@@ -334,7 +334,11 @@ function heldEntries(): Promise<HeldDownloads> {
 // The entries of one client id at most (spec 17.5, downloads_list, item 1).
 export const LOG_MAX = 50;
 
-type LogChange = Partial<Pick<DownloadLogEntry, "state" | "name" | "path">>;
+// `search` marks the state of a chrome.downloads.search (the read at the hold, the read after an
+// allow): it changes only a held entry. Chrome sends onChanged for each change of the state, so
+// an entry that onChanged moved from held has a state at least as new as the search, whose
+// snapshot can be older than that onChanged (a resume that is interrupted at once) (#407).
+type LogChange = Partial<Pick<DownloadLogEntry, "state" | "name" | "path">> & { search?: true };
 
 // The three states of Chrome, from the string of a delta. Another word is no state.
 function chromeState(value: string | undefined): DownloadState | undefined {
@@ -376,7 +380,7 @@ function logged(item: Item, source: Source, state: "held" | "declined"): Downloa
 function fromRead(read: Item | undefined): LogChange {
   if (read === undefined) return {};
   const state = read.state === "in_progress" ? undefined : chromeState(read.state);
-  return { ...(state === undefined ? {} : { state }), ...(read.filename ? pathFields(read.filename) : {}) };
+  return { ...(state === undefined ? {} : { state, search: true }), ...(read.filename ? pathFields(read.filename) : {}) };
 }
 
 // The entry goes to the front of the list of its client id, and the oldest past LOG_MAX go.
@@ -395,11 +399,12 @@ async function logChange(id: number, change: LogChange): Promise<void> {
         client,
         list.map((entry) => {
           if (entry.id !== id) return entry;
+          const state = change.search === true && entry.state !== "held" ? undefined : change.state;
           const after = {
             ...entry,
             ...(change.name === undefined ? {} : { name: change.name }),
             ...(change.path === undefined ? {} : { path: change.path }),
-            ...(change.state === undefined ? {} : { state: nextState(entry.state, change.state) }),
+            ...(state === undefined ? {} : { state: nextState(entry.state, state) }),
           };
           if (after.state === entry.state && after.name === entry.name && after.path === entry.path) return entry;
           changed = true;
@@ -447,7 +452,7 @@ async function endItem(id: number, allow: boolean): Promise<void> {
   if (allow) {
     await quiet(() => chrome.downloads.resume(id));
     const state = chromeState((await itemNow(id))?.state);
-    if (state !== undefined) await logChange(id, { state });
+    if (state !== undefined) await logChange(id, { state, search: true });
     return;
   }
   await logChange(id, { state: "declined" });

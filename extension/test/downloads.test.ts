@@ -1237,6 +1237,22 @@ test("#407 complete holds: a file complete before the hold reads complete from t
     assert.deepEqual(env.chrome.downloads.calls("search"), [id, id]);
     assert.equal(logOf(env)?.[0].state, "complete", "complete changes only to declined");
   });
+
+  await t.test("a search after an allow older than an onChanged with interrupted", async (t) => {
+    const env = await bootDownloads(t);
+    await attach(env, TAB);
+    const { id, record } = await heldWithNoCall(env);
+    // The fake item stays in_progress, so the search after the allow reads a state older than
+    // the onChanged.
+    env.chrome.downloads.onChanged.fire({ id, state: { previous: "in_progress", current: "interrupted" } });
+    await settle();
+    assert.equal(logOf(env)?.[0].state, "interrupted");
+
+    await answer(env, record.id, "allow");
+    await settle();
+    assert.deepEqual(env.chrome.downloads.calls("search"), [id, id]);
+    assert.equal(logOf(env)?.[0].state, "interrupted", "the state of a search changes only a held entry");
+  });
 });
 
 test("#407 Decline writes declined before the cancel, the search, the removeFile, and the erase", async (t) => {

@@ -18,6 +18,7 @@ test("a url and a path keep 2,000 code points, cut at a code point border, and a
   assert.equal(capUrl("data:text/plain;charset=utf-8,hi"), "data:text/plain");
   assert.equal(capUrl("DATA:,x"), "data:", "a data: url with no media type keeps its scheme");
   assert.equal(capUrl(`data:text/plain,${"x".repeat(3000)}`), "data:text/plain", "the content never stays");
+  assert.equal(capUrl(`data:${"x".repeat(3000)}`), "data:", "a data: url with no ; and no , keeps no part of its content");
   const blob = "blob:http://127.0.0.1:8765/5d1f9f9e-2c4b-4a7e-9a55-8f1d3c0b6a21";
   assert.equal(capUrl(blob), blob, "a blob: url under the cap stays");
 });

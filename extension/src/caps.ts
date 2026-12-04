@@ -12,8 +12,9 @@ export function capText(value: string): string {
 }
 
 // data:[<media type>][;<params>][;base64],<data> keeps "data:<media type>". The scheme is case
-// insensitive, and the result is written "data:".
+// insensitive, and the result is written "data:". A media type counts only before a ";" or a ",",
+// so a data: url with neither keeps only "data:", and no part of its content.
 export function capUrl(url: string): string {
   if (!/^data:/i.test(url)) return capText(url);
-  return capText(`data:${url.slice("data:".length).split(/[;,]/, 1)[0]}`);
+  return capText(`data:${/^[^;,]*(?=[;,])/.exec(url.slice("data:".length))?.[0] ?? ""}`);
 }
