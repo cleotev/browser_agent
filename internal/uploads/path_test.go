@@ -134,6 +134,11 @@ func TestCheckBlocksEachRefusedPath(t *testing.T) {
 	for _, root := range homeRoots {
 		cases[root] = filepath.Join(f.home, root, "lba-absent")
 	}
+	// macOS names each folder of the data volume a second time under /System/Volumes/Data
+	// (a firmlink, no symbolic link), so only the folder itself shows the refused folder.
+	if data := "/System/Volumes/Data" + filepath.Join(f.real, ".aws", "key"); func() bool { _, err := os.Stat(data); return err == nil }() {
+		cases["firmlink"] = data
+	}
 	for name, path := range cases {
 		t.Run(name, func(t *testing.T) { wantErr(t, path, f.secrets, ErrBlocked) })
 	}

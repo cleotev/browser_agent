@@ -60,7 +60,8 @@ type Checked struct {
 //  3. A path whose symbolic links do not resolve gives ErrNotFile. The resolved path
 //     gets the check of step 2 again.
 //  4. A resolved path that is not a regular file gives ErrNotFile.
-//  5. A second name of a refused file that exists (a hard link) gives ErrBlocked.
+//  5. A second name of a refused file that exists (a hard link), or a file under a
+//     second name of a refused folder that exists (a firmlink), gives ErrBlocked.
 //
 // Each refused folder and file counts in its text form and, when it resolves, in its
 // resolved form. Check fails closed: when it cannot name the home folder, or a folder
@@ -100,7 +101,7 @@ func Check(arg, secretsSetting string) (Checked, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return Checked{}, ErrNotFile
 	}
-	if refused.sameFile(info) {
+	if refused.sameFile(info) || refused.inRootByID(resolved) {
 		return Checked{}, ErrBlocked
 	}
 	return Checked{Path: resolved, Shown: shown(resolved, homes), Name: filepath.Base(resolved), Size: info.Size()}, nil
@@ -168,6 +169,35 @@ func (r refused) sameFile(info fs.FileInfo) bool {
 		}
 	}
 	return false
+}
+
+// inRootByID reports whether a folder above p, a resolved path, is a refused folder that
+// exists, by any name. The text check cannot see a second name of a folder that is no
+// symbolic link, as the firmlink /System/Volumes/Data/Users/<u> of /Users/<u> on macOS, or
+// another Unicode form of the same name, so this compares the folders themselves
+// (os.SameFile).
+func (r refused) inRootByID(p string) bool {
+	var roots []fs.FileInfo
+	for _, root := range r.roots {
+		if fi, err := os.Stat(root); err == nil && fi.IsDir() {
+			roots = append(roots, fi)
+		}
+	}
+	if len(roots) == 0 {
+		return false
+	}
+	for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
+		if fi, err := os.Stat(dir); err == nil {
+			for _, root := range roots {
+				if os.SameFile(fi, root) {
+					return true
+				}
+			}
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
 }
 
 // within reports whether p is root or a path in it. Both are clean.
