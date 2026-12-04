@@ -13,7 +13,7 @@
 import type { CdpSession } from "../cdp.js";
 import { withCall, withinLimit } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";
-import { landedPage } from "../checks/pipeline.js";
+import { landedPage, landedTop } from "../checks/pipeline.js";
 import { topSite } from "../checks/site.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, callOpen, callTimeLeft, timeoutError } from "../dispatch.js";
@@ -90,9 +90,13 @@ async function turnOn(call: ToolCall, session: CdpSession, tabId: number, list: 
 // replies of the enables ends after NETWORK_WAIT_MS, or the time left of the call less
 // NETWORK_MARGIN_MS: a reply that Chrome holds during a load ends the wait and not the call, the
 // list stays, and a late failure of an enable ends it. An end of the list during the call (a
-// Cancel, a detach by Chrome, a frame session that was not attached) gives debugger_detached.
-async function start(call: ToolCall, session: CdpSession, tabId: number): Promise<Listed> {
-  const list = await beginList(call.client, tabId, await topSite(tabId));
+// Cancel, a detach by Chrome, a frame session that was not attached) gives debugger_detached. A
+// parallel first call of the same client that began the list during the site read makes this call
+// a later call, so neither call replaces the list of the other.
+async function start(call: ToolCall, session: CdpSession, tabId: number): Promise<Listed | Headers> {
+  const site = await topSite(tabId);
+  if (ownList(call, tabId) !== undefined) return later(call, session, tabId);
+  const list = await beginList(call.client, tabId, site);
   try {
     await session.ready(tabId);
     const enabled = turnOn(call, session, tabId, list);
@@ -125,15 +129,18 @@ function read(call: ToolCall, tabId: number, list: NetworkList, page: PageHeader
   return { tab_id: tabId, page: { ...page, requests }, result: { listening: true } };
 }
 
-// The daemon checked the args (tab_id, id of 1 to 200 characters, max of 1 to 100). The page and
-// the top site come from two reads of the tab, and an end that took the list during them starts it
-// again.
+// A call on a tab with a list of its client. The page and the top site come from the one read of
+// the tab that the landed rules checked (landedTop), so no entry of a site that no rule of the
+// call saw goes out, and an end that took the list during the read starts it again.
+async function later(call: ToolCall, session: CdpSession, tabId: number): Promise<Listed | Headers> {
+  const { page, top } = await landedTop(call, tabId);
+  const list = ownList(call, tabId);
+  return list === undefined ? start(call, session, tabId) : read(call, tabId, list, page, top);
+}
+
+// The daemon checked the args (tab_id, id of 1 to 200 characters, max of 1 to 100).
 export const networkRead: ToolHandler = (call) =>
   withCall(call, async (session): Promise<Listed | Headers> => {
     const tabId = call.args.tab_id as number;
-    if (ownList(call, tabId) === undefined) return start(call, session, tabId);
-    const page = await landedPage(call, tabId);
-    const top = await topSite(tabId);
-    const list = ownList(call, tabId);
-    return list === undefined ? start(call, session, tabId) : read(call, tabId, list, page, top);
+    return ownList(call, tabId) === undefined ? start(call, session, tabId) : later(call, session, tabId);
   });

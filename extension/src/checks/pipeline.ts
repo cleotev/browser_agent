@@ -25,6 +25,7 @@ import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
+import { siteKey } from "../site_key.js";
 import { getTabs, isStopped } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
@@ -181,10 +182,17 @@ export async function need(call: ToolCall, verdict: Verdict): Promise<void> {
 // lists and for the site where the call landed (spec 17.4, Site permission, item 11 (7), and
 // Policy files and block lists, item 13 (5)). It throws as need does.
 export async function landedPage(call: ToolCall, tabId: number): Promise<PageHeader> {
+  return (await landedTop(call, tabId)).page;
+}
+
+// landedPage with the site key of the URL that its rules checked, from the same read of the tab,
+// so a navigation after the read cannot give a site that no rule of the call saw (network_read
+// lists only the entries of that site, #414).
+export async function landedTop(call: ToolCall, tabId: number): Promise<{ page: PageHeader; top: string | null }> {
   const tab = await ownedTab(call.client, tabId);
   refuseLanded(call, tab.url);
   await need(call, await landedSite(call, tab.url));
-  return pageHeader(tab);
+  return { page: pageHeader(tab), top: siteKey(tab.url ?? "") };
 }
 
 // The steps `block` and `site` on a URL that a handler finds, as the history entry of navigate
