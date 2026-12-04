@@ -150,7 +150,8 @@ export function setHandover(tabId: number, handover: Handover | null): Promise<v
   );
 }
 
-// Every entry, a fresh copy, for a read of all handover records (#254).
+// Every entry, a fresh copy, for a read across tabs: the handover records (#254), and the eval_js
+// check of the tabs of a client (secrets.ts, checkScript; #548).
 export function safetyEntries(): Promise<Entries> {
   return changeEntries((entries) => entries);
 }
@@ -286,7 +287,8 @@ export function unmaskWhere(tabId: number, ends: (key: NodeKey) => boolean): Pro
 
 // A type_secret ran on the tab (R7 (4)) and in its document (#544, AM80). secret_typed stays until
 // the tab closes. secret_in_page is a flag of the document (DOCUMENT_FLAGS): the next top-frame
-// commit ends it, and eval_js refuses while it holds (secrets.ts, checkScript).
+// commit ends it, and eval_js refuses while it holds, on this tab and on each tab of the client
+// on its site (secrets.ts, checkScript; #548).
 export function markSecretTyped(tabId: number): Promise<void> {
   return changeTab(tabId, (entry) =>
     entry.secret_in_page === true ? entry : { ...entry, secret_typed: true, secret_in_page: true },

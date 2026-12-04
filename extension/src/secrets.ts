@@ -1,9 +1,9 @@
 // Secrets in the extension (spec 17.4, Secrets; plan D48 to D55, A7 to A9, R7, R12): the site
 // keys of secret_site and of the check of type_secret, the attempt count, the read-back mask of
-// each reader of the tree, and the end rules of a masked node. The value of a secret goes only
-// into the Input commands of type_secret and of form_fill: takeSecret and takeFieldSecrets take it
-// out of the args before any other step, and no store, prompt, grant, log line, error, or
-// response holds it.
+// each reader of the tree, the end rules of a masked node, and the eval_js refusal while a tab of
+// the client holds a secret (#544, #548). The value of a secret goes only into the Input commands
+// of type_secret and of form_fill: takeSecret and takeFieldSecrets take it out of the args before
+// any other step, and no store, prompt, grant, log line, error, or response holds it.
 
 import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
@@ -11,9 +11,9 @@ import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
 import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
-import { STORAGE_KEYS, changeSession } from "./store.js";
+import { STORAGE_KEYS, changeSession, getTabs, safetyWithDefaults } from "./store.js";
 import type { FieldKind } from "./tab_safety.js";
-import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
+import { masksAll, safetyEntries, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
 import type { ReadMask, RefTable } from "./tree.js";
 import { NO_MASK, freshTable, holdsValue } from "./tree.js";
@@ -171,15 +171,42 @@ function scriptSecretError(): ProtocolError {
   return { ...secretVisibleError(), fix: "A page script works again after the page changes." };
 }
 
-// eval_js while a secret can be in the page (spec 17.5, eval_js, item 4; AM44, AM57, AM80; #544): a
-// mask holds (maskOf: a masked node, or R7 (4)), or the document got a type_secret
-// (secret_in_page), whose value can stay in the page after its masked node ended. The mask also
-// covers the moment between the record and the flag of secretFill. A script can read a secret and
-// return it in a form that the mask does not match. It reads the entry once.
-export async function checkScript(tabId: number): Promise<void> {
-  const entry = await safetyOf(tabId);
-  if (entry.secret_in_page === true || maskOf(tabId, entry) !== NO_MASK) throw new ToolError(scriptSecretError());
+// A tab whose document can hold a secret now (spec 17.5, eval_js, item 4): a mask holds (maskOf: a
+// masked node, or R7 (4)), or the document got a type_secret (secret_in_page, #544), whose value can
+// stay in the page after its masked node ended. The mask also covers the moment between the record
+// and the flag of secretFill.
+function holdsSecret(tabId: number, entry: TabSafety): boolean {
+  return entry.secret_in_page === true || maskOf(tabId, entry) !== NO_MASK;
 }
+
+// eval_js while a secret is in the reach of a script (spec 17.5, eval_js, item 4, which has the
+// reasons; AM44, AM57, AM80; #544, #548): the called tab holds one, or another tab of the set of the
+// client holds one on the top site of the called tab, or on any site when the called tab has no site
+// key. A script reaches the documents of its origin in other tabs through window.opener and the
+// handle of window.open. The calls of two tabs run at the same time (tabChains), so each of the two
+// checks of the handler reads the entries, the set, and the URLs again and keeps no copy. It reads
+// the set and the URLs only when a tab holds a secret, which is rare. topSite gives the site of both
+// sides, so they compare by one rule. A holding tab that is gone at the read (unknown_tab of readTab)
+// is skipped, because its entry and its place in the set go at onRemoved; any other failure of that
+// read refuses (the safe side).
+export async function checkScript(client: string, tabId: number): Promise<void> {
+  const entries = await safetyEntries();
+  const holding = Object.keys(entries)
+    .map(Number)
+    .filter((id) => holdsSecret(id, safetyWithDefaults(entries[id])));
+  if (holding.includes(tabId)) throw new ToolError(scriptSecretError());
+  if (holding.length === 0) return;
+  const tabs = await getTabs(client);
+  const others = holding.filter((id) => tabs.includes(id));
+  if (others.length === 0) return;
+  const [site, sites] = await Promise.all([topSite(tabId), Promise.allSettled(others.map(topSite))]);
+  const reaches = (read: PromiseSettledResult<string | null>) =>
+    read.status === "fulfilled" ? site === null || read.value === site : !isGoneTab(read.reason);
+  if (sites.some(reaches)) throw new ToolError(scriptSecretError());
+}
+
+// The error of readTab for a tab that is gone (tabFailure of cdp_errors.ts).
+const isGoneTab = (thrown: unknown): boolean => thrown instanceof ToolError && thrown.error.code === "unknown_tab";
 
 // A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
 // command (spec 17.4, Secrets, items 10 and 12). A hidden field shows nothing, so secret_in_page
