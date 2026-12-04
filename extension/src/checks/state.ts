@@ -1,7 +1,8 @@
 // The step `state` of the pipeline (spec 17.4, Order of the checks, step 3; D57): a tab in
 // the state `user` refuses act, navigate, and tab_close with user_has_control (#254). The
 // inner secret_site takes the steps of an act (spec 17.4, Secrets), and form_fill changes a
-// page as an act does (spec 17.5, Rules for each P1 tool, item 1). The read tools, and
+// page as an act does (spec 17.5, Rules for each P1 tool, item 1). clipboard reads or changes the
+// system clipboard for an agent tab, so the state user refuses both ops (#416). The read tools, and
 // hand_over and wait_for, pass, so a second hand_over gives the same result and a wait for
 // user_done can run.
 
@@ -9,7 +10,7 @@ import type { ProtocolError } from "../proto.js";
 import { safetyOf } from "../tab_safety.js";
 import type { Check } from "./pipeline.js";
 
-const STATE_TOOLS = ["act", "navigate", "tab_close", "secret_site", "form_fill"];
+const STATE_TOOLS = ["act", "navigate", "tab_close", "secret_site", "form_fill", "clipboard"];
 
 // The texts of spec 17.4, Error codes.
 function userHasControlError(): ProtocolError {

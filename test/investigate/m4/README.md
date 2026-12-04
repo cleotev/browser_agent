@@ -1,12 +1,12 @@
 # M4 investigation kit
 
-This kit answers the rows J1 to J10 of the M4 investigation (#400, plan decision D4, gate step INV of plan 9.3) on scratch Chromes beside the real Chrome, with no model and no person. No research lens of M4 started Chrome, so each "INV" default of plan section 6 comes from Chromium source or from docs. Each row tests one default on Chrome 158, the gate Chrome (D5). One run writes `$LBA_GATE_OUT/records-m4.md`, one dated row for each row of the kit, `verified` or `failed`. A default that the run does not confirm gets an issue with the label `found-by:INV`, against the issue that owns the default, with its fallback. `records-m4.md` in this folder is the copy of the run of record, and spec 17.5, "Investigation records", has one line for each row.
+This kit answers the rows J1 to J10 of the M4 investigation (#400, plan decision D4, gate step INV of plan 9.3), and the row J11 of #416, the clipboard read that the person chose after J2 (#528), on scratch Chromes beside the real Chrome, with no model and no person. No research lens of M4 started Chrome, so each "INV" default of plan section 6 comes from Chromium source or from docs. Each row tests one default on Chrome 158, the gate Chrome (D5). One run writes `$LBA_GATE_OUT/records-m4.md`, one dated row for each row of the kit, `verified` or `failed`. A default that the run does not confirm gets an issue with the label `found-by:INV`, against the issue that owns the default, with its fallback. `records-m4.md` in this folder is the copy of the run of record of #400, with the J11 line of the run of #416 after J10, and spec 17.5, "Investigation records", has one line for each row.
 
 Each row below has one section, one `Record:` line, and one start snippet. `run.sh` has the list of rows. The code is the source of truth. If this file and the code differ, fix this file.
 
 ## Run
 
-`make investigate-m4` is the only way to a real run. It holds the display awake, runs `make gate-preflight`, builds the tools, and runs `run.sh`. It starts scratch Chromes beside the user's Chrome, so do not run `run.sh` by hand with no flag. The run takes about 7 minutes (22 at worst), takes the keyboard focus for about 5 seconds at its setup, and uses the pasteboard of the computer in J2 and J3 (see [The pasteboard](#the-pasteboard)). No row leaves the computer.
+`make investigate-m4` is the only way to a real run. It holds the display awake, runs `make gate-preflight`, builds the tools, and runs `run.sh`. It starts scratch Chromes beside the user's Chrome, so do not run `run.sh` by hand with no flag. The run takes about 8 minutes (27 at worst), takes the keyboard focus for about 5 seconds at its setup, and uses the pasteboard of the computer in J2, J3, and J11 (see [The pasteboard](#the-pasteboard)). No row leaves the computer.
 
 These forms touch no tool and no pasteboard, and each needs no `M1_BIN`:
 
@@ -27,8 +27,8 @@ A run leaves these files in `$LBA_GATE_OUT`:
 
 | Path | What it is |
 |---|---|
-| `records-m4.md` | The 10 rows in the order of the ids, then the line of `END`, then the line of the pasteboard. |
-| `evidence/` | For each step `<run>.result` (the whole answer, with `detail`) and `<run>.chunks`, and `<run>.second` for the open step of J2. The files of the shell help: `<key>-windows.txt`, `<key>-bubble.ax`, and `wants.log` (each answer). The fields, keys, and fails of each row. |
+| `records-m4.md` | The 11 rows in the order of the ids, then the line of `END`, then the line of the pasteboard. |
+| `evidence/` | For each step `<run>.result` (the whole answer, with `detail`) and `<run>.chunks`, and `<run>.second` for the open step of J2 and of J11. The files of the shell help: `<key>-windows.txt`, `<key>-bubble.ax`, and `wants.log` (each answer). The fields, keys, and fails of each row. |
 | `snippets/` | The snippets of this file. |
 | `ext-inv4/` | The test copy of the extension (see below). |
 | `pages/` | The copy of `test/pages` that the server serves, with `inv4/` for the plan and the answers of the shell help. |
@@ -39,10 +39,10 @@ A run leaves these files in `$LBA_GATE_OUT`:
 ## Order of a run
 
 1. `scratch prepare`, the server with a copy of `test/pages`, the file facts of J7 (the four paths and the SHA-256 of `note.txt`), the test copy (it holds the port of the server), one `scratch setup` of that copy (the setup takes the keyboard focus for about 5 seconds), and `lba register`.
-2. The rows J1 to J10, in the order of the list in `run.sh`. Every row is a start row (decision 1 of #400): it has no debug step, and the kit runs no `scratch debug`.
+2. The rows J1 to J11, in the order of the list in `run.sh`. Every row is a start row (decision 1 of #400): it has no debug step, and the kit runs no `scratch debug`.
    - A **start** step (`s:<part>`) writes the plan file `pages/inv4/plan.json`, starts a normal scratch Chrome (`scratch start`, with `--profile-directory` as its only flag), serves the shell help, and waits for the result. The boot file of the test copy reads the plan at the worker start and runs the part of the row that it names. The step then writes an idle plan and runs `scratch stop`. A row that decides a design runs in a normal start, because a flagged Chrome can differ (`test/investigate/m2/README.md`, "Order of a run").
-   - Only J2 has two steps. `s:j2+` opens the agent window and keeps that Chrome running. The **open** step `o:j2b` waits 5 s, runs `scratch second` (one more Chrome process with `--profile-directory` as its only flag, which hands off to the running Chrome and opens a window in front, as a person does from the Dock), runs its part on that Chrome, and then stops it.
-   - The pasteboard is saved before the first clipboard row that runs (J2, or J3 with `INV4_ONLY=J3`) and put back after the last one.
+   - Only J2 and J11 have two steps. `s:j2+` (`s:j11+`) opens the agent window and keeps that Chrome running. The **open** step `o:j2b` (`o:j11b`) waits 5 s, runs `scratch second` (one more Chrome process with `--profile-directory` as its only flag, which hands off to the running Chrome and opens a window in front, as a person does from the Dock), runs its part on that Chrome, and then stops it.
+   - The pasteboard is saved before the first clipboard row that runs (J2, or J3 or J11 with `INV4_ONLY`) and put back after the last one.
 3. `END` runs `scratch stop --pass`, which shows that the pids of the real Chrome are the same as before the run. The exit hook puts the pasteboard back if a row did not, and writes `records-m4.md`.
 
 ## The test copy
@@ -51,7 +51,8 @@ A run leaves these files in `$LBA_GATE_OUT`:
 
 - `manifest.json` gets `host_permissions` with the one host `http://127.0.0.1/*`, the page server, for the reports of the boot file. The manifest of the product has no host permission, and no other permission is added. `localhost`, the host of the frame of J4 and J5, has no host permission in the copy either. No row is known to depend on the host permission: the clipboard, file access, and the CDP events are not gated by it.
 - `dist/inv4_boot.js` is `inv4_boot.js` of this folder, with the port of the server in its line `const BASE = "..."`.
-- `dist/inv4_rows.js` holds the start fences of this file, in the order of the rows.
+- `dist/inv4_rows.js` holds the start fences of this file, in the order of the rows. It starts with `import { readClipboard } from "./clipboard_read.js";` and sets `globalThis.inv4_read_clipboard`, so J11 calls the shipped read of the clipboard (#416), the built `extension/src/clipboard_read.ts`. A module worker has no `import()`.
+- The copy keeps the permissions of the product, `clipboardRead` and `offscreen` among them, and its `key`, and it holds `offscreen.html` and `dist/offscreen.js`, the page of the read. `run.sh` stops the setup if one of the three files is missing.
 - `dist/worker.js` gets `import "./inv4_boot.js";` and `import "./inv4_rows.js";` before its first line.
 
 The copy has no gate tap, no pin of the toolbar button, and no listing of a Downloads folder: no row needs them.
@@ -70,7 +71,7 @@ The copy has no gate tap, no pin of the toolbar button, and no listing of a Down
 - `clipClass(value)`: `lba-inv-clip-1`, `lba-inv-clip-2`, `empty`, or `other`.
 - `ask(action, arg)`, the shell help, and its wrappers `pbRead`, `pbWrite`, `bubble`, `logForm`, `waitLog`, and `windowsRead`.
 - `row(id, parts)`: each start fence registers the parts of its row.
-- The start runner. At each worker start, and at each new window (`chrome.windows.onCreated`, for the open step of J2), it reads `inv4/plan.json`. For a plan with the kind `start` it runs the part one time for each run id (a worker that wakes again in the same Chrome finds the id in `chrome.storage.session` and runs nothing), calls an extension API every 5 s so the worker lives through a long wait, and posts the result. The result goes as base64 chunks, each a form post `POST /204?page=inv4&ev=chunk&run=<run>&i=<i>` with the field `d`, so the server log keeps it in `form.d`, and then `GET /204?page=inv4&ev=done&run=<run>&n=<count>`. It also posts `ev=begin` at the start of a part, so a step that gets no result says whether the worker began (decision 5 of #400).
+- The start runner. At each worker start, and at each new window (`chrome.windows.onCreated`, for the open steps of J2 and J11), it reads `inv4/plan.json`. For a plan with the kind `start` it runs the part one time for each run id (a worker that wakes again in the same Chrome finds the id in `chrome.storage.session` and runs nothing), calls an extension API every 5 s so the worker lives through a long wait, and posts the result. The result goes as base64 chunks, each a form post `POST /204?page=inv4&ev=chunk&run=<run>&i=<i>` with the field `d`, so the server log keeps it in `form.d`, and then `GET /204?page=inv4&ev=done&run=<run>&n=<count>`. It also posts `ev=begin` at the start of a part, so a step that gets no result says whether the worker began (decision 5 of #400).
 
 ## Shell help
 
@@ -82,14 +83,14 @@ Some rows need an act that only the system can do: a read of the windows or of t
 | `key-escape` | none | activate, then `uidrive key escape` | `rc` (3 is the focus guard) |
 | `bubble` | none | One full AX list of the scratch pid (`uidrive list` with no select, as `cc1_save_ax`), with the home path and the host name replaced, into `evidence/<key>-bubble.ax`. Then the lines that match the words of a prompt of Chrome itself (`INV4_BUBBLE_RE` of `run.sh`: "wants to", "copied to the clipboard", "clipboard blocked" or "clipboard access", or a button "Allow", "Block", or "Never allow"). | `shown` (`yes`, `no`, `not measured: uidrive list exited with <rc>`, or `not measured: a dark tree` for a list of `CC1_DARK_ROWS` rows or less), `rows`, `nodes` (JSON: at most 10 lines, each cut to 240 characters) |
 | `log-form` | marker | The host, the path, and the form of each log line of the step whose path has the marker (letters, digits, dots, hyphens; else `rc=refused`) | `lines` (JSON) |
-| `pb-read` | none | Only in a clipboard row (J2, J3), else `rc=refused`. `pbpaste`, compared byte for byte. | `class`: `lba-inv-clip-1`, `lba-inv-clip-2`, `empty`, or `other`; `rc=1` with no class when `pbpaste` fails |
+| `pb-read` | none | Only in a clipboard row (J2, J3, J11), else `rc=refused`. `pbpaste`, compared byte for byte. | `class`: `lba-inv-clip-1`, `lba-inv-clip-2`, `empty`, or `other`; `rc=1` with no class when `pbpaste` fails |
 | `pb-write` | `lba-inv-clip-1` or `lba-inv-clip-2` | Only those two texts, only in a clipboard row, and only while the text of the person is saved (else `rc=refused` with `why`). `pbcopy` of the text. | `rc`, `t_ms` |
 
-**The privacy rule.** The text on the pasteboard is never printed, logged, put in an answer, an evidence file, or a record: `pb-read` answers only its class. In the worker, each value that can come from the pasteboard (a `readText` result, a field value after a paste or a cut) goes through `inv4.clipClass` before it enters a record, a `detail`, or a log, and the raw reply of a read is dropped at once. The line of the restore names no text and no size.
+**The privacy rule.** The text on the pasteboard is never printed, logged, put in an answer, an evidence file, or a record: `pb-read` answers only its class. In the worker, each value that can come from the pasteboard (a `readText` result, the text of a read through the offscreen document, a field value after a paste or a cut) goes through `inv4.clipClass` before it enters a record, a `detail`, or a log, and the raw reply of a read is dropped at once. The line of the restore names no text and no size.
 
 ## The pasteboard
 
-A scratch Chrome and the person share the pasteboard of macOS (plan D35). The kit keeps the text of the person through J2 and J3 (decision 4 of #400):
+A scratch Chrome and the person share the pasteboard of macOS (plan D35). The kit keeps the text of the person through J2, J3, and J11 (decision 4 of #400):
 
 - Before the first clipboard row that runs, the main shell saves the output of `pbpaste` to `$LBA_GATE_OUT/pasteboard.saved` with mode 0600 and prints `PASTEBOARD saved before <id> (mode 0600)`. A failed `pbpaste` leaves nothing saved: each clipboard row is then `BLOCKED: the pasteboard rule (D35): no saved pasteboard`, and no `pb-write` runs.
 - Each clipboard row writes only the two fixed texts `lba-inv-clip-1` and `lba-inv-clip-2`, through `pb-write`, which refuses any other text and any write with no saved text.
@@ -97,7 +98,7 @@ A scratch Chrome and the person share the pasteboard of macOS (plan D35). The ki
 - The exit hook runs the restore again first, before anything else, and it does nothing if the text is already back. While a saved text waits, the hook first runs `scratch stop`, so the Chrome of a row that a signal cut cannot write the pasteboard after the restore. `HUP`, `INT`, and `TERM` exit the main shell (codes 129, 130, 143), so the exit hook runs on a signal too. `INT` (Ctrl-C) reaches the whole process group and acts at once. `TERM` or `HUP` to the main shell acts when the running row ends, at most its limit later, because bash runs the trap after the child. The watcher of the scratch Chrome stops the Chrome of a row that a signal cut. The gaterun rows of M4 do not restore the pasteboard on a signal (`test/acceptance/M4.md`, "Notes for the gate runs"), and this kit does.
 - A run that finds a `pasteboard.saved` of an earlier run in its `LBA_GATE_OUT` stops before any row: put the text back with `pbcopy` and remove the file, or use a new `LBA_GATE_OUT`.
 - `pbpaste` and `pbcopy` keep only text, as UTF-8 (`LC_ALL=en_US.UTF-8`). With no text on the pasteboard, or an item that is not text (an image, a file), the save is empty and the restore puts back an empty text: a recorded limit of D35, and the line of the restore says "saved: no text".
-- Do not copy anything while the run goes: J2 and J3 read the pasteboard and count any other text as `other`.
+- Do not copy anything while the run goes: J2, J3, and J11 read the pasteboard and count any other text as `other`.
 
 ## Record form
 
@@ -107,7 +108,7 @@ The columns of `records-m4.md`:
 | Date | Chrome | ID | Kind | Spec | Status | Record |
 ```
 
-- `Kind` is `start`, or `start+ui` for a start row whose shell help uses `uidrive` (J2 and J9). J3 uses only the pasteboard and the server log, so it is `start`.
+- `Kind` is `start`, or `start+ui` for a start row whose shell help uses `uidrive` (J2, J9, and J11). J3 uses only the pasteboard and the server log, so it is `start`.
 - `Spec` comes from the `Record:` line of the row: the decisions that it tests, so that an owner issue finds its record.
 - `Status` is `verified` when each step ran and each default check of the row holds, and `failed` when a check does not hold or a step was blocked.
 - `Record` is `k=v; k=v`. The fields come from the `Record:` line, from the steps in order. A failed check adds `FAIL=<checks, split by " / ">` and `owner=<issue>`, and prints `NOTE FAIL <id> (<owner>): ...`. A check that starts with `not measured:` says that the row could not measure its default. The exit code does not change for a failed check: the run measured it, and the agent of #400 files the defect.
@@ -141,6 +142,10 @@ The stop check of the pasteboard ran after the run of record, in a new `LBA_GATE
 After the review fixes (ec64766) and the simplify pass (f1bbbe9), a confirmation run on f1bbbe9 (126 s) gave the same 10 statuses, the same fails, END, and the pasteboard line.
 
 The evidence of the four runs is in `lba-gate-evidence/m4/`: `trial-400-20261204T020819Z/` (the run of record), `trial-400-20261204T020408Z/` (the earlier run), `trial-400-j3-20261204T021041Z/` (the stop check), and `trial-400-20261204T023735Z-final/` (the confirmation run). A command line in this section must not use the banned words of `test/gate/static_test.go`.
+
+**2026-12-04, Chrome 158.0.8127.108, J11 (#416).** `INV4_ONLY=J11 make investigate-m4` on commit f03acdf, with `LBA_GATE_OUT` at `~/lba-gate-evidence/m4/trial-416-20261204T091634Z/`, from 09:16:34Z, about 30 s: the preflight passed, J11 `verified`, `END` passed, the pasteboard line was `PASS pasteboard: put back at the end of J11, ...` with "saved: no text", and make exited 0. The SHA-1 of `pbpaste` and `git status --short extension` (empty) were the same before and after the run. Both reads through the offscreen document resolved with `ok true` and the fixed text on the pasteboard (27 ms, then 11 ms), with no bubble, the window of the person in front before and after the reads, no debugger on the agent tab, and no offscreen document before or after. The J11 line of `records-m4.md` in this folder is the line of that run. A copy of the evidence is in `lba-gate-evidence/m4/` of the share.
+
+An earlier J11 run of that day, with `LBA_GATE_OUT` on the share (`/Volumes/My Shared Files/...`), was `BLOCKED: no result of J11-j11b-... in 150 s`: `run.sh` read the server log of the share late, so it saw the done of j11 about 2 minutes after the worker sent it and answered no request of the shell help of j11b. Keep `LBA_GATE_OUT` on the local disk, as the run of record of #400 did, and copy the evidence to the share after the run.
 
 # The rows
 
@@ -1242,6 +1247,141 @@ Record: `J10` | D18, D31, AM5 | title=<value or error, ms>; promise=<value or er
       } finally {
         if (L !== null) await L.stop();
         await inv4.closeWindow(win.windowId);
+      }
+    },
+  });
+})();
+```
+
+## `J11`: The clipboard read through the offscreen document in a background agent window
+
+Question: the fallback of D33 that the person chose after J2 (#528, option 1). Decisions D32, D33, and AM30. Owner #416. Page: `m4/clipboard.html`. Kind `start+ui`, steps `s:j11+,o:j11b`. The row runs the read path that ships: `readClipboard` of the built `extension/src/clipboard_read.ts`, which the rows file of the test copy imports (see [The test copy](#the-test-copy)), with the permissions `clipboardRead` and `offscreen` of the product manifest. The read opens `offscreen.html`, which pastes into a textarea of its own (`extension/src/offscreen.ts`), and closes it.
+
+**Default.** In a background agent window, a read through the offscreen document with `clipboardRead` resolves with the text on the pasteboard, and Chrome shows no prompt of its own.
+
+**Steps.**
+
+1. **j11** (`s:j11+`, the Chrome keeps running): open the agent window on the page, and keep its window id and tab id in the state of the worker and in `chrome.storage.session` (`inv4_j11`).
+2. `run.sh` waits 5 s and runs `scratch second`: a window in front, as a window of the person.
+3. **j11b** (`o:j11b`, started by `chrome.windows.onCreated`): after 1.5 s, find the agent window (the state of the worker, else the store, else a tab query), and record which window Chrome focused last and `windows`.
+4. `pb-write lba-inv-clip-1`, then the count of the offscreen documents of the extension (`chrome.runtime.getContexts` with `OFFSCREEN_DOCUMENT`).
+5. The read: `inv4_read_clipboard()` with a deadline of 10 s. Its `ok` and the class of its text (through `clipClass` at once) go to the record, with its time. Then whether a debugger is attached to the agent tab (`chrome.debugger.getTargets`), 1 s, `pb-read`, `bubble`, and `windows`.
+6. The warm read: `pb-write lba-inv-clip-2`, the read again, 1 s, `pb-read`, and `bubble`.
+7. Which window Chrome focused last, the count of the offscreen documents again, and the permission names of the manifest of the test copy (`chrome.runtime.getManifest().permissions`). The part sends no CDP command: no attach and no focus emulation. `finally` closes the agent window, and `run.sh` stops Chrome after the step.
+
+**Pass.** Both reads resolve with `ok: true` and the class of the text on the pasteboard (`lba-inv-clip-1`, then `lba-inv-clip-2`). No bubble shows after either. No offscreen document is left after the reads. A bubble read that is `not measured` is a failed check (run `INV4_ONLY=J11` again), and so is an agent window that Chrome focused last before the read: the row then did not measure a background window. `contexts_before`, `cdp`, `windows_read`, `front_after`, and `permissions` are records with no pass rule.
+
+**Fallback.** None in the kit. A failed J11 goes to #416, and the orchestrator asks the person (#528).
+
+Record: `J11` | D32, D33, AM30, #528 | agent_window=<window id, tab id>; front=<the window in front at the read: second or agent, rows and above of windows>; pb_write_1=<rc of pb-write lba-inv-clip-1>; contexts_before=<count of offscreen documents before the read>; read=<resolved with ok and the class, rejected with the error, or pending, and ms>; cdp=<none sent by the part, and whether a debugger is attached to the agent tab at the read>; pb_at_read=<class>; bubble_read=<yes, no, or not measured, with nodes>; windows_read=<rows, above>; pb_write_2=<rc of pb-write lba-inv-clip-2>; warm_read=<as read>; pb_at_warm=<class>; bubble_warm=<yes, no, or not measured, with nodes>; front_after=<the window in front after the reads: second or agent>; contexts_after=<count of offscreen documents after the reads>; permissions=<the permission names of the manifest of the test copy>
+
+```js snippet=j11
+(() => {
+  // The clipboard read through the offscreen document in a background agent window (J11).
+  // README.md, J11, has the steps. The read is readClipboard of the built
+  // extension/src/clipboard_read.ts, which the rows file imports. A text that can come from
+  // the pasteboard enters the record only through inv4.clipClass. The part sends no CDP
+  // command.
+  const KEY = "inv4_j11";
+  const PAGE = "m4/clipboard.html";
+  const READ_MS = 10000;
+  const known = (c) => inv4.CLASSES.includes(c);
+  const bubbleText = (b) => (b.nodes.length === 0 ? b.shown : `${b.shown}, ${b.nodes.join(" / ")}`);
+  const findAgent = async () => {
+    if (globalThis.inv4_j11 !== undefined) return { ...globalThis.inv4_j11, from: "worker" };
+    const stored = (await chrome.storage.session.get(KEY))[KEY];
+    if (stored !== undefined) return { ...stored, from: "storage" };
+    const tab = (await chrome.tabs.query({})).find((t) => (t.url ?? "").includes(`/${PAGE}`));
+    return tab === undefined ? null : { windowId: tab.windowId, tabId: tab.id, from: "query" };
+  };
+  const inFrontOf = async (agent) => {
+    const last = await inv4.attempt(() => inv4.frontWindow(), 5000);
+    return last.ok ? (last.value === agent.windowId ? "agent" : "second") : `not measured: ${last.error}`;
+  };
+  // offscreen counts the offscreen documents of the extension.
+  const offscreen = async () => {
+    const got = await inv4.attempt(() => chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] }), 5000);
+    return got.ok ? String(got.value.length) : `not measured: ${got.error}`;
+  };
+  const attached = async (tabId) => {
+    const got = await inv4.attempt(() => chrome.debugger.getTargets(), 5000);
+    if (!got.ok) return `not measured: ${got.error}`;
+    const target = got.value.find((t) => t.tabId === tabId);
+    return target === undefined ? "no target" : inv4.yesNo(target.attached);
+  };
+  // read runs one readClipboard with a deadline and keeps only ok and the class of the
+  // text: the raw reply goes at once.
+  const read = async () => {
+    const state = await inv4.timed(Promise.resolve().then(() => globalThis.inv4_read_clipboard()), READ_MS);
+    const reply = state.value;
+    state.value = null;
+    if (!state.done) return { kind: "pending", ms: READ_MS, text: `pending, no reply in ${READ_MS} ms` };
+    if (!state.ok) return { kind: "rejected", ms: state.ms, text: `rejected ${state.error}` };
+    const ok = reply?.ok === true;
+    const cls = inv4.clipClass(reply?.text);
+    return { kind: "resolved", ms: state.ms, ok, cls, text: `resolved ok ${ok}, ${cls}` };
+  };
+  inv4.row("J11", {
+    j11: async () => {
+      const win = await inv4.openWindow(inv4.page(PAGE));
+      const ids = { windowId: win.windowId, tabId: win.tabId };
+      globalThis.inv4_j11 = ids;
+      await chrome.storage.session.set({ [KEY]: ids });
+      return inv4.done("J11", { agent_window: `window ${ids.windowId}, tab ${ids.tabId}` }, [], {});
+    },
+    j11b: async () => {
+      const record = inv4.blank(["front", "pb_write_1", "contexts_before", "read", "cdp", "pb_at_read", "bubble_read", "windows_read",
+        "pb_write_2", "warm_read", "pb_at_warm", "bubble_warm", "front_after", "contexts_after", "permissions"]);
+      const fails = [];
+      const detail = {};
+      let agent = null;
+      try {
+        await inv4.sleep(1500);
+        agent = await findAgent();
+        if (agent === null) throw new Error(`no agent window with ${PAGE}`);
+        detail.agent = `${agent.from}: window ${agent.windowId}, tab ${agent.tabId}`;
+        const inFront = await inFrontOf(agent);
+        record.front = `${inFront}, ${(await inv4.windowsRead()).text}`;
+        record.pb_write_1 = await inv4.pbWrite(inv4.CLIP1);
+        record.contexts_before = await offscreen();
+
+        const first = await read();
+        record.read = `${first.text}, ${first.ms} ms`;
+        record.cdp = `none sent by the part, agent tab attached ${await attached(agent.tabId)}`;
+        await inv4.sleep(1000);
+        const pbR = await inv4.pbRead();
+        record.pb_at_read = pbR;
+        const bR = await inv4.bubble();
+        record.bubble_read = bubbleText(bR);
+        record.windows_read = (await inv4.windowsRead()).text;
+
+        record.pb_write_2 = await inv4.pbWrite(inv4.CLIP2);
+        const warm = await read();
+        record.warm_read = `${warm.text}, ${warm.ms} ms`;
+        await inv4.sleep(1000);
+        const pbW = await inv4.pbRead();
+        record.pb_at_warm = pbW;
+        const bW = await inv4.bubble();
+        record.bubble_warm = bubbleText(bW);
+        record.front_after = await inFrontOf(agent);
+        record.contexts_after = await offscreen();
+        record.permissions = (chrome.runtime.getManifest().permissions ?? []).join(",");
+
+        if (inFront !== "second") fails.push(`not measured: the window that Chrome focused last before the read was ${inFront}, so the row did not measure a background window`);
+        for (const [name, r, pb, want] of [["read", first, pbR, inv4.CLIP1], ["warm read", warm, pbW, inv4.CLIP2]]) {
+          if (r.kind !== "resolved") fails.push(`#528: the ${name} through the offscreen document did not resolve: ${r.text}`);
+          else if (!r.ok) fails.push(`#528: the ${name} gave ok false, class ${r.cls}`);
+          else if (r.cls !== (known(pb) ? pb : want)) fails.push(`#528: the ${name} gave ${r.cls}, the pasteboard held ${pb}`);
+          else if (r.cls !== want) fails.push(`not measured: the pasteboard held ${pb} at the ${name}, not ${want}`);
+        }
+        for (const [when, b] of [["read", bR], ["warm read", bW]]) {
+          if (b.shown === "yes") fails.push(`#528: Chrome showed its own prompt after the ${when}: ${b.nodes.join(" / ")}`);
+          else if (b.shown !== "no") fails.push(`not measured: the bubble read after the ${when}: ${b.shown}`);
+        }
+        if (record.contexts_after !== "0") fails.push(`#528: offscreen documents after the reads: ${record.contexts_after}, not 0`);
+        return inv4.done("J11", record, fails, detail);
+      } finally {
+        if (agent !== null) await inv4.closeWindow(agent.windowId);
       }
     },
   });

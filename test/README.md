@@ -1192,14 +1192,14 @@ A step with no such line or no such path fails. The two logs keep time in two un
 
 ```json
 "steps": [
-  {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+  {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
   {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
   ...
 ],
-"cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]
+"cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]
 ```
 
-`$$1` gives the shell `$1`. A lone `$1` in a row is a reference named `1` with no source, a table error, so the form `printf %s \"$1\" | /usr/bin/pbcopy` of the text of #399 does not load: its dry run gives `FAIL table: <file>: row <id>: cleanup step 1 (cmd): reference $1 has no source`. The saved text goes in as an argument of the shell (`$pb_text` after `sh`), never inside the script text, so no text of the pasteboard runs as a command. `pbcopy` reads its input, so the restore is a `cmd` step with `/bin/sh -c`. The rows use a fixed test text, such as `lba-clip-test`. A pasteboard that holds no text (an image, a file) is not saved: that is a recorded limit (D35). A run stopped by a signal runs no cleanup step, so it does not put the pasteboard back.
+`$$1` gives the shell `$1`. A lone `$1` in a row is a reference named `1` with no source, a table error, so the form `printf %s \"$1\" | /usr/bin/pbcopy` of the text of #399 does not load: its dry run gives `FAIL table: <file>: row <id>: cleanup step 1 (cmd): reference $1 has no source`. The saved text goes in as an argument of the shell (`$pb_text` after `sh`), never inside the script text, so no text of the pasteboard runs as a command. `pbcopy` reads its input, so the restore is a `cmd` step with `/bin/sh -c`. `pbpaste` and `pbcopy` take the text encoding from the locale, and a run from a shell with no `LANG` would save and put back a changed text, so both run with `LC_ALL=en_US.UTF-8`, as the INV kit does (`test/investigate/m4/run.sh`, #416). The rows use a fixed test text, such as `lba-clip-test`. A pasteboard that holds no text (an image, a file) is not saved: that is a recorded limit (D35). A run stopped by a signal runs no cleanup step, so it does not put the pasteboard back.
 
 **A `tools/list` read (AM35).** It is a `cmd` step with `$bin/probe` and a call file that `files` writes under `$root`. `["$bin/probe", "--calls", "<file under $root>", "--", "$bin/lba", "mcp"]` runs a daemon with the environment of the row, so it reads the config of the row, and its daemon links to the scratch host for its short life. `["$bin/probe", "--calls", "<file under $root>", "--", "/usr/bin/env", "LBA_TEST_ROOT=$root/<folder>", "LBA_TEST_CHROME_HOME=", "$bin/lba", "mcp"]` gives the daemon a root of its own, so the scratch host, which watches the socket folder of `$root`, never sees it, as `make toolsize` does. `M4-RUNNER-1` uses the second form.
 

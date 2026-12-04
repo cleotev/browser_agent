@@ -234,7 +234,7 @@ acceptance-m3-c: gate-awake build gate-lba
 	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
 	"$(GATE_BIN)/clientrun" grid --test T8 --real-profile --runs 1 $(foreach t,$(M3C_TASKS),--task $(t)) --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
-# The M4 investigation (#400): the rows J1 to J10 of test/investigate/m4, on scratch
+# The M4 investigation (#400): the rows J1 to J11 of test/investigate/m4, on scratch
 # Chromes. It is not part of test. test/investigate/m4/README.md has the rows. It reads
 # GATE_DRY_RUN as investigate does, so a dry preflight never leads to a real run.
 investigate-m4: gate-awake gate-preflight gate-run-tools

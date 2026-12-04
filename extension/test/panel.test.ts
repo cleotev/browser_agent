@@ -519,6 +519,26 @@ test("C2 a record_gif row shows record_gif start or record_gif stop in the tool 
   assert.deepEqual(tools.map((cell) => cell.getAttribute("title")), ["record_gif", "record_gif stop", "record_gif stop", "record_gif start"]);
 });
 
+// Plan 8.2, state C2 (#416): the tool cell of a clipboard row names its op, "clipboard read" or
+// "clipboard write", as "record_gif start", and the row keeps its five cells.
+test("C2 a clipboard row shows clipboard read or clipboard write in the tool cell and its title, with the site and the status", async (t) => {
+  const { doc } = await panelWith(t, {
+    clients: HERMES,
+    call_ring: [
+      call("write", { tool: "clipboard", action: "write", site: "127.0.0.1:8765" }),
+      call("read", { tool: "clipboard", action: "read", site: "127.0.0.1:8765" }),
+      call("declined", { tool: "clipboard", action: "read", site: "", status: "error", code: "protected_action_declined" }),
+    ],
+  });
+  assert.deepEqual(rows(doc), [
+    ["09:07:03", "hermes", "clipboard read", "", "protected_action_declined"],
+    ["09:07:03", "hermes", "clipboard read", "127.0.0.1:8765", "ok"],
+    ["09:07:03", "hermes", "clipboard write", "127.0.0.1:8765", "ok"],
+  ]);
+  const tools = findAll(doc.body, "td").filter(({ className }) => className === "tool");
+  assert.deepEqual(tools.map((cell) => cell.getAttribute("title")), ["clipboard read", "clipboard read", "clipboard write"]);
+});
+
 test("V2 a log row with no field or an empty field shows only the site", async (t) => {
   const { doc } = await panelWith(t, { clients: HERMES, call_ring: [call("one"), call("two", { field: "" })] });
   assert.deepEqual(rows(doc), [

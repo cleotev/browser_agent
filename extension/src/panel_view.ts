@@ -167,7 +167,8 @@ function pathRow(doc: Document, path: string): HTMLElement {
   return termRow(doc, "Path", value);
 }
 
-// The tool cell of an act names the action, as "act click" (UI state C1).
+// The tool cell of an act names the action, as "act click" (UI state C1), and the one of a
+// record_gif or a clipboard its op, as "record_gif start" or "clipboard read" (plan 8.2, C2).
 function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }

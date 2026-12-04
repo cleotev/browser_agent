@@ -111,6 +111,22 @@ test("ringStart gives a record_gif its op, start or stop, and no other value", (
   assert.equal("action" in act, false, "an act keeps only an act action");
 });
 
+// Plan 8.2, state C2 (#416): a clipboard entry names its op, for the tool cell "clipboard read",
+// and holds no other value of its args: never the text of a write.
+test("ringStart gives a clipboard its op, read or write, and no other value, and the entry holds no text", () => {
+  for (const op of ["read", "write"]) {
+    const [entry] = ringStart([], call("a", { tool: "clipboard", args: { tab_id: 12, op, text: "lba-clip-test" } }), {}, NOW);
+    assert.equal(entry.action, op);
+    assert.equal(JSON.stringify(entry).includes("lba-clip-test"), false, op);
+  }
+  for (const op of ["paste", "start", 5, undefined]) {
+    const [entry] = ringStart([], call("a", { tool: "clipboard", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal("action" in entry, false, String(op));
+  }
+  const [gif] = ringStart([], call("b", { tool: "record_gif", args: { op: "read" } }), {}, NOW);
+  assert.equal("action" in gif, false, "a record_gif keeps only its own ops");
+});
+
 // Plan 6.2, V2, and spec 17.4, Secrets, item 15 (D55; #259): the slot `field` of a type_secret
 // holds the key name only in the form of the daemon, and never the secret.
 test("ringStart keeps the field of a type_secret in the key-name form only, and no secret", () => {

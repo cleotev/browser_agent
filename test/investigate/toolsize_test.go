@@ -350,8 +350,8 @@ func TestToolsizeChildCall(t *testing.T) {
 		t.Fatalf("exit code = %d, stderr %q", code, stderr)
 	}
 	// Each run got its own reply.
-	for _, want := range []string{"measured screenshot=off tools=14 ", "measured screenshot=on tools=15 ",
-		"measured screenshot=off dev_tools=on eval_js=off tools=15 "} {
+	for _, want := range []string{"measured screenshot=off tools=15 ", "measured screenshot=on tools=16 ",
+		"measured screenshot=off dev_tools=on eval_js=off tools=16 "} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output has no %q:\n%s", want, stdout)
 		}
@@ -542,7 +542,7 @@ func fakeLists(onSize int) []toolList {
 // only. So a projection adds 165 bytes to on and 135 to off. The names are of no
 // tool of lba, as a draft of a later milestone would be.
 var testDrafts = drafts{
-	tools:  []draftTool{{toolEntry{"downloads_list", 100}, ""}, {toolEntry{"clipboard", 19}, ""}},
+	tools:  []draftTool{{toolEntry{"downloads_list", 100}, ""}, {toolEntry{"page_zoom", 19}, ""}},
 	fields: []fieldDraft{{"act", "action", "upload_file", 14}, {screenshotTool, "format", "", 30}},
 }
 
@@ -558,26 +558,26 @@ func TestReportForm(t *testing.T) {
 	for _, name := range allTools() {
 		want.WriteString("tool " + name + " bytes=10 tokens=3\n")
 	}
-	want.WriteString(`measured screenshot=off tools=14 bytes=989 tokens=248
-measured screenshot=on tools=15 bytes=1000 tokens=250
-measured screenshot=off dev_tools=on eval_js=off tools=15 bytes=989 tokens=248
-measured screenshot=on dev_tools=on eval_js=off tools=16 bytes=1000 tokens=250
-measured screenshot=off dev_tools=off eval_js=on tools=14 bytes=989 tokens=248
-measured screenshot=on dev_tools=off eval_js=on tools=15 bytes=1000 tokens=250
-measured screenshot=off dev_tools=on eval_js=on tools=15 bytes=989 tokens=248
-measured screenshot=on dev_tools=on eval_js=on tools=16 bytes=1000 tokens=250
+	want.WriteString(`measured screenshot=off tools=15 bytes=989 tokens=248
+measured screenshot=on tools=16 bytes=1000 tokens=250
+measured screenshot=off dev_tools=on eval_js=off tools=16 bytes=989 tokens=248
+measured screenshot=on dev_tools=on eval_js=off tools=17 bytes=1000 tokens=250
+measured screenshot=off dev_tools=off eval_js=on tools=15 bytes=989 tokens=248
+measured screenshot=on dev_tools=off eval_js=on tools=16 bytes=1000 tokens=250
+measured screenshot=off dev_tools=on eval_js=on tools=16 bytes=989 tokens=248
+measured screenshot=on dev_tools=on eval_js=on tools=17 bytes=1000 tokens=250
 draft downloads_list bytes=100 tokens=25
-draft clipboard bytes=19 tokens=5
+draft page_zoom bytes=19 tokens=5
 draft_field act.action=upload_file bytes=14 tokens=4
 draft_field screenshot.format bytes=30 tokens=8
-projection screenshot=off tools=16 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on tools=17 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=on eval_js=off tools=17 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=on eval_js=off tools=18 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=off eval_js=on tools=16 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=off eval_js=on tools=17 bytes=1165 tokens=292 over_budget=false
-projection screenshot=off dev_tools=on eval_js=on tools=17 bytes=1124 tokens=281 over_budget=false
-projection screenshot=on dev_tools=on eval_js=on tools=18 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off tools=17 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on tools=18 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=on eval_js=off tools=18 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=on eval_js=off tools=19 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=off eval_js=on tools=17 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=off eval_js=on tools=18 bytes=1165 tokens=292 over_budget=false
+projection screenshot=off dev_tools=on eval_js=on tools=18 bytes=1124 tokens=281 over_budget=false
+projection screenshot=on dev_tools=on eval_js=on tools=19 bytes=1165 tokens=292 over_budget=false
 `)
 	if out.String() != want.String() {
 		t.Errorf("report:\n%s\nwant:\n%s", out.String(), want.String())
@@ -593,24 +593,24 @@ func TestProjection(t *testing.T) {
 		wantReportFor string
 	}{
 		{"both under", 1000,
-			"projection screenshot=on tools=17 bytes=1165 tokens=292 over_budget=false",
-			"projection screenshot=off tools=16 bytes=1124 tokens=281 over_budget=false", ""},
+			"projection screenshot=on tools=18 bytes=1165 tokens=292 over_budget=false",
+			"projection screenshot=off tools=17 bytes=1124 tokens=281 over_budget=false", ""},
 		{"one token under", 11831,
-			"projection screenshot=on tools=17 bytes=11996 tokens=2999 over_budget=false",
-			"projection screenshot=off tools=16 bytes=11955 tokens=2989 over_budget=false", ""},
+			"projection screenshot=on tools=18 bytes=11996 tokens=2999 over_budget=false",
+			"projection screenshot=off tools=17 bytes=11955 tokens=2989 over_budget=false", ""},
 		{"first byte at the budget", 11832,
-			"projection screenshot=on tools=17 bytes=11997 tokens=3000 over_budget=true",
-			"projection screenshot=off tools=16 bytes=11956 tokens=2989 over_budget=false",
+			"projection screenshot=on tools=18 bytes=11997 tokens=3000 over_budget=true",
+			"projection screenshot=off tools=17 bytes=11956 tokens=2989 over_budget=false",
 			"screenshot=on tokens=3000, screenshot=on dev_tools=on eval_js=off tokens=3000, " +
 				"screenshot=on dev_tools=off eval_js=on tokens=3000, screenshot=on dev_tools=on eval_js=on tokens=3000"},
 		{"one token over", 11836,
-			"projection screenshot=on tools=17 bytes=12001 tokens=3001 over_budget=true",
-			"projection screenshot=off tools=16 bytes=11960 tokens=2990 over_budget=false",
+			"projection screenshot=on tools=18 bytes=12001 tokens=3001 over_budget=true",
+			"projection screenshot=off tools=17 bytes=11960 tokens=2990 over_budget=false",
 			"screenshot=on tokens=3001, screenshot=on dev_tools=on eval_js=off tokens=3001, " +
 				"screenshot=on dev_tools=off eval_js=on tokens=3001, screenshot=on dev_tools=on eval_js=on tokens=3001"},
 		{"both over", 11877,
-			"projection screenshot=on tools=17 bytes=12042 tokens=3011 over_budget=true",
-			"projection screenshot=off tools=16 bytes=12001 tokens=3001 over_budget=true",
+			"projection screenshot=on tools=18 bytes=12042 tokens=3011 over_budget=true",
+			"projection screenshot=off tools=17 bytes=12001 tokens=3001 over_budget=true",
 			"screenshot=off tokens=3001, screenshot=on tokens=3011, " +
 				"screenshot=off dev_tools=on eval_js=off tokens=3001, screenshot=on dev_tools=on eval_js=off tokens=3011, " +
 				"screenshot=off dev_tools=off eval_js=on tokens=3001, screenshot=on dev_tools=off eval_js=on tokens=3011, " +
@@ -705,7 +705,6 @@ func TestFieldDraftErrors(t *testing.T) {
 var wantProperties = map[string][]string{
 	"file_upload":    {"path", "ref", "tab_id"},
 	"downloads_list": {"max"},
-	"clipboard":      {"op", "tab_id", "text"},
 	"console_read":   {"level", "max", "tab_id"},
 	"network_read":   {"id", "max", "tab_id"},
 	"eval_js":        {"script", "tab_id"},
@@ -715,7 +714,6 @@ var wantProperties = map[string][]string{
 // objects. The list is sorted.
 var wantRequired = map[string][]string{
 	"file_upload":  {"path", "ref", "tab_id"},
-	"clipboard":    {"op", "tab_id"},
 	"console_read": {"tab_id"},
 	"network_read": {"tab_id"},
 	"eval_js":      {"script", "tab_id"},
@@ -723,7 +721,7 @@ var wantRequired = map[string][]string{
 
 // wantSwitch is the switch of each draft tool (D8, D17).
 var wantSwitch = map[string]string{
-	"file_upload": "", "downloads_list": "", "clipboard": "",
+	"file_upload": "", "downloads_list": "",
 	"console_read": "dev_tools", "network_read": "dev_tools", "eval_js": "eval_js",
 }
 
