@@ -144,8 +144,9 @@ function siteOfList(list: NetworkList, state: TabState): string | null {
 // A requestWillBeSent of the Document of the top frame (#414): on the top session, of type
 // Document, and of the frame of the last top Page.frameNavigated. Before any such event since the
 // attach, of a frame that the frame map does not know as a child or as the root of a frame
-// session. Known limit, from reasoning: a frame of the top session that existed before the attach
-// and navigates before the first top commit counts as the top frame.
+// session. Known limit, from reasoning: until the first top commit since the attach, a frame of the
+// top session whose Document request comes before its own Page.frameNavigated (a frame from before
+// the attach that navigates, or a new same-process frame) counts as the top frame.
 function topDocument(state: TabState, sessionId: string | undefined, params: Record<string, unknown>): boolean {
   if (sessionId !== undefined || params.type !== "Document") return false;
   const frameId = text(params.frameId);
