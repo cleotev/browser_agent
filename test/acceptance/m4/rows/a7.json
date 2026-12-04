@@ -46,7 +46,7 @@
      {"kind": "wait", "for": "text", "in": "panel", "contains": "127.0.0.1:$port · note.txt", "timeout": "15s"}
    ]},
   {"id": "A7-control", "step": "g1", "uc": ["UC5"], "proves": ["T14"], "tags": [],
-   "title": "file_upload on the Choose file button over the hidden input asks in the extension window (the side panel closed), and after Allow the intercept gives the file to the hidden input with no file panel window, and the multipart route logs note.txt with 20 bytes and its SHA-256",
+   "title": "With the agent tab brought to the front (Chrome opens no file chooser for a tab that is not shown), file_upload on the Choose file button over the hidden input asks in the extension window (the side panel closed), and after Allow the intercept gives the file to the hidden input with no file panel window, and the multipart route logs note.txt with 20 bytes and its SHA-256",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
@@ -54,6 +54,7 @@
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/upload.html"}, "as": "open",
       "expect": {"has": {"page": {"url": "$base/m4/upload.html", "title": "LBA m4 upload"}, "result": {}}}},
      {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "ui", "do": "click", "in": "chrome", "name": "LBA m4 upload", "role": "AXRadioButton"},
      {"kind": "check", "what": "windows", "in": "chrome", "count": 1},
      {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
       "expect": {"has": {"page": {"title": "LBA m4 upload", "items": [{"role": "button", "name": "Choose file"}, {"role": "button", "name": "Send"}]}}}},
