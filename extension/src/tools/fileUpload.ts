@@ -2,10 +2,15 @@
 // The ref, its frame site (D24), and the disabled check come first (targetOf), then DOM.describeNode
 // tells an <input type="file"> from another control. The protected prompt file_upload asks before any
 // command that changes the page. An input gets DOM.setFileInputFiles with its node. Another control
+// first gets the one file input that it stands for, from one DOMSnapshot.captureSnapshot in the
+// session of its node (fileInputOf of target.ts; #554): the target of a <label for>, an input inside
+// it, or the one input of its form. That input gets DOM.setFileInputFiles as an input ref does, with
+// no click and no intercept, so it works in a tab that is not shown. A control with no single input
 // gets the chooser intercept in the session of its node, the click of act (aim, protected step,
 // click), the node of Page.fileChooserOpened within 2 s, and DOM.setFileInputFiles there; the
-// intercept holds the chooser, so the file panel of macOS never opens (Q9). Both run in the steps of
-// act (actOn), so the result is the act result after the quiet wait, with file {name, size}.
+// intercept holds the chooser, so the file panel of macOS never opens (Q9). A click that opens no
+// chooser in a tab that is not shown gets the fix that names the tab (#554). Each path runs in the
+// steps of act (actOn), so the result is the act result after the quiet wait, with file {name, size}.
 //
 // The pipeline ran the steps before this handler: the owner, Stop, the state (user_has_control), the
 // dialog, the block lists, and the top site. file_upload is in no list of dispatch.ts, so a dialog
@@ -22,6 +27,8 @@ import { clickAt } from "../input.js";
 import type { DomNode, NodeRef } from "../locate.js";
 import { attributesOf, describe } from "../locate.js";
 import type { ProtocolError } from "../proto.js";
+import { readTab } from "../tab_read.js";
+import { fileInputOf } from "../target.js";
 import type { Target } from "./act.js";
 import { actOn, targetOf } from "./act.js";
 
@@ -32,14 +39,25 @@ const CHOOSER_MARGIN_MS = 1_000;
 // Plan 7.2, failure 2: the fix of a path that Chrome refused.
 const FILE_GONE_FIX = "Check that the file exists, then call file_upload again.";
 
-// Plan 7.2, failure 3, with the fix of spec 17.5, file_upload, item 4.
-function noChooserError(): ProtocolError {
+// The fix of a click that opened no chooser in a tab that is not shown (spec 17.5, End and failure
+// rules, item 2 (3); #554).
+const NOT_SHOWN_FIX = "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over.";
+
+// Plan 7.2, failure 3, with the fix of spec 17.5, file_upload, item 4, or the fix that names a tab
+// that is not shown (#554). The code stays bad_args.
+function noChooserError(shown: boolean): ProtocolError {
   return {
     code: "bad_args",
     message: "The ref did not open a file chooser.",
-    fix: "Use read_page with filter all to find the file input.",
+    fix: shown ? "Use read_page with filter all to find the file input." : NOT_SHOWN_FIX,
     source: "builtin",
   };
+}
+
+// Shown unless Chrome says that the tab is not the selected tab of its window. A tab with no
+// `active`, or a read that fails, counts as shown (#554).
+function tabShown(tabId: number): Promise<boolean> {
+  return readTab(tabId).then((tab) => tab.active !== false, () => true);
 }
 
 // An INPUT with the type file, in any case (as isDateTimeInput of locate.ts).
@@ -92,7 +110,7 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
   try {
     await clickAt(session, tabId, at, { button: "left", clicks: 1, modifiers: 0 });
     const opened = await chooser.opened;
-    if (opened === null) throw new ToolError(noChooserError());
+    if (opened === null) throw new ToolError(noChooserError(await tabShown(tabId)));
     await setFiles(session, call, tabId, opened);
   } finally {
     chooser.remove();
@@ -101,8 +119,10 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
 
 // The daemon sends tab_id, ref, path (resolved), shown, size, and quiet_ms. The input path has no
 // aim and no protected step: it sends no input event, and the prompt file_upload is the word
-// of the person for that file. The control path runs the click of act with each check, inside the
-// intercept in the session of the control.
+// of the person for that file. After the prompt, a control first gets the one file input that it
+// stands for (spec 17.5, file_upload, item 4; #554), and that input takes the input path. A control
+// with no single input runs the click of act with each check, inside the intercept in the session
+// of the control.
 export const fileUpload: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -110,9 +130,11 @@ export const fileUpload: ToolHandler = (call) =>
     const node = target.node as NodeRef; // ref is required, so the target has its node.
     const input = isFileInput(await describe(session, tabId, node));
     await need(call, await fileUploadVerdict(call));
-    const body = await actOn(session, call, () =>
-      input ? setFiles(session, call, tabId, node) : session.withIntercept(tabId, () => viaChooser(session, call, tabId, target), node.sessionId),
-    );
+    const body = await actOn(session, call, async () => {
+      const found = input ? node : await fileInputOf(session, tabId, node);
+      if (found !== undefined) return setFiles(session, call, tabId, found);
+      return session.withIntercept(tabId, () => viaChooser(session, call, tabId, target), node.sessionId);
+    });
     const file = { name: fileNameOf(text(call.args.path)), size: call.args.size as number };
     return { ...body, result: { ...body.result, file } };
   });

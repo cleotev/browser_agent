@@ -7,7 +7,9 @@
 // field in `inputValue`, and a field can hold a typed secret (review finding F12), so this
 // module reads only the node names, types, parent links, backend node ids, attributes, and the
 // URLs of each document, and it keeps no part of the reply after it returns. The rules of
-// rules.ts and the step of checks/protected.ts read what it gives.
+// rules.ts and the step of checks/protected.ts read what it gives. The second reader,
+// fileInputOf (#554; spec 17.5, file_upload, item 4), reads one such snapshot under the same rule
+// for the one file input that a control of file_upload stands for.
 //
 // The keys of #256 (spec 17.4, Protected actions, item 15): with `keys`, a field of a form
 // counts as a submit control of that form, with the `action` of the form, because Enter there
@@ -94,6 +96,11 @@ export function nodeKey(tabId: number, sessionId: string | undefined, backendNod
 
 function numbers(value: unknown): number[] {
   return Array.isArray(value) ? value : [];
+}
+
+// The one send of each reader: the snapshot with no styles, in the session of the node (J6).
+function snapshotOf(session: CdpSession, tabId: number, node: NodeRef): Promise<unknown> {
+  return session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId);
 }
 
 // One document of a snapshot reply, read by index. The reply has one table of strings, and each
@@ -269,6 +276,12 @@ function controlOf(doc: SnapshotDoc, index: number): number {
   return -1;
 }
 
+// The form of a node: the owner of its nearest control, else its nearest FORM parent, or -1.
+function formAt(doc: SnapshotDoc, forms: FormMap, index: number): { control: number; form: number } {
+  const control = controlOf(doc, index);
+  return { control, form: control >= 0 ? forms.owner(control) : forms.above(index) };
+}
+
 // The absolute action of a form. HTML: the `formaction` of the submit control that submits it
 // wins, and an empty action is the document URL. A field has no `formaction`.
 function actionOf(doc: SnapshotDoc, form: number, submitter: number | undefined): string {
@@ -287,8 +300,7 @@ interface FormRead {
 // submit control of its form (#256).
 function formOf(doc: SnapshotDoc, index: number, keys: boolean): FormRead | undefined {
   const forms = new FormMap(doc);
-  const control = controlOf(doc, index);
-  const form = control >= 0 ? forms.owner(control) : forms.above(index);
+  const { control, form } = formAt(doc, forms, index);
   if (form < 0) return undefined;
   const submitter = control >= 0 && isSubmit(doc, control) ? control : undefined;
   const asField = keys && control >= 0 && isField(doc, control);
@@ -408,10 +420,7 @@ export async function readTargets(
   node: TargetNode,
   { tabUrl, keys = false, names }: ReadOptions = {},
 ): Promise<TargetInfo[]> {
-  const [reply, url] = await Promise.all([
-    session.send<unknown>(tabId, SNAPSHOT_METHOD, { computedStyles: [] }, node.sessionId),
-    tabUrl ?? readTab(tabId).then((tab) => tab.url ?? ""),
-  ]);
+  const [reply, url] = await Promise.all([snapshotOf(session, tabId, node), tabUrl ?? readTab(tabId).then((tab) => tab.url ?? "")]);
   const found = findNode(reply, node.backendNodeId);
   const read = found === undefined ? undefined : formOf(found.doc, found.index, keys);
   // The default button is in the document and the session of the field.
@@ -426,4 +435,76 @@ export async function readTargets(
   const source = names ?? (await namesFor(session, tabId, button === undefined ? [node] : [node, button.node], found));
   const own = infoOf(tabId, node, found, read?.form, url, source);
   return button === undefined ? [own] : [own, infoOf(tabId, button.node, button.at, button.form, url, source)];
+}
+
+// --- The file input of a control (#554; spec 17.5, file_upload, item 4)
+
+// An INPUT with the type file, in any case, and no `disabled` attribute.
+function isFileField(doc: SnapshotDoc, index: number): boolean {
+  return doc.tag(index) === "INPUT" && typeOf(doc, index) === "file" && doc.attribute(index, "disabled") === undefined;
+}
+
+// The root of the tree of a node: its document or its shadow root, or -1 for a broken link.
+function treeOf(doc: SnapshotDoc, index: number): number {
+  let at = index;
+  while (at >= 0 && !doc.endsTree(at)) at = doc.parent(at);
+  return at;
+}
+
+// Rule 1: a LABEL with a non-empty `for` stands for the first element with that id in its tree
+// (its document or its shadow root), when that element is a file input.
+function labelled(doc: SnapshotDoc, index: number): number[] {
+  if (doc.tag(index) !== "LABEL") return [];
+  const id = doc.attribute(index, "for");
+  if (id === undefined || id === "") return [];
+  const tree = treeOf(doc, index);
+  for (let at = 0; at < doc.backends.length; at++) {
+    if (doc.attribute(at, "id") === id && treeOf(doc, at) === tree) return isFileField(doc, at) ? [at] : [];
+  }
+  return [];
+}
+
+// Rule 2: the file inputs among the descendants of the node, also in its shadow roots, and not in
+// a TEMPLATE. A parent comes before its children, so one pass in page order marks each node under
+// the node. A frame is another document of the reply, so the pass never goes into it.
+function inside(doc: SnapshotDoc, index: number): number[] {
+  const under = new Uint8Array(doc.backends.length);
+  under[index] = 1;
+  const found: number[] = [];
+  for (let at = index + 1; at < doc.backends.length; at++) {
+    const parent = doc.parent(at);
+    if (parent < 0 || under[parent] === 0 || doc.tag(parent) === "TEMPLATE") continue;
+    under[at] = 1;
+    if (isFileField(doc, at)) found.push(at);
+  }
+  return found;
+}
+
+// Rule 3: the file inputs that the form of the node owns, by a FORM parent or by `form`.
+function inForm(doc: SnapshotDoc, index: number): number[] {
+  const forms = new FormMap(doc);
+  const { form } = formAt(doc, forms, index);
+  if (form < 0) return [];
+  const found: number[] = [];
+  for (let at = 0; at < doc.backends.length; at++) {
+    if (isFileField(doc, at) && forms.owner(at) === form) found.push(at);
+  }
+  return found;
+}
+
+// The one file input that a control stands for (#554; spec 17.5, file_upload, item 4), from one
+// snapshot in the session of the node, or undefined (none, two or more, or a node that left the
+// page). The first rule with an input decides. Each input is in the document of the node, so it
+// has the session, the frame, and the site of the node, which targetOf checked. A failed send
+// fails the call, as in readTargets.
+export async function fileInputOf(session: CdpSession, tabId: number, node: NodeRef): Promise<NodeRef | undefined> {
+  const found = findNode(await snapshotOf(session, tabId, node), node.backendNodeId);
+  if (found === undefined) return undefined;
+  for (const rule of [labelled, inside, inForm]) {
+    const inputs = rule(found.doc, found.index);
+    if (inputs.length === 0) continue;
+    if (inputs.length > 1) return undefined;
+    return { ...(node.sessionId === undefined ? {} : { sessionId: node.sessionId }), backendNodeId: found.doc.backends[inputs[0]] };
+  }
+  return undefined;
 }
