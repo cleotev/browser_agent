@@ -36,10 +36,11 @@ const (
 // that root, and never in the root of the session or in the real state folder (ruling
 // R20). The arguments are those of a client template, mcp and a client name, and the
 // config file of the session root, if it has one, goes into the temporary root, so
-// the list is the list of the run. Screenshots are off in each run. The form is that
-// of measure in test/investigate/toolsize.go, which is package main and cannot be
-// imported.
-func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byte, toolSet, error) {
+// the list is the list of the run. Screenshots are off in each run. devTools adds
+// --dev-tools to the arguments, for a real-profile run with dev_tools on (#423). The
+// form is that of measure in test/investigate/toolsize.go, which is package main and
+// cannot be imported.
+func listTools(lba, probe, sessionRoot string, devTools bool, logf func(string, ...any)) ([]byte, toolSet, error) {
 	fail := func(err error) ([]byte, toolSet, error) { return nil, toolSet{}, err }
 	// An lba with no tag lbatest ignores LBA_TEST_ROOT and would write to the real
 	// state folder, so each call checks the tag (ruling R20).
@@ -73,8 +74,14 @@ func listTools(lba, probe, sessionRoot string, logf func(string, ...any)) ([]byt
 	if err := os.WriteFile(calls, []byte(toolsCalls), 0o600); err != nil {
 		return fail(err)
 	}
+	args := []string{"--calls", calls, "--", lba, "mcp", "--client-name", toolsClient}
+	if devTools {
+		// The lba of a real-profile run reads dev_tools = true from the config of the
+		// person, which this root does not have (#423, AM61).
+		args = append(args, "--dev-tools")
+	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(probe, "--calls", calls, "--", lba, "mcp", "--client-name", toolsClient)
+	cmd := exec.Command(probe, args...)
 	cmd.Env = append(repo.EnvWithout("LBA_HOME", scratch.EnvRoot, scratch.EnvHome, scratch.EnvOut),
 		scratch.EnvRoot+"="+root, scratch.EnvHome+"=")
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -174,6 +181,6 @@ func (r *runner) planTools(plan []*planned) (toolSet, error) {
 	if !hasNeeds(plan) {
 		return toolSet{}, nil
 	}
-	_, ts, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), "", func(string, ...any) {})
+	_, ts, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), "", r.o.devTools, func(string, ...any) {})
 	return ts, err
 }

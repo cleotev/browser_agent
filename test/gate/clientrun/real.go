@@ -35,8 +35,7 @@ import (
 const (
 	realAddr   = "127.0.0.1:8765" // defaultAddr of test/server: the site answer of the person is for one host and port.
 	realPort   = 8765
-	realPrefix = "m3c-"   // The client name of a run is m3c-<cell>.
-	realPages  = "m3/t8/" // Each task page is under test/pages/m3/t8/ (rule 4).
+	realPrefix = "m3c-" // The client name of a run is m3c-<cell>.
 )
 
 // The variables that no client and no lba mcp of the real profile gets (rule 2). The
@@ -94,13 +93,14 @@ func (r *runner) realRefusal(plan []*planned) string {
 	return ""
 }
 
-// realPage is rule 4: the page of a task is under test/pages/m3/t8/, and the prompt
+// realPage is rule 4: the page of a task is a file under test/pages/, as a clean
+// relative path with no .. (#423; M3 allowed test/pages/m3/t8/ only), and the prompt
 // opens it on $base, which is http://127.0.0.1:8765, and names no other URL.
 func (r *runner) realPage(t *Task) string {
 	page := t.Page
 	switch {
-	case path.Clean(page) != page || !strings.HasPrefix(page, realPages):
-		return realRule(4, "no page outside the local test pages", "task %s has the page %q, not one under test/pages/%s", t.ID, page, realPages)
+	case path.Clean(page) != page || !filepath.IsLocal(filepath.FromSlash(page)):
+		return realRule(4, "no page outside the local test pages", "task %s has the page %q, not one under test/pages/", t.ID, page)
 	case !fileIs(filepath.Join(r.repo, "test", "pages", filepath.FromSlash(page))):
 		return realRule(4, "no page outside the local test pages", "task %s: no file test/pages/%s", t.ID, page)
 	case !strings.Contains(t.Prompt, "$base/"+page):

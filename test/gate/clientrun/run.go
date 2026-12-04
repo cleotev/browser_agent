@@ -317,7 +317,7 @@ func (s *session) prepareRun(p *planned) (*runState, error) {
 	}
 	// The tool list of the run, before the client starts, in a root of its own (#360).
 	if len(p.task.Needs) > 0 {
-		reply, _, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), s.root, s.logf)
+		reply, _, err := listTools(r.toolsLba, filepath.Join(r.bin, "probe"), s.root, r.o.devTools, s.logf)
 		if err != nil {
 			return nil, err
 		}
