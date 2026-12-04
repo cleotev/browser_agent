@@ -26,9 +26,11 @@
 //   created      tabs.onCreated: tab, window.
 //   notify_create  A notification that Chrome made: id, title.
 //   notify_ids   The notifications that Chrome holds: n, ids (a JSON array).
+//   download_created  downloads.onCreated: id, state, start (the startTime), url.
 //
 // The two notify kinds come only when chrome.notifications exists, so only when the
-// manifest of the copy has the permission.
+// manifest of the copy has the permission. download_created comes only when
+// chrome.downloads exists.
 
 // gaterun rewrites the line below in its copy, to the port of its page server. It finds
 // the line by its start, so keep the line whole and keep only one such line.
@@ -252,6 +254,11 @@ chrome.tabs.onCreated.addListener((tab) => {
   post("created", { tab: tab.id, window: tab.windowId });
   windowsSoon();
 });
+if (chrome.downloads !== undefined) {
+  chrome.downloads.onCreated.addListener((item) => {
+    post("download_created", { id: item.id, state: item.state, start: item.startTime ?? "none", url: item.url });
+  });
+}
 for (const event of [chrome.tabs.onAttached, chrome.tabs.onDetached]) {
   event.addListener((tabId) => {
     sample(tabId);

@@ -586,7 +586,7 @@ A tool error does not count as a closed tab. Only exit 4 of `list` on a walk of 
 
 The copy also gets `host_permissions` for the page server, so a local request from the worker needs no prompt (general knowledge, unverified). `extension/` has neither the tap nor that key, and a test holds this. So G3 runs the product code plus a recorder, and a release has no seam.
 
-**The kinds of #242.** The tap has four more kinds, for the rows of the M2.2 table. Each line has `seq` and `ms`, the `Date.now()` of the worker in epoch milliseconds, before its own keys.
+**The kinds of #242.** The tap has four more kinds, for the rows of the M2.2 table, and #462 adds `download_created`. Each line has `seq` and `ms`, the `Date.now()` of the worker in epoch milliseconds, before its own keys.
 
 | Kind | Keys | When |
 |---|---|---|
@@ -594,8 +594,9 @@ The copy also gets `host_permissions` for the page server, so a local request fr
 | `created` | `tab`, `window` | `chrome.tabs.onCreated`. |
 | `notify_create` | `id`, `title` | A `chrome.notifications.create` that Chrome resolved. `id` is the id that Chrome gave, else the id that the caller chose. `title` is the title of the options of that call. A call that Chrome rejects gives no line. |
 | `notify_ids` | `n`, `ids` | The ids of `chrome.notifications.getAll`, as a JSON array, after each `create`, each `clear`, and each `onClosed`. If that read fails, the line has `n=failed` and no `ids`. |
+| `download_created` | `id`, `state`, `start`, `url` | `chrome.downloads.onCreated` (#462). `start` is the `startTime` of the item, else `none`. |
 
-The id list of Chrome holds no title, so the tap wraps `create` for the title and reads the list for the ids. The `notify_create` line of a call comes before its `notify_ids` line. The two notify kinds come only when `chrome.notifications` exists in the worker, so only when the manifest of the copy has the `notifications` permission. With no such API the tap wraps nothing there and posts no `wrap_failed` line. `tap_test.go` holds these kinds.
+The id list of Chrome holds no title, so the tap wraps `create` for the title and reads the list for the ids. The `notify_create` line of a call comes before its `notify_ids` line. The two notify kinds come only when `chrome.notifications` exists in the worker, so only when the manifest of the copy has the `notifications` permission. With no such API the tap wraps nothing there and posts no `wrap_failed` line. `tap_test.go` holds these kinds. `download_created` comes only when `chrome.downloads` exists, and no test holds it (spec 10.1, rule 4).
 
 **The tap copy of `gaterun`.** For a home with the tap, `gaterun` copies `extension/` with no `node_modules` to `$LBA_GATE_OUT/m22/ext-tap` and changes the copy, as `tap_install` does (`tapcopy.go`):
 
