@@ -221,7 +221,8 @@ async function wheelGoesOn(session: CdpSession, call: ToolCall, at: Point): Prom
 }
 
 // Spec 17.3, Results, item 3. With page_changed, the page block holds at most
-// ACT_ITEMS interactive items of the new generation and `more_cursor` past them. A
+// ACT_ITEMS interactive items of the stored tree, of a new generation or of the same one
+// (a change of the hash alone, #521), and `more_cursor` past them. A
 // dialog that ended the quiet wait gives `dialog` and the page dialog. A tab that the
 // action opened gives `new_tab` (spec 17.3, New tabs). `method` is the method of the
 // steps, when they name one. A page on a site with no answer and no grant of this call
