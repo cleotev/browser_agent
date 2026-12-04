@@ -248,8 +248,8 @@ async function declinedVerdict(call: ToolCall, url: string): Promise<Verdict> {
 const CLICK_ACTIONS = ["click", "double_click", "right_click", "drag"];
 
 // The one test of the path of ask_each (A13): true for a call whose handler step asks it, false
-// for each other act and for secret_site, which the pipeline step asks, so no call asks two
-// times and none runs with no ask. The link_click of navigate is no act, so it gets no ask_each.
+// for each other act, for secret_site, and for form_fill, which the pipeline step asks, so no
+// call asks two times and none runs with no ask. The link_click of navigate is no act, so it gets no ask_each.
 function hasHandlerStep(call: ToolCall): boolean {
   return call.tool === "act" && (CLICK_ACTIONS.includes(text(call.args.action)) || keyStep(call) !== undefined);
 }

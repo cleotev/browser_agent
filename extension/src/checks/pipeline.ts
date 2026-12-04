@@ -69,7 +69,8 @@ const TARGET_TOOLS = ["navigate", "tab_open"];
 // forward gets no declined target check (#256; spec 17.4, Recorded limits, item 9).
 const TARGET_STEPS: readonly StepName[] = ["block", "site"];
 // secret_site reads a grant and does not end it, so the type_secret act after it passes
-// on the same grant and ends it (A2).
+// on the same grant and ends it (A2), as the form_fill request after the secret_site steps
+// of a form_fill does (AM41).
 const READS_ONLY = "secret_site";
 
 // The M2.1 rules (spec 17.3, Order in the extension).

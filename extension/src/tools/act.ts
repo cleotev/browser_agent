@@ -391,6 +391,15 @@ export async function focusNode(session: CdpSession, tabId: number, node: NodeRe
   await session.send(tabId, "DOM.focus", { backendNodeId: node.backendNodeId }, node.sessionId);
 }
 
+// The text of a form_fill field (spec 17.5, form_fill, item 5): DOM.focus, a select-all, and the
+// keys of the value with each newline as text, so the field ends with only its value and no Enter
+// key goes out (AM24).
+export async function replaceText(session: CdpSession, tabId: number, node: NodeRef, value: string): Promise<void> {
+  await focusNode(session, tabId, node);
+  await selectAll(session, tabId);
+  await typeText(session, tabId, value, { insertNewlines: true });
+}
+
 // type (spec 17.3, Type and key, items 1 to 4): the checks of the node, then a ref gets the
 // box, the scroll, the hit test, and DOM.focus, and a point is clicked, and the text goes to
 // the focused node. The disabled check is in checkField, after the password check, so a
@@ -476,9 +485,9 @@ export async function secretCheck(session: CdpSession, call: ToolCall, target: T
 }
 
 // The fill of a secret after its checks: the aim (covered), the masked node and secret_typed
-// (R7 (4)), both site keys again, the attempt, DOM.focus, and the keys of the value. With `clear`
-// (form_fill) a select-all comes before the keys, so the field ends with only the value, and with
-// `insertNewlines` a newline goes in as text (AM24). act type_secret sends neither.
+// (R7 (4)), both site keys again, the attempt, DOM.focus, and the keys of the value. With `replace`
+// (form_fill) the value goes in as the text of a form_fill field (replaceText). act type_secret
+// types it as act type does.
 export async function secretFill(
   session: CdpSession,
   call: ToolCall,
@@ -486,7 +495,7 @@ export async function secretFill(
   node: NodeRef,
   secret: Secret,
   mark: SecretMark,
-  { clear = false, insertNewlines = false }: { clear?: boolean; insertNewlines?: boolean } = {},
+  { replace = false }: { replace?: boolean } = {},
 ): Promise<void> {
   const tabId = call.args.tab_id as number;
   await target.aim(session);
@@ -496,9 +505,9 @@ export async function secretFill(
   // 5). A refusal here leaves a mask with no new text, which the next read ends for an empty field.
   await checkSites(tabId, target.frameId, secret);
   if (mark.counts) await takeAttempt(secret.site);
+  if (replace) return replaceText(session, tabId, node, secret.value);
   await focusNode(session, tabId, node);
-  if (clear) await selectAll(session, tabId);
-  await typeText(session, tabId, secret.value, { insertNewlines });
+  await typeText(session, tabId, secret.value);
 }
 
 // The focused node of a key with no target is not known (the record of #175).

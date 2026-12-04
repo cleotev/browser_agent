@@ -73,8 +73,13 @@ export interface Secret {
 // handler, so no prompt record, log, or error can read it. The daemon sends a site and a value
 // that is not empty (#258); null means a request with no such secret.
 export function takeSecret(call: ToolCall): Secret | null {
-  const { site, value } = objectOf(call.args.secret);
-  delete call.args.secret;
+  return takeFrom(call.args);
+}
+
+// `secret` of the holder, which leaves it: a site and a value that is not empty, else null.
+function takeFrom(holder: Record<string, unknown>): Secret | null {
+  const { site, value } = objectOf(holder.secret);
+  delete holder.secret;
   return typeof site === "string" && typeof value === "string" && value !== "" ? { site, value } : null;
 }
 
@@ -87,12 +92,8 @@ export function takeFieldSecrets(call: ToolCall): Map<number, Secret> {
   const taken = new Map<number, Secret>();
   for (const item of Array.isArray(call.args.fields) ? call.args.fields : []) {
     const field = objectOf(item);
-    if (!Object.hasOwn(field, "secret")) continue;
-    const { site, value } = objectOf(field.secret);
-    delete field.secret;
-    if (Number.isInteger(field.index) && typeof site === "string" && typeof value === "string" && value !== "") {
-      taken.set(field.index as number, { site, value });
-    }
+    const secret = takeFrom(field);
+    if (secret !== null && Number.isInteger(field.index)) taken.set(field.index as number, secret);
   }
   return taken;
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// The texts of the fields of form_fill (#403, D-c). An item text names the index of
+// The texts of the fields of form_fill (#403). An item text names the index of
 // the item, and no text holds a value of the call.
 const (
 	formWants    = "an array of 1 to 20 objects, each with ref and exactly one of value, option, or secret"

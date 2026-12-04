@@ -10,11 +10,11 @@
 // no command, so each ref is of the one tree of the read (AM1). Then one runSteps, so focus
 // emulation and the quiet wait come once and the generation goes up one time, at the end: the
 // checks of each field before any input (the field checks of type, select, and type_secret), then
-// the fill of each field in order by its backend node id. A text field gets the aim, DOM.focus, a
-// select-all, and the keys of the value, with a newline as text (AM24). An option gets the keys
-// of select, with no aim. A secret gets the fill of type_secret with the select-all. The bodies
-// are those of act (act.ts), so act and form_fill run one code. form_fill never presses Enter and
-// never submits.
+// the fill of each field in request order, each addressed by its backend node id. A text field
+// gets the aim, DOM.focus, a select-all, and the keys of the value, with a newline as text
+// (AM24). An option gets the keys of select, with no aim. A secret gets the fill of type_secret
+// with the select-all. The bodies are those of act (act.ts), so act and form_fill run one code.
+// form_fill never presses Enter and never submits.
 //
 // The result is the act result with `fields`, one entry for each field of the request in its
 // order: `{index, ref, ok: true}`, or `{index, ref, ok: false, error: {code, message}}` with no
@@ -27,14 +27,13 @@ import type { CdpSession } from "../cdp.js";
 import { withCall } from "../cdp.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
 import { ToolError, dialogOpenError, objectOf, text } from "../dispatch.js";
-import { selectAll, typeText } from "../keys.js";
 import type { ErrorCode } from "../proto.js";
 import { runSteps } from "../quiet.js";
 import type { Secret } from "../secrets.js";
 import { checkSites, noSecretError, takeFieldSecrets } from "../secrets.js";
 import { generationOf } from "../tree.js";
 import type { ActBody, SecretMark, Target } from "./act.js";
-import { actResult, checkChosen, checkField, focusNode, optionLabel, secretCheck, secretFill, targetOf, typeOption } from "./act.js";
+import { actResult, checkChosen, checkField, optionLabel, replaceText, secretCheck, secretFill, targetOf, typeOption } from "./act.js";
 
 type FieldError = { code: ErrorCode; message: string };
 type FieldOutcome = { index: number; ref: string; ok: true } | { index: number; ref: string; ok: false; error: FieldError };
@@ -73,7 +72,9 @@ function fieldsOf(call: ToolCall): RequestField[] {
   return list.map((item) => {
     const { index, ref, value, option, field } = objectOf(item);
     const kind = typeof option === "string" ? { option } : typeof field === "string" ? { field } : { value: text(value) };
-    return { index: Number.isInteger(index) ? (index as number) : 0, ref: text(ref), ...kind };
+    // The daemon always sends an integer index. With none, -1 matches no secret of
+    // takeFieldSecrets, so a field never gets the secret of another field.
+    return { index: Number.isInteger(index) ? (index as number) : -1, ref: text(ref), ...kind };
   });
 }
 
@@ -114,12 +115,10 @@ async function fillOne(session: CdpSession, call: ToolCall, live: LiveField): Pr
   if (field.option !== undefined) {
     await typeOption(session, tabId, target.node!, live.label!);
   } else if (field.field !== undefined) {
-    await secretFill(session, call, target, target.node!, live.secret!, live.mark!, { clear: true, insertNewlines: true });
+    await secretFill(session, call, target, target.node!, live.secret!, live.mark!, { replace: true });
   } else {
     const { node } = await target.aim(session);
-    await focusNode(session, tabId, node);
-    await selectAll(session, tabId);
-    await typeText(session, tabId, field.value ?? "", { insertNewlines: true });
+    await replaceText(session, tabId, node, field.value ?? "");
   }
 }
 

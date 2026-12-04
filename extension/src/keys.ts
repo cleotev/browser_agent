@@ -308,8 +308,9 @@ export async function typeText(
   value: string,
   { insertNewlines = false }: { insertNewlines?: boolean } = {},
 ): Promise<void> {
-  const chars = [...(insertNewlines ? value.replaceAll("\r\n", "\n") : value)];
-  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: chars.join("") });
+  const text = insertNewlines ? value.replaceAll("\r\n", "\n") : value;
+  const chars = [...text];
+  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text });
   for (const char of chars) {
     const found = insertNewlines && (char === "\n" || char === "\r") ? undefined : CHARS.get(char);
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });

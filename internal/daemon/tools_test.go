@@ -310,7 +310,7 @@ func TestOverrideEntryWins(t *testing.T) {
 }
 
 // draftFormFill is the tool object of the draft form_fill of #398, word for word as
-// test/investigate/drafts.json had it before this issue removed it (D-e, AM42, AM64).
+// test/investigate/drafts.json had it before #403 removed it (AM42, AM64).
 const draftFormFill = `{"description":"Set the fields of a form. It never submits. Use act click for a checkbox, a radio, or submit.","inputSchema":{"additionalProperties":false,"properties":{"fields":{"description":"Each item: ref and one of value, option, or secret.","items":{"additionalProperties":false,"properties":{"option":{"description":"select: the label or value.","maxLength":500,"minLength":1,"type":"string"},"ref":{"pattern":"^e[1-9][0-9]{0,5}$","type":"string"},"secret":{"description":"Key name of a secret, for example Password.","pattern":"^[A-Za-z0-9 _-]{1,40}$","type":"string"},"value":{"description":"The text for a text field.","maxLength":10000,"minLength":1,"type":"string"}},"required":["ref"],"type":"object"},"maxItems":20,"minItems":1,"type":"array"},"tab_id":{"description":"Tab id from tab_open or tab_list.","maximum":9007199254740991,"minimum":0,"type":"integer"}},"required":["tab_id","fields"],"type":"object"},"name":"form_fill"}`
 
 // TestFormFillEqualsDraft is AC1 and AC11: the default list has form_fill, and its

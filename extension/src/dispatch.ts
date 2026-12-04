@@ -46,7 +46,9 @@ const MARK_FIXES: DialogFixes = {
   navigate: "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call navigate again.",
 };
 
-// The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
+// The tools whose end time the new-tab rule reads (spec 17.3, New tabs). form_fill is not one:
+// it sends no click and no Enter key, so it opens no tab, and a download that a page starts on
+// its input comes as download_pending after the response (AM57).
 const ACTION_TOOLS = ["act", "navigate"];
 
 // The tools whose open call takes the prompt of a download of its tab, and whose end time the
@@ -545,9 +547,7 @@ export function endForTab(tabId: number, error: ProtocolError): void {
 // chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
 // net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
 // site_blocked comes first. A wait_for with `until: user_done` waits on, because the person has
-// control of the tab, as the step `block` lets it pass. A form_fill ends as an act (AM50). It is
-// not in ACTION_TOOLS: it sends no click and no Enter key, so it opens no tab, and a download that
-// a page starts on its input comes as download_pending after the response (AM57).
+// control of the tab, as the step `block` lets it pass. A form_fill ends as an act (AM50).
 const BLOCK_TOOLS = ["act", "form_fill", "navigate", "wait_for"];
 
 export function endForBlock(tabId: number, error: ProtocolError): void {

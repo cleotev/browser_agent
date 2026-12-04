@@ -54,7 +54,7 @@ const ALLOWED = new Set([
   "Target.setAutoAttach",
   EMULATION,
 ]);
-const TYPE_AHEAD_MS = 1100; // keys.ts: the type-ahead pause with its margin (D-g).
+const TYPE_AHEAD_MS = 1100; // keys.ts: the type-ahead pause with its margin (spec 17.3, Select).
 const CHROME_PAUSE_MS = 1010; // The type-ahead pause of Chrome, as in act.test.ts.
 const SELECT = 80;
 const OPTIONS = ["Red", "Blue"];
@@ -294,7 +294,7 @@ test("HOP AM1 the form_fill request of the fixture resolves the three refs befor
   assert.equal(response.result.result.generation, generation + 1);
   assert.equal("method" in response.result.result, false);
 
-  // D-g: the keys of the option start a new type-ahead text after the keys of Name.
+  // Spec 17.3, Select: the keys of the option start a new type-ahead text after the keys of Name.
   const nameKeys = run.keys.filter(({ backend }) => backend === 30);
   const colorKeys = run.keys.filter(({ backend }) => backend === SELECT);
   assert.deepEqual(nameKeys.map(({ text }) => text).join(""), "Ada");
@@ -414,7 +414,7 @@ test("AM2 AM64 each field fails: ok true with three errors, and each entry has e
   assert.equal(run.chosen, "Red");
 });
 
-test("D-h a request with 0 fields sends no input command and runs no quiet wait", async (t) => {
+test("AM23 a request with 0 fields sends no input command and runs no quiet wait", async (t) => {
   const run = await bootFill(t);
   await read(run);
   const generation = run.mods.tree.generationOf(TAB);

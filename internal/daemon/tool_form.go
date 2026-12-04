@@ -10,7 +10,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/proto"
-	"github.com/cleotev/browser_agent/internal/secrets"
 )
 
 // form_fill (spec 17.5, form_fill; AM1, AM2, AM21, AM23, AM28, AM41, AM64). One call sets
@@ -47,7 +46,7 @@ type fillError struct {
 	Message string          `json:"message"`
 }
 
-// stepFieldCodes are the errors of a secret_site step that belong to its field (D-d): the
+// stepFieldCodes are the errors of a secret_site step that belong to its field (#403): the
 // ref or the node of the field (stale_ref of resolveRef and of a frame session with no URL,
 // and secret_site_mismatch of a top page with no site key, extension/src/tools/secretSite.ts).
 // Each other error of a step ends the call.
@@ -58,9 +57,9 @@ var stepFieldCodes = []proto.ErrorCode{proto.CodeStaleRef, proto.CodeSecretSiteM
 //  1. Each secret field, in order: the inner request secret_site with the tab, the ref,
 //     and form_fill, through sendStep with the step name form_fill/<i>/secret_site, so each
 //     step has its own loop key. An error of stepFieldCodes, and an error of
-//     secrets.Lookup, is the outcome of that field, and the request leaves the field out
-//     (D-d). Each other error ends the call as it is, with no form_fill request (AM2,
-//     AM28). A client that dropped the call during a step gets no value typed.
+//     secrets.Lookup, is the outcome of that field, and the request leaves the field out.
+//     Each other error ends the call as it is, with no form_fill request (AM2, AM28). A
+//     client that dropped the call during a step gets no value typed.
 //  2. One request form_fill through callTab, with each field that is left, each with its
 //     index, and with field and secret (the top site of its step and the value) on each
 //     secret field. It also goes with no field, so the result has the page header (AM23).
@@ -70,8 +69,8 @@ var stepFieldCodes = []proto.ErrorCode{proto.CodeStaleRef, proto.CodeSecretSiteM
 // Each request carries form_fill, the input of the client with no secret, field, or
 // index, so the extension makes one grant hash of the steps and the request, also when
 // the daemon leaves a field out (AM21, AM41). Each goes through callTab or callTabInner,
-// so a tab in the blocked set sends nothing. The end line has site, the top site of the last step that
-// passed, and the CDP lists of all requests, in order.
+// so a tab in the blocked set sends nothing. The end line has site, the top site of the
+// last step that passed, and the CDP lists of all requests, in order.
 func (d *Daemon) formFill(ctx context.Context, args checkedArgs, req *mcp.CallToolRequest) toolOutcome {
 	var call struct {
 		Fields []formInput `json:"fields"`
@@ -83,16 +82,16 @@ func (d *Daemon) formFill(ctx context.Context, args checkedArgs, req *mcp.CallTo
 		input[i] = proto.FillInput{Ref: it.Ref, Value: it.Value, Option: it.Option}
 	}
 	fields := make([]proto.FillField, 0, len(call.Fields)) // Never null on the wire (PR #520).
-	var failed []fillOutcome
-	var cdp []string // nil while no request has a known list, so a refusal of the daemon keeps null.
+	// The fields that failed in the daemon, and the CDP lists of the requests: nil while no
+	// request has a known list, so a refusal of the daemon keeps null.
+	var refused []fillOutcome
+	var cdp []string
 	rec := callFrom(ctx)
-	stepped := false
 	for i, it := range call.Fields {
 		if it.Secret == nil {
 			fields = append(fields, proto.FillField{Index: i, Ref: it.Ref, Value: it.Value, Option: it.Option})
 			continue
 		}
-		stepped = true
 		step := d.sendStep(ctx, req, toolFormFill+"/"+strconv.Itoa(i)+"/"+toolSecretSite, func(ctx context.Context) Reply {
 			return d.callTabInner(ctx, tab, toolSecretSite, proto.SecretSiteArgs{TabID: tab, Ref: it.Ref, FormFill: input})
 		})
@@ -102,7 +101,7 @@ func (d *Daemon) formFill(ctx context.Context, args checkedArgs, req *mcp.CallTo
 		top, frame, end := readSites(step)
 		if end != nil {
 			if e := end.Reply.Envelope.Error; e != nil && slices.Contains(stepFieldCodes, e.Code) {
-				failed = append(failed, fieldFailure(i, it.Ref, *e))
+				refused = append(refused, fieldFailure(i, it.Ref, *e))
 				continue
 			}
 			end.Reply.Envelope.CDP = cdp
@@ -114,28 +113,23 @@ func (d *Daemon) formFill(ctx context.Context, args checkedArgs, req *mcp.CallTo
 			r.Envelope.CDP = cdp
 			return toolOutcome{Reply: r}
 		}
-		value, err := secrets.Lookup(d.cfg.Settings.SecretsFile, top, frame, *it.Secret)
+		value, err := d.lookupSent(top, frame, *it.Secret)
 		if err != nil {
-			failed = append(failed, fieldFailure(i, it.Ref, secretRefusal(err)))
+			refused = append(refused, fieldFailure(i, it.Ref, secretRefusal(err)))
 			continue
 		}
-		// As in typeSecret: the form that the JSON of the request carries.
-		value = string([]rune(value))
-		d.keepSent(value)
 		fields = append(fields, proto.FillField{Index: i, Ref: it.Ref, Field: *it.Secret, Secret: &proto.FillSecret{Site: top, Value: value}})
 	}
 	// A join of a step reads the file and sends its own request, so the call counts for
 	// the loop breaker unless the request is a join too (sendStep sets NoCount again).
-	if stepped {
-		rec.NoCount = false
-	}
+	rec.NoCount = false
 	quiet := d.cfg.Settings.QuietMS // The client has no quiet_ms (AM59).
 	fill := proto.FormFillArgs{TabID: tab, Fields: fields, FormFill: input, QuietMS: &quiet}
 	out := d.sendWithPrompt(ctx, req, func(ctx context.Context) Reply { return d.callTab(ctx, tab, toolFormFill, fill) })
 	if cdp != nil {
-		out.Reply.Envelope.CDP = addCDP(slices.Clone(cdp), out.Reply.Envelope.CDP)
+		out.Reply.Envelope.CDP = addCDP(cdp, out.Reply.Envelope.CDP)
 	}
-	return withFieldErrors(out, failed)
+	return withFieldErrors(out, refused)
 }
 
 // fieldFailure returns the entry of a field that failed in the daemon with e.
@@ -144,7 +138,7 @@ func fieldFailure(index int, ref string, e proto.Error) fillOutcome {
 }
 
 // withFieldErrors returns o with the entries of the daemon in result.fields, beside the
-// entries of the extension, in the order of the client (AM23, D-i). A failure, a held
+// entries of the extension, in the order of the client (AM23). A failure, a held
 // answer, and a prompt outcome pass as they are. A success with no list fields breaks the
 // contract (fields_form_fill).
 func withFieldErrors(o toolOutcome, failed []fillOutcome) toolOutcome {
