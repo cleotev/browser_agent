@@ -5,7 +5,7 @@
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
    "steps": [
-     {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+     {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
      {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
       "expect": {"has": {"page": {"url": "$base/m4/clipboard.html", "title": "LBA m4 clipboard"}, "result": {}}}},
@@ -22,14 +22,14 @@
       "require": {"clipboard": ["Runtime.evaluate", "Emulation.setFocusEmulationEnabled"]},
       "cover": ["tab_open", "clipboard"]}
    ],
-   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]},
+   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]},
   {"id": "CB-read-allow", "step": "g1", "uc": ["UC10"], "proves": ["T10-P1", "T24-P1"], "tags": [],
    "title": "With a window of the person in front, a clipboard read asks in the extension window with the Q6 text and no clipboard text, and after Allow returns lba-clip-read in page.clipboard with no Runtime.evaluate and no prompt of Chrome",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
    "steps": [
-     {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+     {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
      {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
      {"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s lba-clip-read | /usr/bin/pbcopy"]},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
@@ -55,14 +55,14 @@
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "clipboard", "client": "gate-alpha", "code": "ok", "answer": "once", "rules": ["clipboard_read"], "source": "builtin", "site": "127.0.0.1:$port"}},
      {"kind": "check", "what": "cdp", "lists": {"tab_open": ["Accessibility.getFullAXTree"], "clipboard": []}, "cover": ["tab_open", "clipboard"]}
    ],
-   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]},
+   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]},
   {"id": "CB-read-decline", "step": "g1", "uc": ["UC10"], "proves": [], "tags": [],
    "title": "A Decline of the clipboard prompt gives protected_action_declined with the source builtin and the rule clipboard_read, and the clipboard text reaches no result",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
    "steps": [
-     {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+     {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
      {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
      {"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s lba-clip-read | /usr/bin/pbcopy"]},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
@@ -78,14 +78,14 @@
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "clipboard", "client": "gate-alpha", "code": "protected_action_declined", "answer": "decline", "rules": ["clipboard_read"], "source": "builtin", "site": "127.0.0.1:$port"}},
      {"kind": "check", "what": "no_text", "text": "lba-clip-read", "in": ["results", "audit"]}
    ],
-   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]},
+   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]},
   {"id": "CB-user", "step": "g1", "uc": ["UC12"], "proves": [], "tags": [],
    "title": "On a tab in state user, clipboard write and read give user_has_control with no prompt, and the pasteboard keeps its text",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
    "steps": [
-     {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+     {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
      {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
      {"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s lba-clip-keep | /usr/bin/pbcopy"]},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
@@ -100,14 +100,14 @@
      {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "expect": {"out": ["lba-clip-keep"], "not_out": ["lba-clip-test"]}},
      {"kind": "check", "what": "cdp", "lists": {"tab_open": ["Accessibility.getFullAXTree"], "hand_over": [], "clipboard": []}, "cover": ["clipboard"]}
    ],
-   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]},
+   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]},
   {"id": "CB-log", "step": "g1", "uc": ["UC10"], "proves": ["T10-P1"], "tags": [],
    "title": "The call log of the side panel shows clipboard write and clipboard read, and no reply, audit line, panel text, or stored key holds the text",
    "chrome": {"profile": "Default", "panel": "open", "tap": true, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}},
    "files": [],
    "steps": [
-     {"kind": "cmd", "argv": ["/usr/bin/pbpaste"], "as": "pb_saved"},
+     {"kind": "cmd", "argv": ["/usr/bin/env", "LC_ALL=en_US.UTF-8", "/usr/bin/pbpaste"], "as": "pb_saved"},
      {"kind": "save", "name": "pb_text", "from": "pb_saved", "path": "out"},
      {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/clipboard.html"}, "as": "open",
       "expect": {"has": {"page": {"url": "$base/m4/clipboard.html", "title": "LBA m4 clipboard"}, "result": {}}}},
@@ -124,5 +124,5 @@
      {"kind": "check", "what": "ax", "in": "panel", "contains": "clipboard read"},
      {"kind": "check", "what": "no_text", "text": "lba-clip-log", "in": ["results", "audit", "panel", "stored"]}
    ],
-   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | /usr/bin/pbcopy", "sh", "$pb_text"]}]}
+   "cleanup": [{"kind": "cmd", "argv": ["/bin/sh", "-c", "printf %s \"$$1\" | LC_ALL=en_US.UTF-8 /usr/bin/pbcopy", "sh", "$pb_text"]}]}
 ]

@@ -18,8 +18,10 @@ const JUSTIFICATION = "Read the clipboard once after the person allows it.";
 let tail: Promise<unknown> = Promise.resolve();
 
 // A rejected create or send rejects the read, and the caller maps it. The text is whole.
-export function readClipboard(): Promise<OffscreenReply> {
-  const run = tail.then(readOnce);
+// `open` is asked when the turn of the read comes: a read whose call ended while it waited
+// (the limit, Stop, a dialog) rejects and reads nothing.
+export function readClipboard(open: () => boolean = () => true): Promise<OffscreenReply> {
+  const run = tail.then(() => (open() ? readOnce() : Promise.reject(new Error("the call ended before the clipboard read"))));
   tail = run.catch(() => undefined);
   return run;
 }

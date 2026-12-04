@@ -15,7 +15,7 @@ import { landedPage, need } from "../checks/pipeline.js";
 import { clipboardVerdict } from "../checks/protected.js";
 import { readClipboard } from "../clipboard_read.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
-import { ToolError, advance, text } from "../dispatch.js";
+import { ToolError, advance, callOpen, text } from "../dispatch.js";
 import type { ProtocolError } from "../proto.js";
 import type { PageHeader } from "../tab_read.js";
 
@@ -47,7 +47,7 @@ async function write(session: CdpSession, call: ToolCall, tabId: number): Promis
 // The text is cut at a code point border, with no ellipsis, so it keeps the schema cap.
 async function read(call: ToolCall, tabId: number): Promise<Done> {
   await need(call, await clipboardVerdict(call));
-  const { ok, text: value } = await readClipboard();
+  const { ok, text: value } = await readClipboard(() => callOpen(call));
   if (!ok) throw new ToolError(clipboardDeniedError());
   const page = await landedPage(call, tabId);
   return { tab_id: tabId, page: { ...page, clipboard: value.slice(0, advance(value, 0, CLIPBOARD_MAX)) }, result: { ok: true } };
