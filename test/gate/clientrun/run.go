@@ -565,7 +565,8 @@ func (s *session) judgeRun(rs *runState, verdictFail string) (*Record, outcome, 
 		switch voidReason {
 		case voidChromeFailed, voidPromptUnanswered:
 			o.voidText = rs.voidText
-		case voidLookupFailed:
+		case voidLookupFailed, voidEndpointFailed:
+			// For endpoint_failed, the cause of a lookup that gave no model, or "".
 			o.voidText = rs.ev.servedErr
 		}
 	}
