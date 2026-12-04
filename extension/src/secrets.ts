@@ -5,13 +5,11 @@
 // of type_secret and of form_fill: takeSecret and takeFieldSecrets take it out of the args before
 // any other step, and no store, prompt, grant, log line, error, or response holds it.
 
-import { tabGone } from "./cdp_errors.js";
 import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
 import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
-import { siteKey } from "./site_key.js";
 import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
 import { STORAGE_KEYS, changeSession, getTabs, safetyWithDefaults } from "./store.js";
 import type { FieldKind } from "./tab_safety.js";
@@ -181,33 +179,34 @@ function holdsSecret(tabId: number, entry: TabSafety): boolean {
   return entry.secret_in_page === true || maskOf(tabId, entry) !== NO_MASK;
 }
 
-// eval_js while a secret can be in its reach (spec 17.5, eval_js, item 4; AM44, AM57, AM80; #544,
-// #548). A script can read a secret and return it in a form that the mask does not match. It reaches
-// its own document, and each document of its origin that Chrome links to its page: the opener
-// through window.opener, and a popup through the handle that window.open returned. So the check
-// refuses when the called tab holds a secret, and when another tab of the set of the client holds
-// one on the top site of the called tab. A popup that an agent click opens joins the set of the
-// client of that click (spec 17.3, New tabs), so a login popup and its opener are tabs of one
-// client, and a type_secret of one client refuses no script of another. A called tab whose top URL
-// has no site key (about:blank, blob:, no committed URL) counts as on the site of each holding tab,
-// because its document can have the origin of the page that opened or made it. A holding tab with
-// no site key matches no called tab with a site, because type_secret types only where the top site
-// is the site of the secret (checkSites). The calls of two tabs run at the same time (tabChains),
-// so a type_secret on another tab can end between the two checks of the handler: each check reads
-// the entries, the set, and the tabs again and keeps no copy. It reads the tabs only when another
-// tab of the set holds a secret. It skips a tab that is gone at the read ("No tab with id"), whose
-// entry and set place go at onRemoved; any other failure of that read refuses (the safe side).
+// eval_js while a secret is in the reach of a script (spec 17.5, eval_js, item 4, which has the
+// reasons; AM44, AM57, AM80; #544, #548): the called tab holds one, or another tab of the set of the
+// client holds one on the top site of the called tab, or on any site when the called tab has no site
+// key. A script reaches the documents of its origin in other tabs through window.opener and the
+// handle of window.open. The calls of two tabs run at the same time (tabChains), so each of the two
+// checks of the handler reads the entries, the set, and the URLs again and keeps no copy. It reads
+// the set and the URLs only when a tab holds a secret, which is rare. topSite gives the site of both
+// sides, so they compare by one rule. A holding tab that is gone at the read (unknown_tab of readTab)
+// is skipped, because its entry and its place in the set go at onRemoved; any other failure of that
+// read refuses (the safe side).
 export async function checkScript(client: string, tabId: number): Promise<void> {
-  const [entries, tabs] = await Promise.all([safetyEntries(), getTabs(client)]);
-  const holds = (id: number) => holdsSecret(id, safetyWithDefaults(entries[id]));
-  if (holds(tabId)) throw new ToolError(scriptSecretError());
-  const others = tabs.filter((id) => id !== tabId && holds(id));
+  const entries = await safetyEntries();
+  const holding = Object.keys(entries)
+    .map(Number)
+    .filter((id) => holdsSecret(id, safetyWithDefaults(entries[id])));
+  if (holding.includes(tabId)) throw new ToolError(scriptSecretError());
+  if (holding.length === 0) return;
+  const tabs = await getTabs(client);
+  const others = holding.filter((id) => tabs.includes(id));
   if (others.length === 0) return;
-  const [site, reads] = await Promise.all([topSite(tabId), Promise.allSettled(others.map((id) => chrome.tabs.get(id)))]);
-  const reaches = (read: PromiseSettledResult<chrome.tabs.Tab>) =>
-    read.status === "fulfilled" ? site === null || siteKey(read.value.url ?? "") === site : !tabGone(read.reason);
-  if (reads.some(reaches)) throw new ToolError(scriptSecretError());
+  const [site, sites] = await Promise.all([topSite(tabId), Promise.allSettled(others.map(topSite))]);
+  const reaches = (read: PromiseSettledResult<string | null>) =>
+    read.status === "fulfilled" ? site === null || read.value === site : !isGoneTab(read.reason);
+  if (sites.some(reaches)) throw new ToolError(scriptSecretError());
 }
+
+// The error of readTab for a tab that is gone (tabFailure of cdp_errors.ts).
+const isGoneTab = (thrown: unknown): boolean => thrown instanceof ToolError && thrown.error.code === "unknown_tab";
 
 // A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
 // command (spec 17.4, Secrets, items 10 and 12). A hidden field shows nothing, so secret_in_page
