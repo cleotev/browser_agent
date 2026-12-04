@@ -130,7 +130,15 @@ A start fence calls `inv4.row("<id>", {<part>: async (plan, log) => ...})`, and 
 
 ## Live runs
 
-No live run yet: the run of record comes from the live run of #400 (gate step INV), and this section then gets its date, its Chrome, its commit, and the kit fixes of the trial runs. A command line in this section must not use the banned words of `test/gate/static_test.go`.
+**2026-12-03, Chrome 158.0.8127.108, beside the real Chrome.** The run of record was `make investigate-m4` on commit 9d78cfd, from 02:08:19Z to 02:10:30Z of 2026-12-04 (the records have the local date): the preflight passed, 7 rows `verified`, 3 rows `failed` (J2 with `D33_STOP=yes` and no defect issue, J6 with #526, and J10 with #527), `END` passed, the pasteboard line was `PASS pasteboard: put back at the end of J3, ...` with "saved: no text", and make exited 0 after 131 s. The pid of the real Chrome, the SHA-256 of `pbpaste`, and `git status --short extension` (empty) were the same before and after the run. `records-m4.md` in this folder is the byte copy of its `records-m4.md`, and spec 17.5, "Investigation records", has the facts. J2 stopped by the rule of D33, so #400 halts before its PR, and the orchestrator asks the person.
+
+An earlier run of that day, on ea8eaae (123 s, the same statuses), fixed the kit:
+
+- J10 said "the loop did not stop", although the reply of the loop came after 1,005 ms: the reply was a CDP error, not `exceptionDetails`. Now (9d78cfd) the fail names the error and its time ("gave <error> after <ms> ms, not exceptionDetails"), and J10 records `after_loop` (the title once more, after the loop) and `fallback_loop` (the loop inside `Runtime.enable` and `Runtime.disable`), the measure of the fallback of D18.
+
+The stop check of the pasteboard ran after the run of record, in a new `LBA_GATE_OUT`. A marker text went on the pasteboard first. Then `INV4_ONLY=J3 make investigate-m4` ran, and SIGINT went to the two `run.sh` processes after the first `pb-write` of J3, when the pasteboard held a test text. `run.sh` exited 130 (make 2). J3 was `failed` with `BLOCKED: the run stopped before this row`, the 9 other rows said `not run: INV4_ONLY is J3`, and the last line was `PASS pasteboard: put back at the exit, the same text as before the first clipboard row`. `pbpaste` gave the marker again, no scratch Chrome was left, the pid of the real Chrome was the same, and no `pasteboard.saved` was left.
+
+The evidence of the three runs is in `lba-gate-evidence/m4/`: `trial-400-20261204T020819Z/` (the run of record), `trial-400-20261204T020408Z/` (the earlier run), and `trial-400-j3-20261204T021041Z/` (the stop check). A command line in this section must not use the banned words of `test/gate/static_test.go`.
 
 # The rows
 
