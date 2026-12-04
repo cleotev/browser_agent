@@ -567,11 +567,15 @@ const waitLog = async (marker, pred, ms, least = 1) => {
     if (hits.length >= least || Date.now() > end) return hits;
   }
 };
+// A read with an rc other than 0 gives NaN counts, so no check takes the rows of a failed
+// uidrive windows as a measure.
 const windowsRead = async () => {
   const reply = await ask("windows", "", 15000);
-  const rows = Number.parseInt(reply.rows, 10);
-  const above = Number.parseInt(reply.above, 10);
-  return { rc: reply.rc, rows, above, text: `rows:${answer(reply, "rows")},above:${answer(reply, "above")}` };
+  const read = String(reply.rc) === "0";
+  const rows = read ? Number.parseInt(reply.rows, 10) : Number.NaN;
+  const above = read ? Number.parseInt(reply.above, 10) : Number.NaN;
+  const text = read ? `rows:${answer(reply, "rows")},above:${answer(reply, "above")}` : `not measured: ${reply.why ?? `rc ${reply.rc}`}`;
+  return { rc: reply.rc, rows, above, text };
 };
 
 // boot runs the part of a start plan one time for each run id: a worker that wakes again

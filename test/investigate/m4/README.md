@@ -94,7 +94,7 @@ A scratch Chrome and the person share the pasteboard of macOS (plan D35). The ki
 - Before the first clipboard row that runs, the main shell saves the output of `pbpaste` to `$LBA_GATE_OUT/pasteboard.saved` with mode 0600 and prints `PASTEBOARD saved before <id> (mode 0600)`. A failed `pbpaste` leaves nothing saved: each clipboard row is then `BLOCKED: the pasteboard rule (D35): no saved pasteboard`, and no `pb-write` runs.
 - Each clipboard row writes only the two fixed texts `lba-inv-clip-1` and `lba-inv-clip-2`, through `pb-write`, which refuses any other text and any write with no saved text.
 - After the last clipboard row, whatever its status (a failed check and a blocked step both come back to the loop), the main shell puts the saved text back with `pbcopy`, checks it with `pbpaste`, and removes the file. The line `PASS pasteboard: put back at the end of <id>, ...` goes to the end of `records-m4.md`. A restore that fails prints `FAIL pasteboard: ...`, keeps the file, and makes the run exit 1.
-- The exit hook runs the restore again first, before anything else, and it does nothing if the text is already back. `HUP`, `INT`, and `TERM` exit the main shell (codes 129, 130, 143), so the exit hook runs on a signal too. `INT` (Ctrl-C) reaches the whole process group and acts at once. `TERM` or `HUP` to the main shell acts when the running row ends, at most its limit later, because bash runs the trap after the child. The watcher of the scratch Chrome stops the Chrome of a row that a signal cut. The gaterun rows of M4 do not restore the pasteboard on a signal (`test/acceptance/M4.md`, "Notes for the gate runs"), and this kit does.
+- The exit hook runs the restore again first, before anything else, and it does nothing if the text is already back. While a saved text waits, the hook first runs `scratch stop`, so the Chrome of a row that a signal cut cannot write the pasteboard after the restore. `HUP`, `INT`, and `TERM` exit the main shell (codes 129, 130, 143), so the exit hook runs on a signal too. `INT` (Ctrl-C) reaches the whole process group and acts at once. `TERM` or `HUP` to the main shell acts when the running row ends, at most its limit later, because bash runs the trap after the child. The watcher of the scratch Chrome stops the Chrome of a row that a signal cut. The gaterun rows of M4 do not restore the pasteboard on a signal (`test/acceptance/M4.md`, "Notes for the gate runs"), and this kit does.
 - A run that finds a `pasteboard.saved` of an earlier run in its `LBA_GATE_OUT` stops before any row: put the text back with `pbcopy` and remove the file, or use a new `LBA_GATE_OUT`.
 - `pbpaste` and `pbcopy` keep only text, as UTF-8 (`LC_ALL=en_US.UTF-8`). With no text on the pasteboard, or an item that is not text (an image, a file), the save is empty and the restore puts back an empty text: a recorded limit of D35, and the line of the restore says "saved: no text".
 - Do not copy anything while the run goes: J2 and J3 read the pasteboard and count any other text as `other`.
@@ -446,7 +446,7 @@ Question Q3 (research). Decisions D34 and D35. Owner #419. Page: `m4/clipboard.h
 6. `pb-write lba-inv-clip-1` (the text of the shell), click "Paste here", the paste chord, 300 ms, the class of the field (want `lba-inv-clip-1`), and the line `ev=paste` of the server log (3 s): `trusted` from its path.
 7. The focus emulation off. `finally` detaches and closes both windows.
 
-**Pass.** Copy and cut give the text in `pbpaste`, the cut empties the field, and paste gives a trusted `paste` event with the text. A `pb-write` that fails makes the row `not measured`. The record says `shared=yes` when the text of the shell reached the page.
+**Pass.** Copy and cut give the text in `pbpaste`, the cut empties the field, and paste gives a trusted `paste` event with the text. A `pb-write` that fails makes the row `not measured`, and the paste chord is not sent after a failed `pb-write`, so no text of the person goes into the page. An agent window that is the last focused window (`behind` other than `yes`) makes the row `not measured` too. The record says `shared=yes` when the text of the shell reached the page.
 
 **Fallback.** If a chord does not reach the pasteboard, the defect tells #419 to keep `bad_args` for that chord, with a recorded limit: the field of each chord shows which one. If `shared=yes`, the rule of D35 holds for each clipboard row (that is the default).
 
@@ -501,9 +501,12 @@ Record: `J3` | D34, D35 | behind=<yes|no: the agent window is not the last focus
         const userAfter = await fieldClass(T, "user");
         record.cut = `${cut.text}, pb ${pbCut}, field ${userAfter}`;
 
-        writes.push(await inv4.pbWrite(inv4.CLIP1));
+        const shellText = await inv4.pbWrite(inv4.CLIP1);
+        writes.push(shellText);
         detail.click_paste = clickText(await inv4.attempt(() => inv4.clickSel(T, "#paste")));
-        const paste = await inv4.chord(T, "KeyV", "paste");
+        // With no shell text on the pasteboard, a paste could put the text of the person
+        // into the page, so the chord is not sent.
+        const paste = shellText === "rc 0" ? await inv4.chord(T, "KeyV", "paste") : { text: `not sent: pb-write ${shellText}` };
         await inv4.sleep(300);
         const pasted = await fieldClass(T, "paste");
         const lines = await inv4.waitLog("paste", (l) => (l.path ?? "").startsWith("/204?page=clipboard&ev=paste&"), 3000);
@@ -517,6 +520,7 @@ Record: `J3` | D34, D35 | behind=<yes|no: the agent window is not the last focus
         detail.paste_lines = lines.map((l) => l.path);
 
         if (writes.some((w) => w !== "rc 0")) fails.push(`not measured: a pb-write of the shell failed: ${record.pb_writes}`);
+        if (record.behind !== "yes") fails.push(`not measured: the agent window was the last focused window (behind ${record.behind}), so the row did not measure a background window`);
         if (pbCopy !== inv4.CLIP2) fails.push(`D34: the copy chord did not write the pasteboard: ${pbCopy}`);
         if (pbCut !== inv4.CLIP2 || userAfter !== "empty") fails.push(`D34: the cut chord did not write the pasteboard or did not empty the field: pb ${pbCut}, field ${userAfter}`);
         if (pasted !== inv4.CLIP1) fails.push(`D34: the paste chord did not put the pasteboard text into the field: ${pasted}`);
@@ -1133,7 +1137,7 @@ Record: `J9` | D23, AM30 | node=<backendNodeId of the hidden #file>; intercept_o
             detail.windows_after_escape = (await inv4.windowsRead()).text;
             record.files = "not sent: no event";
             record.upload = "none";
-            fails.push("D23: no Page.fileChooserOpened in 2 s through chrome.debugger");
+            fails.push(`D23: no Page.fileChooserOpened in ${waited} ms through chrome.debugger`);
           } else {
             const p = ev.params;
             const ms = ev.t - start;

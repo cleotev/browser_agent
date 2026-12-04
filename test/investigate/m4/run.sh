@@ -34,7 +34,9 @@
 
 M1_SECTIONS=inv4
 M1_SOFT=1 # A blocked row must not stop the others.
-M1_NOTE_MAX=12000
+# The record of J2 holds up to three bubble reads of 10 AX lines of 240 characters, and its
+# FAIL field repeats two of them, so 12000 could cut FAIL and owner, which come last.
+M1_NOTE_MAX=32000
 
 INV4_DIR=$M1_ROOT/test/investigate/m4
 INV4_README=$INV4_DIR/README.md
@@ -317,6 +319,12 @@ m1_row() {
 # can fail is guarded.
 m1_at_exit() {
   local id rows file
+  # A signal can cut a clipboard row while its Chrome still runs, and the watcher stops
+  # that Chrome only after this shell ends. Stop it first, so no copy, cut, or write of a
+  # part reaches the pasteboard after the restore.
+  if [ "$INV4_PB_SAVED" = 1 ] && [ -f "${LBA_GATE_OUT:-}/pasteboard.saved" ]; then
+    m1_scratch stop > /dev/null 2>&1 || true
+  fi
   inv4_pb_restore exit || true
   cc2_server_stop || true
   [ "$INV4_STARTED" = 1 ] || return 0 # inv4_start made the evidence folder first.
