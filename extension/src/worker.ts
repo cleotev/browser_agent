@@ -4,7 +4,17 @@
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
 import { handleCategoryMessage, refreshCategories } from "./categories.js";
-import { detachAll, handleDetach, handleEvent, onDownloadWillBegin, onResetTab, resetTab, stampCall } from "./cdp.js";
+import {
+  detachAll,
+  handleDetach,
+  handleEvent,
+  onDownloadWillBegin,
+  onFrameSession,
+  onNetworkEvent,
+  onResetTab,
+  resetTab,
+  stampCall,
+} from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
 import { PROTECTED_KIND } from "./checks/protected.js";
 import { SITE_KIND } from "./checks/site.js";
@@ -54,6 +64,7 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
+import { dropNetwork, dropNetworkTab, enableInFrame, networkGone, noteNetwork, teardownNetwork } from "./network.js";
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
 import { handleSiteMessage } from "./perm_store.js";
 import {
@@ -86,6 +97,7 @@ import { find } from "./tools/find.js";
 import { formFill } from "./tools/formFill.js";
 import { handOver } from "./tools/handOver.js";
 import { navigate } from "./tools/navigate.js";
+import { networkRead } from "./tools/networkRead.js";
 import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
 import { recordGif } from "./tools/recordGif.js";
@@ -109,6 +121,7 @@ registerTool("find", find);
 registerTool("act", act);
 registerTool("form_fill", formFill);
 registerTool("record_gif", recordGif);
+registerTool("network_read", networkRead);
 registerTool("clipboard", clipboard);
 registerTool("downloads_list", downloadsList);
 registerTool("wait_for", waitFor);
@@ -168,6 +181,8 @@ onTeardown(forgetDownloads);
 // A teardown ends each recording with no file, for both reasons (spec 17.5, record_gif, item 5;
 // AM63).
 onTeardown(teardownRecordings);
+// A teardown ends each network list, for both reasons (spec 17.5, network_read, item 6; AM47).
+onTeardown(teardownNetwork);
 onDaemonHello(({ client, lists }) => setClientLists(client, lists));
 onBlocksChange(syncRules);
 // The block entries of the blocked categories and category_state follow each change of the
@@ -184,11 +199,15 @@ onClientGone(downloadsGone);
 onClientGone(dropClientLog);
 // After dropClient, which takes the tab set first: the recordings of the client id go, by the id.
 onClientGone(recordingsGone);
-// A tab that leaves its set ends its waiters, its handover, and its recording, and a replaced tab
-// moves them and the notification (plan R17, AM47).
+// The network lists of the client id end. Its Network.disable goes out in the turn of the event,
+// before the detach of dropClient, which comes after its store read (AM11, AM32).
+onClientGone(networkGone);
+// A tab that leaves its set ends its waiters, its handover, its recording, and its network list,
+// and a replaced tab moves the first three and the notification (plan R17, AM47).
 onTabDropped(dropTabWaiters);
 onTabDropped(dropTabHandover);
 onTabDropped(dropRecording);
+onTabDropped(dropNetworkTab);
 onTabReplaced(moveWaiters);
 onTabReplaced(moveHandoverTab);
 onTabReplaced(moveDownloads);
@@ -198,11 +217,17 @@ onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);
 onResetTab(dropInput);
 onResetTab(dropKeys);
+// Each unlink ends the network list of the tab, with no command: the detach ends the domain.
+onResetTab(dropNetwork);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
 // A download of an agent tab is held and asked about, and one of a user tab is not touched
 // (spec 17.4, Downloads). Page.downloadWillBegin of an attached tab is its default signal.
 onDownloadWillBegin(noteWillBegin);
+// The list of network_read takes the Network events of a tab with a list, and turns Network on
+// in each frame session that attaches while the tab has one (spec 17.5, network_read; INV J5).
+onNetworkEvent(noteNetwork);
+onFrameSession(enableInFrame);
 chrome.downloads.onCreated.addListener(handleDownloadCreated);
 // The local path that comes after onCreated names the file in its open prompt (#321).
 chrome.downloads.onChanged.addListener(handleDownloadChanged);

@@ -51,15 +51,38 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+// The tabs in state `user` after the last step of changeEntries, a synchronous copy of the stored
+// truth (#414): the event path of network.ts reads it in the turn of a CDP event, so it adds no
+// entry while the person has the tab and keeps the order of the events, which an async read of
+// the store would not. Each writer of tab_safety goes through changeEntries, so the copy holds the
+// state after each step, in the order of the chain. Before the first step of a worker it is
+// empty, and the teardown of a worker start (dropAllSafety) sets each state to `agent` anyway.
+const userTabs = new Set<number>();
+
+function mirrorUser(entries: Entries): void {
+  userTabs.clear();
+  for (const [tabId, { state }] of Object.entries(entries)) {
+    if (state === "user") userTabs.add(Number(tabId));
+  }
+}
+
+export function isUserTab(tabId: number): boolean {
+  return userTabs.has(tabId);
+}
+
 // One step over all entries. `change` returns its input for no change. An empty map
-// removes the key. It gives the entries after the step.
+// removes the key. It gives the entries after the step, and refreshes the copy of userTabs.
 function changeEntries(change: (entries: Entries) => Entries): Promise<Entries> {
   return changeSession(STORAGE_KEYS.tabSafety, (stored) => {
     const entries = stored ?? {};
     const next = change(entries);
     if (next === entries) return stored;
     return Object.keys(next).length === 0 ? undefined : next;
-  }).then((entries) => entries ?? {});
+  }).then((entries) => {
+    const all = entries ?? {};
+    mirrorUser(all);
+    return all;
+  });
 }
 
 // One step for one tab, on top of changeEntries: `change` gets the entry, or the default,
