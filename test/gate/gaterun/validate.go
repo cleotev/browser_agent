@@ -758,10 +758,8 @@ func (v *rowCheck) check(c *CheckStep) error {
 			return errors.New("the question has a | or a line break")
 		case strings.Contains(k.Question, "PASS") || strings.Contains(k.Question, "FAIL"):
 			return errors.New("the question has a result word")
-		case k.In != "":
-			if err := oneOf("in", k.In, "window", "chrome"); err != nil {
-				return err
-			}
+		case k.In != "" && k.In != "window" && k.In != "chrome":
+			return fmt.Errorf("image takes no in, or in: \"window\" or \"chrome\", not %q", k.In)
 		}
 		v.images[k.Name] = true
 	}
