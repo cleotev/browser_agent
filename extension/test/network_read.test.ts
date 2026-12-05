@@ -369,6 +369,7 @@ test("AM46 J5 the first call sends Network.enable with the three parameters in t
   assert.equal(env.chrome.debugger.sentTo("s2").length, 3, "the frame session got one Network.enable");
 });
 
+// The frame test of #574. Rule 7: see the file header.
 test("#574 INV J4 a frame session that goes while the first call turns Network on, whose Network.enable Chrome refuses (-32001 Session with given id not found.) before any detach event, is skipped as in console_read: the call returns listening true, the list stays, and the next call lists a request", async (t) => {
   const env = await bootNetwork(t);
   await act(env);
