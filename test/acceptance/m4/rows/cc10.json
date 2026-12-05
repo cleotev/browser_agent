@@ -45,7 +45,7 @@
       "expect": {"code": "script_off", "source": "user"}}
    ]},
   {"id": "CC10-stop", "step": "g2", "uc": ["UC26"], "proves": ["CC10"], "tags": [],
-   "title": "Stop in the panel ends the network list, the recording with no file, and Page scripts, so after Resume a request is not listed, stop gives not_recording, and eval_js gives script_off",
+   "title": "Stop in the panel ends the network list, the recording with no file, and Page scripts, so after Resume a request is not listed, network_read starts again with Network.enable, stop gives not_recording, and eval_js gives script_off",
    "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": ["--dev-tools"]}},
    "files": [{"path": "$root/config/config", "mode": "0600", "text": "eval_js = true\n"}],
@@ -110,7 +110,7 @@
       "expect": {"code": "unknown_tab", "source": "builtin"}}
    ]},
   {"id": "CC10-detach", "step": "g2", "uc": ["UC26"], "proves": ["CC10"], "tags": [],
-   "title": "A Cancel on the debugger bar ends the network list, so a request after the detach is not listed and the next network_read starts the list again with Network.enable",
+   "title": "A Cancel on the debugger bar ends the network list, so neither the request before the detach nor a request after it is listed, and the next network_read starts the list again with Network.enable",
    "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": ["--dev-tools"]}},
    "files": [],
@@ -289,7 +289,7 @@
       "expect": {"has": {"page": {"downloads": []}}}}
    ]},
   {"id": "CC10-port", "step": "g2", "uc": ["UC26"], "proves": ["CC10"], "tags": [],
-   "title": "A port loss ends the network list and the recording of a tab, so after tab_add of the old tab a request is not listed, network_read starts again with Network.enable, and stop gives not_recording with no file",
+   "title": "A port loss ends the network list and the recording of a tab, so after tab_add of the old tab neither the request before the loss nor a request after it is listed, network_read starts again with Network.enable, and stop gives not_recording with no file",
    "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": ["--dev-tools"]}},
    "files": [],
