@@ -460,8 +460,8 @@ Component: public suffix list data of the extension, in extension/src/psl_data.t
 License: MPL-2.0
 
 extension/src/psl_data.ts holds the rules of the public suffix list
-(https://publicsuffix.org/list/public_suffix_list.dat), snapshot of 2026-11-23 (VERSION
-2026-11-23_11-59-57_UTC, COMMIT 763a4c200052f4cbc42fc123d2a80ff9437103c7).
+(https://publicsuffix.org/list/public_suffix_list.dat), snapshot of 2026-12-03 (VERSION
+2026-12-03_12-11-11_UTC, COMMIT adbe358022d5d7024cbdfbbaa3c5e3f2ceac834c).
 extension/scripts/gen_psl.mjs makes it from that file: it keeps the file header of the
 list, drops the other comments and any repeated rule, and writes each name that is not
 ASCII in its xn-- form. It changes no rule in any other way. The file stays under
