@@ -500,29 +500,67 @@ func (u *ui) panelClose() error {
 	return nil
 }
 
-// windowCount returns the count of the windows of the pid that are on the screen.
-func (u *ui) windowCount() (int, error) {
+// shownWindows returns the lines of uidrive windows of the windows of the pid that are
+// on the screen at layer 0, front window first.
+func (u *ui) shownWindows() ([]string, error) {
 	out, err := u.must("windows")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return strings.Count(out, "layer=0 onscreen=true"), nil
+	var shown []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "layer=0 onscreen=true") {
+			shown = append(shown, line)
+		}
+	}
+	return shown, nil
+}
+
+// windowCount returns the count of the windows of the pid that are on the screen.
+func (u *ui) windowCount() (int, error) {
+	shown, err := u.shownWindows()
+	return len(shown), err
 }
 
 // frontWindow returns the id of the front window, which uidrive windows lists first,
 // or "".
 func (u *ui) frontWindow() (string, error) {
-	out, err := u.must("windows")
+	shown, err := u.shownWindows()
+	if err != nil || len(shown) == 0 {
+		return "", err
+	}
+	id, _, _ := strings.Cut(shown[0], " ")
+	return id, nil
+}
+
+// windowID returns the id of the window on the screen of the first AXWindow of the
+// scope (#579): window for the extension window, chrome for a browser window. An
+// AXWindow that is not on the screen, such as a minimized one, is passed over.
+func (u *ui) windowID(in string) (string, error) {
+	rows, _, err := u.dump()
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "layer=0 onscreen=true") {
-			id, _, _ := strings.Cut(line, " ")
+	var frames []string
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWindow" && rows[i].Frame != "" {
+			frames = append(frames, rows[i].Frame)
+		}
+	}
+	if len(frames) == 0 {
+		return "", fmt.Errorf("the read has no %s window", in)
+	}
+	shown, err := u.shownWindows()
+	if err != nil {
+		return "", err
+	}
+	list := strings.Join(shown, "\n")
+	for _, frame := range frames {
+		if id := axtree.WindowOf(frame, list); id != "" {
 			return id, nil
 		}
 	}
-	return "", nil
+	return "", fmt.Errorf("the %s window at %s is not on the screen", in, strings.Join(frames, " or "))
 }
 
 // windowClose closes the extension window, or with front the Chrome window in front,

@@ -440,7 +440,7 @@ Every action names a pid. Nothing acts on an app name. A key goes to the named p
 | `read <pid> <select>` | Prints all attributes of one match. |
 | `press <pid> <select>` | Performs an action on one match through the Accessibility API. It needs no guard. Exit 0 gives no proof of a DOM event on a button of a web page: see [Press and click](#press-and-click). |
 | `windows <pid>` | Prints `id`, `x`, `y`, `w`, `h`, `scale`, `layer`, and `onscreen` for each window, front window first. |
-| `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. |
+| `shot <pid> <png> [id]` | Captures one window of the pid. It never captures the full screen. It refuses a path that is a folder. With no `id`, it takes the first window of the pid on the screen at layer 0, the front window. With an `id`, it takes that window, and it exits 1 when the window is no window of the pid. The `image` check of `gaterun` with `in` gives the `id` of the extension window or of a browser window (#579, `test/README.md`, "The checks"). |
 | `activate <pid>` | Brings the pid to the front through the Accessibility API. It needs no guard. Then it waits until the front pid and the key-focus check of a key pass, read every 0.1 s, at most 30 times, and prints `activate <pid>: in front with key focus at read <n>, after <ms> ms`. At the limit it exits 3 with the last refusal. An AX error exits 1. See [Key focus](#key-focus). |
 | `key <pid> <spec>` | Sends one key to the pid, such as `cmd+shift+g` or `return`. See [Key delivery](#key-delivery) and [Key focus](#key-focus). |
 | `type <pid> <text>` | Sends text to the pid, with the guards before each character. It refuses control characters. |
