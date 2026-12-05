@@ -1,6 +1,6 @@
 # Developer setup
 
-These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The sections after it are for later use: the config file, the site permissions, the policy file, the secrets file, the handover, the limits of M2.2, Stop and Resume, the faults of the M2.2 tools, a new build, and a move or a removal.
+These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The sections after it are for later use: the config file, the site permissions, the policy file, the secrets file, the handover, the page scripts, the recordings, the limits of M2.2 and of M4, Stop and Resume, the faults of the M2.2 and M4 tools, a new build, and a move or a removal.
 
 ## Extension ID
 
@@ -10,10 +10,10 @@ Extension ID: `agmbedgicndepfbaimjnlidgbflgijio`
 
 ## Clone
 
-The repository is private, so you need a GitHub account with access. The work for M2.2 is on the branch `m2.2` (plan D1).
+The repository is private, so you need a GitHub account with access. The M4 issues merge into the branch `project/14`, `project/14` then goes into `m4`, and the merge of `m4` into `main` stays with the person (plan D1 of `docs/M4_PROJECT_PLAN.md`). On 2026-12-04 `m4` was still at `defc0be`, the start of the board, so until `project/14` goes into `m4`, use `--branch project/14` in the command below. M2.2 and M3 are merged into `main`.
 
 ```sh
-git clone --branch m2.2 https://github.com/cleotev/browser_agent.git
+git clone --branch m4 https://github.com/cleotev/browser_agent.git
 cd browser_agent
 ```
 
@@ -142,7 +142,7 @@ The file has the form `{"mcpServers": {"lba": {"command": "<full path>", "args":
 - The spike command read stdin from `/dev/null`: with no stdin from a pipe, a `-p` run waits 3 seconds and warns on stderr (`spikes.md`, "The base command of R1"). Add `< /dev/null` to the command above when it runs with no pipe on stdin.
 - The M3 templates are in `test/acceptance/m3/clients/claude/`: `client.json` (the command), `mcp.json` (the entry on a scratch Chrome), and `mcp-real.json` (the entry in the real profile).
 
-To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`), and `label` and `profile` are `null` for an unpaired browser. In M2.2, `protocol_version` is 3, and `permissions` is `"site permissions (M2.2)"`. The section "Policy file" explains the six policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
+To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`), and `label` and `profile` are `null` for an unpaired browser. In M4, `protocol_version` is 4 (#398; it was 3 in M2.2), and `permissions` is still `"site permissions (M2.2)"` (`internal/daemon/tool_status.go`). The section "Policy file" explains the six policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
 
 - `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
 - `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
@@ -159,6 +159,8 @@ Two actions bind a browser and set `paired` to `true`. One is a confirm of the p
 On macOS a pick can fail with "LBA could not read the profile list." (verified 2026-12-02, gate step G-C of M3, `test/acceptance/M3.md`, section "Real profile", step 7). In that run macOS refused the daemon's read of `~/Library/Application Support/Google/Chrome/Local State` ("Operation not permitted"), because the terminal app that started the client had no Full Disk Access. The fix of that run: give the terminal app that starts the client Full Disk Access (System Settings, Privacy & Security, Full Disk Access; from general knowledge), start a new client session, and pick again. The empty list with no fix text is the M3 finding #465.
 
 M2.2 has fourteen tools: the twelve of M2.1 (`browser_status`, `browser_launch`, `tab_open`, `tab_close`, `tab_list`, `navigate`, `page_text`, `read_page`, `find`, `act`, `wait_for`, and `screenshot`), and `hand_over` and `tab_add`. `act` also takes `action: type_secret` with `field` (see "Secrets file"), and `wait_for` takes `until: user_done` (see "Hand over"). `screenshot` is in the tool list only with screenshots on, and `browser_launch` only with `launch` on, which is the default (see "Config file"). So the default list has thirteen tools.
+
+M4 adds the eight P1 tools (spec 17.5, Feature switches; plan D8, D17): `form_fill` (#403), `file_upload` (#404), `downloads_list` (#407), and `clipboard` (#416) are in the list by default. `console_read` (#405), `network_read` (#414), and `record_gif` (#415) are in it only with the config key `dev_tools` or the flag `--dev-tools`, and `eval_js` (#406) only with the config key `eval_js` (see "Config file" and "Page scripts"). `act` `key` also takes the copy, cut, and paste chords, `Meta` with `c`, `x`, or `v` (#419). So the default list of M4 has seventeen tools, and the list with each setting on has twenty-two (`TestMCPInitializeAndList` of `internal/daemon/mcp_lbatest_test.go`).
 
 ### Hermes
 
@@ -206,12 +208,14 @@ Plan D16 of M3 planned the cell of Claude Code with the local model, `claude-qwe
 | Key | Flag of `lba mcp` | Default | Meaning |
 |---|---|---|---|
 | `screenshots` | `--screenshots` | `false` | `true` adds the tool `screenshot` to the tool list. |
-| `dev_tools` | `--dev-tools` | `false` | `true` adds `console_read`, `network_read`, and `record_gif` to the tool list, each from the M4 issue that adds the tool. Until then the key changes no list. |
-| `eval_js` | none | `false` | `true` adds `eval_js` to the tool list, from the M4 issue that adds the tool. Until then the key changes no list. Each call also needs Page scripts on in the side panel. |
+| `dev_tools` | `--dev-tools` | `false` | `true` adds `console_read`, `network_read`, and `record_gif` to the tool list. |
+| `eval_js` | none | `false` | `true` adds `eval_js` to the tool list. Each call also needs Page scripts on in the side panel (see "Page scripts"). |
 | `quiet_ms` | `--quiet-ms` | `1500` | The limit, in ms, of the wait for a quiet page after `act`, `navigate`, and `wait_for`. 0 to 10,000. A larger value becomes 10,000, with a warning. |
 | `launch` | none | `true` | `false` removes `browser_launch` from the tool list. |
 | `profile` | `--profile` | no choice | A profile folder, such as `Default`. With a choice, only the browser whose pairing record has that folder counts (spec section 17.1, Browser choice). |
 | `secrets_file` | none | empty | The secrets file of `act` `type_secret` (see "Secrets file"): a double-quoted absolute path, or one that starts with `~/`. Empty means `accounts.md` in the config folder. |
+
+`eval_js` has no flag, because a flag in the MCP entry is a choice of the client, not of the person, so `lba mcp --eval-js` is an unknown flag (spec 17.5, Feature switches, item 2).
 
 The order is: the `quiet_ms` of an `act` call, then the flag, then the file, then the default. For example, this line turns on screenshots for each new `lba mcp`:
 
@@ -219,7 +223,7 @@ The order is: the `quiet_ms` of an `act` call, then the flag, then the file, the
 screenshots = true
 ```
 
-To turn on screenshots for one client only, put `--screenshots` after `mcp` in its entry. For Claude Code, the entry `lba` of "MCP client entry" exists already, so remove it first with `claude mcp remove --scope user lba`, then add it again with `claude mcp add --scope user lba -- "$PWD/lba" mcp --screenshots` (inferred from the form of the command in "MCP client entry", and that `add` refuses a name that exists is from general knowledge, unverified). A running `lba mcp` keeps its values, so start a new client session after a change.
+To turn on screenshots for one client only, put `--screenshots` after `mcp` in its entry. For Claude Code, the entry `lba` of "MCP client entry" exists already, so remove it first with `claude mcp remove --scope user lba`, then add it again with `claude mcp add --scope user lba -- "$PWD/lba" mcp --screenshots` (inferred from the form of the command in "MCP client entry", and that `add` refuses a name that exists is from general knowledge, unverified). A running `lba mcp` keeps its values, so start a new client session after a change. `--dev-tools` works the same way for the three tools of `dev_tools`.
 
 ## Site permissions
 
@@ -227,9 +231,10 @@ The agent reads or changes a page only on a site that you allow. A call asks for
 
 - `navigate` and `tab_open` with a `url` ask for the site of the target URL. `navigate` with `back` or `forward` asks for the site of the history entry.
 - `act`, `read_page`, `page_text`, `find`, `screenshot`, and `wait_for` with `text`, `ref`, or `idle` ask for the top site of the tab.
-- These ask nothing: `browser_status`, `browser_launch`, `tab_list`, `tab_close`, `tab_open` with no `url`, `hand_over`, `tab_add`, and `wait_for` with `until: user_done`.
+- From M4, `form_fill`, `file_upload`, `console_read`, `network_read`, `eval_js`, `clipboard` (both ops), and `record_gif` with `op: start` also ask for the top site of the tab (`TOP_TOOLS` in `extension/src/checks/site.ts`; plan D12 of M4; spec 17.5, Rules for each P1 tool, item 1).
+- These ask nothing: `browser_status`, `browser_launch`, `tab_list`, `tab_close`, `tab_open` with no `url`, `hand_over`, `tab_add`, and `wait_for` with `until: user_done`, and from M4 `downloads_list` and `record_gif` with `op: stop`.
 
-The prompt shows in the side panel. With the panel closed, a small extension window opens and the badge shows `?` (spec section 6, item 1). The call waits until you answer, with no time limit (D9). The prompt has these lines:
+The prompt shows in the side panel. With the panel closed, a small extension window opens and the badge shows `?` (spec section 6, item 1). The call waits until you answer, with no time limit (D9). Decision of 2026-12-04 (#464): in the extension window only the text scrolls, and the buttons of the shown prompt stay in view in an answer area below it, also in a zoomed window. The buttons Done and Clear of an alert scroll with the text (spec 17.4, Prompt page, item 7, and Recorded limits, item 14). The prompt has these lines:
 
 - "Allow <client> to use <site>?" For a target in a frame of another site: "Allow <client> to use <frame site> in a frame of <top site>?"
 - The path of the client program.
@@ -249,7 +254,7 @@ The four choices (spec 17.4, Site permission, item 4; Grant and kept answer, ite
 
 To close the prompt window counts as "Decline" (spec 17.4, Teardown and failure, row "Open prompt"). All clients share the saved answers.
 
-The site is the registered domain, so `a.github.io` and `b.github.io` are two sites. For an IP address, a name with one label such as `localhost`, and a name under `.localhost`, the site is the host and the port, so `localhost:8765` and `localhost:8080` are two sites. The scheme does not count (D20). An `act` on a target in a frame of another site asks for the top site and for the frame site, one prompt each. A read asks for the top site only (D22).
+The site is the registered domain, so `a.github.io` and `b.github.io` are two sites. For an IP address, a name with one label such as `localhost`, and a name under `.localhost`, the site is the host and the port, so `localhost:8765` and `localhost:8080` are two sites. The scheme does not count (D20). An `act` on a target in a frame of another site asks for the top site and for the frame site, one prompt each. A read asks for the top site only (D22). `form_fill` and `file_upload` take each target as `act` does (`targetOf` in `extension/src/tools/act.ts`), so a field of `form_fill` or the `ref` of `file_upload` in a frame of another site also asks for the frame site.
 
 The side panel has two blocks for the answers:
 
@@ -263,8 +268,11 @@ A site in a category that is not allowed is in the mode "ask each action": each 
 
 Other prompts:
 
-- A protected action asks also on an allowed site, with "Allow" and "Decline" (D27). It asks for a control whose name is a purchase or sign-up word, a form that asks for a new password or for card data, a sign-up or checkout address, a target that you declined before, a key when LBA cannot see which control gets it, a paste chord (`act` `key` with `Meta` and `v`), and each action on a tab in the mode "ask each action". A decline gives `protected_action_declined`. The prompt of a paste chord reads "<client> wants to press Meta+V on "<name>" on <site>.", with the reason "The clipboard can hold data from outside the browser." and "Source: built-in rule". Allow runs the paste one time. Decline returns `protected_action_declined` with the source `builtin`, and no key goes to the page (#419).
-- A download of an agent tab stays paused, with "Allow download" and "Decline". The prompt says "The download is paused. A decline removes it."
+- A protected action asks also on an allowed site, with "Allow" and "Decline" (D27). It asks for a control whose name is a purchase or sign-up word, a form that asks for a new password or for card data, a sign-up or checkout address, a target that you declined before, a key when LBA cannot see which control gets it, a paste chord (`act` `key` with `Meta` and `v`), and each action on a tab in the mode "ask each action". A decline gives `protected_action_declined`. The prompt of a paste chord reads "<client> wants to press Meta+V on "<name>" on <site>.", with the reason "The clipboard can hold data from outside the browser." and "Source: built-in rule". Allow runs the paste one time. Decline returns `protected_action_declined` with the source `builtin`, and no key goes to the page (#419). This is the prompt Q7 of plan 8.2 of M4. With no name, it reads "<client> wants to press Meta+V on <site>." (spec 17.5, Copy, item 3).
+- `file_upload` asks before each file, also on an allowed site (prompt Q5; spec 17.5, `file_upload`, item 6, and Copy, item 3; plan D25 of M4; #404). The prompt reads "<client> wants to upload <file name> to <site>.", then the path of the client program, then the file line "<path, with ~ for the home folder> · <size>", the reason "The file leaves this computer.", and "Source: built-in rule". The size reads as "42 bytes", "3.1 KB", or "12.4 MB", with 1 KB = 1,000 bytes and the decimal cut, not rounded. Allow sends this one file one time. Two files are two prompts. Decline returns `protected_action_declined` with the source `builtin`.
+- `clipboard` with `op: read` asks each time (prompt Q6; spec 17.5, `clipboard` and the chords, item 2; #416). The prompt reads "<client> wants to read the clipboard on <site>.", with the reason "The clipboard can hold data from outside the browser." and "Source: built-in rule". It does not show the clipboard. Allow reads it one time. Decline returns `protected_action_declined` with the source `builtin`. `clipboard` with `op: write` has no prompt of its own, and it asks only for the site.
+- On a tab in the mode "ask each action", `form_fill` asks one time for the whole fill, before its first field: "<client> wants to form_fill on <site>." (spec 17.5, Rules for each P1 tool, item 2; AM22 of M4). The reason line is the one of the mode: "A page in this tab may hold instructions for the agent. Click Clear in the alert to end that." for an injection, or "This site is in the category <category>. You can change this under Categories in the side panel." for a category, where <category> is "Financial services", "Adult content", or "Pirated content" (`extension/src/prompt_kinds_view.ts`, with the names in `CATEGORY_NAMES` of `extension/src/view_parts.ts`). No other protected rule matches a field of `form_fill`.
+- A download of an agent tab stays paused, with "Allow download" and "Decline". The prompt says "The download is paused. A decline removes it." Decision of 2026-12-04 (#462): only a new download asks, one that is in progress when Chrome reports it and that started after the start of the extension worker. An item of the download history that Chrome reports again at its start gets no hold and no prompt (spec 17.4, Downloads, item 1).
 - `tab_add` shows the tab picker, with "Add tab" and "Decline". The agent sees only the tab that you pick. A decline gives `declined`.
 
 ## Policy file
@@ -440,7 +448,7 @@ The two rules:
 
 Some steps need you, such as a CAPTCHA. LBA has no CAPTCHA solver.
 
-- **The start.** A step goes to you when the CAPTCHA check finds a challenge after an `act` that changed the page, or after the load of a `navigate` or of a `tab_open` with a `url`. A step also goes to you when the agent calls `hand_over` with a `reason`. The tab is then yours: `act`, `navigate`, and `tab_close` return `user_has_control`, and the read tools still work (D57).
+- **The start.** A step goes to you when the CAPTCHA check finds a challenge after an `act` that changed the page, or after the load of a `navigate` or of a `tab_open` with a `url`. A step also goes to you when the agent calls `hand_over` with a `reason`. The tab is then yours: `act`, `navigate`, and `tab_close` return `user_has_control`, and the read tools still work (D57). In M4, `form_fill`, `file_upload`, `eval_js`, and `clipboard` also return `user_has_control`, and `console_read` and `network_read` still work (spec 17.5, Rules for each P1 tool, item 1). Decision of 2026-12-04 (#468): the CAPTCHA check also runs after each new full tree read of `read_page`, of `find`, and of `wait_for` with `until` `text`, `ref`, or `idle`, so a widget that renders after the load also starts a handover (spec 17.4, Hand over and CAPTCHA, item 6).
 - **The alert.** It shows in the side panel with a button "Done". The tab comes to the front, and the badge shows `!`. The badge order is STOP, then `?`, then `!`, then ON (D59, D64). The texts:
   - "A CAPTCHA appeared on <host>. Solve it in the tab, then click Done."
   - "<client> asks you to do a step on <host>.", "Reason: <reason>", and "Do the step in the tab, then click Done."
@@ -448,6 +456,40 @@ Some steps need you, such as a CAPTCHA. LBA has no CAPTCHA solver.
 - **The end.** Click Done when the step is done. The tab is the agent's again, and the `wait_for` of the agent with `until: user_done` returns. A CAPTCHA handover also ends when two reads 1 second apart find no widget (D60). Stop ends a handover too (D61).
 - **The notification.** The gate checks that the extension makes it. What macOS shows for it is outside the proof of the gate, so it is unverified (spec 17.4, Hand over and CAPTCHA, item 11).
 - **The injection alert.** When a page may hold instructions for the agent, the alert says "A page on <host> may hold instructions for the agent.", shows the text that matched, and says "The agent now asks before each action on this tab. Click Clear to end that." It has a button "Clear" (D68). Only you can clear the mode, and it also ends when the tab closes.
+
+## Page scripts
+
+`eval_js` runs a script in the top document of an agent tab and returns its value. It needs two switches (spec 17.5, `eval_js`, item 1; plan D17 of M4; #406):
+
+1. The config key `eval_js = true` puts the tool in the tool list (see "Config file"). The key has no flag.
+2. The switch "Page scripts" of the side panel must be on. Else each call returns `script_off`, and no site prompt opens.
+
+The block "Page scripts" is in the side panel, after "Categories" (board W of plan 8.2 of M4; spec 17.5, Copy, item 1):
+
+- Off (W1, the default): the line "Page scripts · off" and the button "Turn on".
+- On (W2): the line "Page scripts · on" and the button "Turn off".
+- The help, in both states: "When this is on, a client with eval_js can run scripts in the pages of its tabs. It turns off at Stop and when Chrome quits."
+
+The switch is one value for this browser, so it holds for each client that has the key on (the session key `page_scripts`, `extension/src/store.ts`). It turns off when you press "Turn off", at Stop (the button, the menu item, or the shortcut), when Chrome quits, and at a reload of the extension. The exit of a client, a restart of the extension worker, and a lost link to the native host keep it on (spec 17.5, End and failure rules; `extension/src/page_scripts.ts`). Resume does not turn it on again (`stopStep` and `resumeStep` in `extension/src/stop.ts`). A "Turn off" during a call that has not yet sent its script ends that call with `script_off`, and no script runs (spec 17.5, `eval_js`, item 1).
+
+A script can read what the page holds, so `eval_js` returns `secret_visible` after a secret goes in through `type_secret` (of `act`, or of a secret field of `form_fill`; spec 17.5, `eval_js`, item 4):
+
+- On the tab of the secret, until its top frame commits a navigation that is no `back` or `forward`, or the tab closes. This holds also after the field is gone from the page, because the page can keep the value (#544, decision of the person of 2026-12-04).
+- On each other tab of the same client whose top site is the site of that tab, or whose page has no site (such as `about:blank`), while the rule of the item above holds for that tab (#548, 2026-12-04).
+
+The fix is "A page script works again after the page changes." The audit log keeps no text of a script (spec 17.5, Rules for each P1 tool, item 10). "Limits of M4" has the cases that these rules do not cover.
+
+## Recordings
+
+With `dev_tools` on, `record_gif` records the steps of a task in one tab: `op: start` takes one frame, each later call on that tab takes one frame at its end, and `op: stop` takes the last frame and writes a GIF file (spec 17.5, `record_gif`; plan D26 and D27 of M4; #415). The result has `path`, `frames`, and `skipped`, and no image.
+
+- The folder is `~/Library/Application Support/lba/recordings/`, beside the audit log (`RecordingsDir` under `StateDir` in `internal/paths/paths.go`). `LBA_HOME` does not move it.
+- The daemon makes the folder with mode 0700, and it refuses a folder with another mode, with another owner, or that is a symbolic link (`paths.EnsureDir`). Then `stop` returns `cdp_error` with "LBA could not write the GIF file." and leaves no file.
+- Each file is `<UTC time>-tab<id>.gif`, with mode 0600. A name that exists gets `-2`, `-3`, and so on, so LBA never writes over a file (`writeGIF` in `internal/daemon/tool_gif.go`).
+- LBA deletes no recording (D27). Remove the files that you do not need.
+- A frame is skipped, for example while `screenshot` would return `secret_visible`, while a dialog is open, or while the top site has no allowing answer. `skipped` counts the skipped frames (spec 17.5, `record_gif`, item 3, has each case).
+- While a recording is on, the block of its client in the side panel has the row "Recording" with "Tab <id> · <n> frames" (spec 17.5, Copy, item 2).
+- Stop, a tab close, the exit of the client, and a restart of the extension worker end a recording with no file. A `stop` then returns `not_recording`.
 
 ## Limits of M2.2
 
@@ -457,15 +499,34 @@ These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 
 - A tab that an agent tab opens, and a `tab_add` tab, have no tree read at their load. So the sticky match and the CAPTCHA check have no first read for them (R13).
 - A reload or an update of the extension leaves a held download paused with no prompt. End it on the downloads page of Chrome, `chrome://downloads` (the address is from general knowledge). Until M5 the extension is loaded unpacked, and a Reload on `chrome://extensions` (step 1 of "After a new build") is such a reload (R18).
 - The same reload drops the masked nodes while a field can still hold its secret (R18). Then only the memory of the daemon that typed the value (values of 6 or more characters, R7 (2)) hides it in a result, and `screenshot` is not refused. This is inferred from the rules, not tested live.
-- The snapshot of the public suffix list has a date: 2026-11-23 (`PSL_VERSION = "2026-11-23_11-59-57_UTC"` in `extension/src/psl_data.ts`). Refresh it at each milestone: fetch `public_suffix_list.dat` by hand from `https://publicsuffix.org/list/public_suffix_list.dat`, run `node extension/scripts/gen_psl.mjs <public_suffix_list.dat>`, and commit the new `psl_data.ts` and the new snapshot date in `NOTICE` (R18, #251). A suffix that is newer than the snapshot can make two sites of one host provider count as one site. That consequence is inferred from the site rule (D20), not tested live.
+- The snapshot of the public suffix list has a date: 2026-11-23 (`PSL_VERSION = "2026-11-23_11-59-57_UTC"` in `extension/src/psl_data.ts`). Refresh it at each milestone: fetch `public_suffix_list.dat` by hand from `https://publicsuffix.org/list/public_suffix_list.dat`, run `node extension/scripts/gen_psl.mjs <public_suffix_list.dat>`, and commit the new `psl_data.ts` and the new snapshot date in `NOTICE` (R18, #251). A suffix that is newer than the snapshot can make two sites of one host provider count as one site. That consequence is inferred from the site rule (D20), not tested live. M4 refreshed the snapshot (see "Limits of M4").
 - The side panel shows no policy state (R4; see "Policy file", "The limit").
 - The memory of sent secret values belongs to one daemon. A second client does not know a value that the first one typed, so its results do not get that value replaced. The masked node of the extension holds for each client (R7 (2), #258; spec 17.4, Secrets, items 8 and 10).
+
+## Limits of M4
+
+These are recorded limits of M4 that a person meets. Spec 17.5, Recorded limits, holds the product limits of M4 in full. An item below with an item number comes from that list. The other items come from the plan or the records that the item names.
+
+- `file_upload` refuses each path in a folder of keys, passwords, or LBA with `path_blocked` (see "Faults of the M2.2 and M4 tools"). It does not see a hard link to a file inside a refused folder, or a change of the file between the check of the daemon and the read of Chrome. A client with a shell can read these files with no LBA, so these limits give a page no new path (item 1; plan D22 of M4). A second name of the secrets file or of `accounts.md`, and a second name of a refused folder, such as the firmlink `/System/Volumes/Data/Users/<user>`, still get `path_blocked` (#404).
+- `file_upload` works through the debugger only when the extension has the Chrome setting "Allow access to file URLs". An unpacked extension has it by default, so `file_upload` works with "load unpacked" until M5. A packed install needs the person to turn the setting on, and M5 handles that setting (plan section 2.7 of M4; `docs/M4_RESEARCH_NOTES.md`, item 10 of the Chrome APIs, from the Chrome source and docs, verified 2026-11-25). No run used a packed extension.
+- A restart of the extension worker, also at a reload of the extension, ends the network list of each tab and each recording, with no file. The next `network_read` starts a new list and returns `listening: true`, and a `stop` returns `not_recording` (item 3; plan D20 and D38 of M4).
+- The paste chord and `clipboard` use the system pasteboard of macOS, which you share with the agent (plan D35 of M4; INV J3 in spec 17.5, Investigation records). A `clipboard` `write`, a copy chord, or a cut chord replaces the text that you copied. After your allow, a paste chord puts the text that you copied into the page, and a `clipboard` `read` gives it to the agent.
+- `clipboard` reads and writes text only. No gate row has clipboard data that is not text, such as an image or a file (item 2; plan section 2.7 of M4).
+- Code that an `eval_js` script leaves in the page, such as a timer or a listener, runs on after its call. It can read the value of a later `type_secret` and keep it or send it out, and the `secret_visible` rule of "Page scripts" does not cover it. That rule also reads only the tabs of the set of the client, so a tab of the site that left the set, and a tab of another client, are not checked (item 7; #544, #548; from reasoning, not tested).
+- A download of yours that the fallback signal of spec 17.4, Downloads, ties to an agent tab is in the `downloads_list` of that client (item 4).
+- Done of a `hand_over` reads only the stored tree of the tab. So a CAPTCHA widget that showed after the last full tree read can start a second CAPTCHA handover on the solved widget, and you end it with a second Done (item 8; #468; from reasoning, not tested).
+- In a tab that is not shown, `file_upload` on a control that stands for no single file input opens no file chooser. The call gets `bad_args` with the fix "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over." Show the tab, or do the step when the agent hands the tab over (item 9; #554).
+- Spec 17.5, Recorded limits, has two more items: the time of the GIF encode, which the `stop` call waits for (item 5), and a step back of the system clock (item 6).
+- The snapshot of the public suffix list has a new date: 2026-12-03 (`PSL_VERSION = "2026-12-03_12-11-11_UTC"` in `extension/src/psl_data.ts`; commit 2913d06 of #424; ruling R18 of M2.2, plan D42 of M4). `NOTICE` has the same date. The refresh steps are those of "Limits of M2.2".
+- Open issues of the tests and of the harness, filed for the person and not fixed on 2026-12-04: #536 (the test `TestAuditM22StartLines` of `internal/daemon` is flaky: it fails when a random audit id holds `SMS`), #555 (the test `TestBindPickTwoDaemonsOneRecord` is flaky under load in `make test`), and #564 (`gaterun`: a wait for a control with `gone: true` passes when its scope is missing).
 
 ## Stop and Resume
 
 Stop ends all agent calls in this browser at once, for every client (spec 17.3, Stop). The menu item and the shortcut work with the side panel closed.
 
 Stop also closes each open prompt (the waiting call ends with `stopped`), cancels each held download, and ends each handover. The tab of a handover stays open. A download that starts while the agent is stopped is paused and cancelled with no prompt (D15, D61; spec 17.4, Downloads, item 9 (5)).
+
+In M4, Stop also turns "Page scripts" off, discards each recording with no file, and ends the network list of each tab: Stop detaches each tab, and a detach turns `Network` off (spec 17.5, Whole milestone, item 3, and End and failure rules; plan D38 and AM11 of M4; `stopStep` in `extension/src/stop.ts`). Resume turns none of them on again. After Resume, `eval_js` returns `script_off` until you turn "Page scripts" on, `record_gif` `stop` returns `not_recording`, and the first `network_read` starts a new list and returns `listening: true` with no old request. The rows "Network" and "Recording" of the side panel are gone.
 
 Three controls stop the agent:
 
@@ -483,9 +544,9 @@ To resume, click "Resume agent" in the side panel or in the menu of the toolbar 
 
 The panel shows the key of the shortcut. With no key, it shows "Shortcut: none" and the text "The stop shortcut has no key. Set one in chrome://extensions/shortcuts." Chrome gives no key when another extension already has the suggested key (from general knowledge; row UC40 of gate G2 of M2.1 checks it). To set a key, open `chrome://extensions/shortcuts`, find Local Browser Agent, and give a key to "Stop agent" (from general knowledge). The panel reads the key again each time that it opens.
 
-## Faults of the M2.2 tools
+## Faults of the M2.2 and M4 tools
 
-Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, `covered`, and `dialog_open`, and the client follows their `fix` text. The codes below need the person at this computer, or an edit of a file of the person. Spec 17.4, Error codes, has each text.
+Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, `covered`, and `dialog_open`, and the client follows their `fix` text. The codes below need the person at this computer, or an edit of a file of the person. Spec 17.4, Error codes, has each text of M2.2, and spec 17.5, Error codes, has each text of M4. The codes of M4 are at the end of this list.
 
 - `site_not_allowed`: you declined the site prompt. The message is "The user did not allow this site.", and the fix is "Ask the user before you try this site again." If the site is right, answer the next prompt with an allow. For 120 seconds after a decline, the same call gets the same refusal with no prompt (R14).
 - `site_blocked`: the site is on a block list. The message is "This site is blocked (source: <source>).", and the fix is "Do not open this site. Tell the user that it is blocked." With the source `user`, edit your `policy.md`, or its `## Block categories`, and start a new client session. The sources `builtin` (`passwords.google.com`, D42) and `organization` are not yours to change.
@@ -500,22 +561,28 @@ Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, 
 
   The message is "The user has this secret for another site, not for this page.", and the fix is "Do not type it here. Tell the user. If this site is right, the user must add an entry for it." Check the address of the page first. If the site is right, add a section for it to the secrets file. The code also comes when the page left the site between the two steps of the call, and then nothing is typed (spec 17.4, Secrets, item 5).
 - `secret_attempts`: two password fills were made on this site in this browser session. The message is "Two password fills were made on this site in this browser session.", and the fix is "Stop. Ask the user to sign in." Sign in yourself. The count ends when an "Allow for this session" answer ends: when Chrome quits, when the last window of the profile closes, or at a reload or an update of the extension (D51; spec 17.4, Site permission, item 4).
-- `secret_visible`: a typed secret is on the page. The message is "A secret is visible on this page.", and the fix is "Use `read_page`. A screenshot works again after the page changes." For a copy or a cut chord (`act` `key` with `Meta` and `c` or `x`) on a secret, the fix is "Do not copy a secret. Use act with action type_secret to enter it.", and no key goes to the page (#419). There is nothing for you to fix.
+- `secret_visible`: a typed secret is on the page. The message is "A secret is visible on this page.", and the fix is "Use `read_page`. A screenshot works again after the page changes." For a copy or a cut chord (`act` `key` with `Meta` and `c` or `x`) on a secret, the fix is "Do not copy a secret. Use act with action type_secret to enter it.", and no key goes to the page (#419). For `eval_js`, the fix is "A page script works again after the page changes.", and no script runs (#544, #548; see "Page scripts"). There is nothing for you to fix.
 - `use_type_secret`: `act` `type` into a password field. The message is "This is a password field.", and the fix is "Call `act` with `action: type_secret` and `field` set to the key name, for example `Password`." Check that the secrets file has that key.
 - `bad_args` for a password key: the message is "A password key goes only into a password field.", and the fix is "Call `act` with `action: type_secret` on the `ref` of the password field." (R7). There is nothing for you to fix.
 - `stopped`: the person stopped the agent. The message is "The user stopped the agent.", and the fix is "The user stopped the agent. Wait until the user resumes it in the side panel." To fix it, click "Resume agent" in the side panel or in the menu of the toolbar icon (see "Stop and Resume").
+- `path_blocked` (M4, `file_upload`): the file is in a refused folder, or it is the secrets file or `accounts.md`. The message is "LBA does not upload files from this folder.", and the fix is "Choose a file outside the folders of keys, passwords, and LBA." The refused folders are `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/lba` and the config folder of LBA, `~/Library/Keychains`, the state folder of LBA, and the Chrome data folder `~/Library/Application Support/Google/Chrome` (spec 17.5, `file_upload`, item 3; plan D22 of M4). The daemon refuses the path before any request to the browser, so no prompt opens ("Limits of M4" has the two limits of the check). If the file holds no key and no password and must go, put a copy of it in another folder and give the agent that path.
+- `script_off` (M4, `eval_js`): "Page scripts" is off. The message is "Page scripts are off.", and the fix is "The person can turn on Page scripts in the LBA side panel." The source is `user`. To let the script run, turn on "Page scripts" in the side panel (see "Page scripts"). Else there is nothing to fix.
+- `not_recording` (M4, `record_gif` `stop`): the tab has no recording. The message is "No recording is on for this tab.", and the fix is "Call record_gif with op start." A Stop, a tab close, the exit of the client, or a restart of the extension worker ended the recording with no file (see "Recordings"). There is nothing for you to fix.
+- `clipboard_denied` (M4, `clipboard`): Chrome did not give the clipboard. The message is "Chrome did not give the clipboard to the page.", and the fix is "Use hand_over so that the person can copy or paste." When the agent hands the tab over, do the copy or the paste in the tab, then click Done (see "Hand over").
 
 ## After a new build
 
-Do these steps after each `make build` of a new version, for example the first build of M2.2 on a computer that ran M2.1:
+Do these steps after each `make build` of a new version, for example the first build of M2.2 on a computer that ran M2.1, or the first build of M4 on a computer that ran M3:
 
 1. Open `chrome://extensions` in each profile that has the extension, and click Reload on the card of Local Browser Agent. Chrome then runs the new `extension/dist/`.
 
    M2.2 adds three permissions to the manifest: `downloads`, `declarativeNetRequest`, and `notifications`. What Chrome shows at the Reload of an unpacked extension with new permissions is unverified: no run shows it. The plan names the install warnings "Manage your downloads" and "Block content on any page" (plan D40, D45; from the plan, not from a run). A Reload also ends each "Allow for this session" answer and leaves a held download paused (see "Limits of M2.2").
+
+   M4 adds two more permissions, `clipboardRead` and `offscreen`, for the read of `clipboard` through an offscreen document (#528, the answer of the person of 2026-12-04; `extension/manifest.json`). What Chrome shows at the Reload for them is unverified: no run shows it. A Reload of the M4 extension also turns "Page scripts" off and ends each recording and each network list (see "Page scripts" and "Limits of M4").
 2. Restart Chrome, as in "Restart Chrome". Chrome then starts the native host from the new `lba`.
 3. Start a new session of each MCP client. The client then starts the new `lba mcp`.
 
-The protocol version of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`, and the message has both numbers (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
+The protocol version of M4 is 4, that of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`, and the message has both numbers (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
 
 ## After a move, or to remove LBA
 
