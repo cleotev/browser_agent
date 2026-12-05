@@ -1,6 +1,6 @@
 [
   {"id": "CC8-list", "step": "g1", "uc": ["UC9", "UC27", "UC28"], "proves": ["CC8", "T22"], "tags": [],
-   "title": "downloads_list of gate-alpha lists its download while the prompt is open and declined after the Decline, and its complete download, newest first, and not the download of the person or of gate-beta, and gate-beta sees only its own (the state of the open prompt is the one of AM49: a small file that landed before the hold reads complete)",
+   "title": "downloads_list of gate-alpha lists its download while the prompt is open and declined after the Decline, and its complete download, newest first, and not the download of the person or of gate-beta, and gate-beta sees only its own",
    "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": true},
    "clients": {"a": {"name": "gate-alpha", "flags": []}, "b": {"name": "gate-beta", "flags": []}},
    "files": [],
@@ -32,7 +32,7 @@
      {"kind": "wait", "for": "control", "in": "panel", "name": "Allow download"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "A tab of gate-alpha started a download from 127.0.0.1:$port."},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "report-redirect.txt"},
-     {"kind": "call", "client": "a", "tool": "downloads_list", "args": {}, "as": "held", "again": {"every": "1s", "timeout": "20s"},
+     {"kind": "call", "client": "a", "tool": "downloads_list", "args": {}, "as": "open_prompt", "again": {"every": "1s", "timeout": "20s"},
       "expect": {"has": {"page": {"untrusted": true, "url": "", "title": "", "downloads": [
                            {"name": "report-redirect.txt", "url": "$base/download?name=report-redirect.txt"},
                            {"name": "report-a.txt", "state": "complete"}]},
