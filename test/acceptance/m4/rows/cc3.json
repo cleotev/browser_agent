@@ -43,6 +43,7 @@
      {"kind": "check", "what": "audit", "match": {"event": "start", "id": "$accounts_id", "args": {"tab_id": "$tab_id", "ref": "$input", "path": "$root/config/accounts.md"}}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "id": "$accounts_id", "tool": "file_upload", "client": "gate-alpha", "code": "path_blocked", "cdp": null}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "rules": ["file_upload"]}, "absent": true},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "site": "127.0.0.1:$port"}, "absent": true},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "code": "ok"}, "absent": true},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "answer": "once"}, "absent": true},
      {"kind": "check", "what": "cdp",
@@ -75,6 +76,7 @@
      {"kind": "check", "what": "audit", "match": {"event": "start", "id": "$ssh_id", "args": {"tab_id": "$tab_id", "ref": "$input", "path": "~/.ssh/lba-gate-absent"}}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "id": "$ssh_id", "tool": "file_upload", "client": "gate-alpha", "code": "path_blocked", "cdp": null}},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "rules": ["file_upload"]}, "absent": true},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "site": "127.0.0.1:$port"}, "absent": true},
      {"kind": "wait", "for": "ms", "ms": 1000},
      {"kind": "check", "what": "ax", "in": "window", "absent": true}
    ]}
