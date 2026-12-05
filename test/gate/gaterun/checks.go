@@ -676,15 +676,24 @@ func (rr *rowRun) checkWindows(k *CkWindows) error {
 }
 
 // checkImage takes one image of a window of the scratch Chrome, and adds its line to
-// images.md. The check passes when the image is written. The verdict on the image is
-// the work of gate step IMG.
+// images.md. With in, the image is of the window of that scope, and with none, of the
+// front window, as uidrive shot takes it. The check passes when the image is written.
+// The verdict on the image is the work of gate step IMG.
 func (rr *rowRun) checkImage(k *CkImage) error {
 	u, err := rr.needUI()
 	if err != nil {
 		return err
 	}
 	file := filepath.Join(rr.dir, k.Name+".png")
-	if _, err := u.must("shot", file); err != nil {
+	args := []string{file}
+	if k.In != "" {
+		id, err := u.windowID(k.In)
+		if err != nil {
+			return err
+		}
+		args = append(args, id)
+	}
+	if _, err := u.must("shot", args...); err != nil {
 		return err
 	}
 	if info, err := os.Stat(file); err != nil || info.Size() == 0 {

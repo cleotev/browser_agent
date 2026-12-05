@@ -661,11 +661,13 @@ type CkCDP struct {
 	Require map[string][]string `json:"require"` // Commands that each end line of a key must have (AM39).
 }
 
-// CkImage takes one image for gate step IMG.
+// CkImage takes one image for gate step IMG: of the window of In, or with no In of the
+// front window.
 type CkImage struct {
 	Kind     string `json:"kind"`
 	What     string `json:"what"`
 	Name     string `json:"name"`
+	In       string `json:"in"` // window or chrome, or "" (#579)
 	Question string `json:"question" ref:"y"`
 }
 

@@ -525,6 +525,42 @@ func (u *ui) frontWindow() (string, error) {
 	return "", nil
 }
 
+// windowID returns the id of the window of a scope (#579): window for the extension
+// window, chrome for a browser window. It takes the first AXWindow of the scope in a
+// read of the tree, and the window of uidrive windows on the screen at layer 0 whose
+// bounds are the frame of that AXWindow (axtree.WindowOf).
+func (u *ui) windowID(in string) (string, error) {
+	rows, _, err := u.dump()
+	if err != nil {
+		return "", err
+	}
+	frame := ""
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWindow" && rows[i].Frame != "" {
+			frame = rows[i].Frame
+			break
+		}
+	}
+	if frame == "" {
+		return "", fmt.Errorf("the read has no %s window", in)
+	}
+	out, err := u.must("windows")
+	if err != nil {
+		return "", err
+	}
+	var shown []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "layer=0 onscreen=true") {
+			shown = append(shown, line)
+		}
+	}
+	id := axtree.WindowOf(frame, strings.Join(shown, "\n"))
+	if id == "" {
+		return "", fmt.Errorf("the %s window at %s is not on the screen", in, frame)
+	}
+	return id, nil
+}
+
 // windowClose closes the extension window, or with front the Chrome window in front,
 // by the item Close Window of the menu bar. The proof is one window less, and for
 // the extension window also no such window in the tree.
