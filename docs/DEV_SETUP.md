@@ -10,7 +10,7 @@ Extension ID: `agmbedgicndepfbaimjnlidgbflgijio`
 
 ## Clone
 
-The repository is private, so you need a GitHub account with access. The work for M4 is on the branch `m4` (plan D1 of `docs/M4_PROJECT_PLAN.md`), and the merge of `m4` into `main` stays with the person. During the board P14 each M4 issue merges into the branch `project/14` first, and `project/14` then goes into `m4`. On 2026-12-04 the branch `m4` on GitHub was still at the commit of the start of the board (`defc0be`, a merge of `main` into `m4`), so until that merge the M4 code is on `project/14`: then use `--branch project/14` in the command below. The work for M2.2 was on the branch `m2.2` (plan D1 of M2.2), and M2.2 and M3 are merged into `main`.
+The repository is private, so you need a GitHub account with access. The M4 issues merge into the branch `project/14`, `project/14` then goes into `m4`, and the merge of `m4` into `main` stays with the person (plan D1 of `docs/M4_PROJECT_PLAN.md`). On 2026-12-04 `m4` was still at `defc0be`, the start of the board, so until `project/14` goes into `m4`, use `--branch project/14` in the command below. M2.2 and M3 are merged into `main`.
 
 ```sh
 git clone --branch m4 https://github.com/cleotev/browser_agent.git
@@ -215,7 +215,7 @@ Plan D16 of M3 planned the cell of Claude Code with the local model, `claude-qwe
 | `profile` | `--profile` | no choice | A profile folder, such as `Default`. With a choice, only the browser whose pairing record has that folder counts (spec section 17.1, Browser choice). |
 | `secrets_file` | none | empty | The secrets file of `act` `type_secret` (see "Secrets file"): a double-quoted absolute path, or one that starts with `~/`. Empty means `accounts.md` in the config folder. |
 
-#398 added the keys `dev_tools` and `eval_js` before their tools, and their rows then said that the key changes no list. Since #405, #406, #414, and #415, each key changes the list (`toolTable` in `internal/daemon/tools.go`). `eval_js` has no flag, because a flag in the MCP entry is a choice of the client, not of the person, so `lba mcp --eval-js` is an unknown flag (spec 17.5, Feature switches, item 2).
+`eval_js` has no flag, because a flag in the MCP entry is a choice of the client, not of the person, so `lba mcp --eval-js` is an unknown flag (spec 17.5, Feature switches, item 2).
 
 The order is: the `quiet_ms` of an `act` call, then the flag, then the file, then the default. For example, this line turns on screenshots for each new `lba mcp`:
 
@@ -505,7 +505,7 @@ These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 
 
 ## Limits of M4
 
-These are recorded limits of M4. Spec 17.5, Recorded limits, is their one place, with each item in full. The items below are the ones that a person meets, each with its item number there.
+These are recorded limits of M4 that a person meets. Spec 17.5, Recorded limits, holds the product limits of M4 in full. An item below with an item number comes from that list. The other items come from the plan or the records that the item names.
 
 - `file_upload` refuses each path in a folder of keys, passwords, or LBA with `path_blocked` (see "Faults of the M2.2 and M4 tools"). It does not see a hard link to a file inside a refused folder, or a change of the file between the check of the daemon and the read of Chrome. A client with a shell can read these files with no LBA, so these limits give a page no new path (item 1; plan D22 of M4). A second name of the secrets file or of `accounts.md`, and a second name of a refused folder, such as the firmlink `/System/Volumes/Data/Users/<user>`, still get `path_blocked` (#404).
 - `file_upload` works through the debugger only when the extension has the Chrome setting "Allow access to file URLs". An unpacked extension has it by default, so `file_upload` works with "load unpacked" until M5. A packed install needs the person to turn the setting on, and M5 handles that setting (plan section 2.7 of M4; `docs/M4_RESEARCH_NOTES.md`, item 10 of the Chrome APIs, from the Chrome source and docs, verified 2026-11-25). No run used a packed extension.
