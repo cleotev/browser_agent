@@ -19,7 +19,7 @@
 // in each session first (AM11, AM32). A teardown ends each list.
 
 import type { DomainEvent } from "./cdp.js";
-import { domainOff, domainOn } from "./cdp.js";
+import { domainOff, domainOn, eachFrameSession } from "./cdp.js";
 import { capText, capUrl, cutTo } from "./caps.js";
 import { objectOf, text } from "./dispatch.js";
 import type { TabDrop } from "./group_lost.js";
@@ -29,7 +29,6 @@ import type { NetworkTabs } from "./store.js";
 import { STORAGE_KEYS, changeSession } from "./store.js";
 import { isUserTab } from "./tab_safety.js";
 import type { TabState } from "./tab_state.js";
-import { stateOf } from "./tab_state.js";
 import { MASK } from "./tree.js";
 
 const MAX_ENTRIES = 200; // D20.
@@ -235,11 +234,12 @@ export function enableInFrame({ tabId, sessionId }: { tabId: number; sessionId: 
 }
 
 // Network.disable in the top session and in each frame session of the tab, through the raw path.
-// domainOff reaches chrome.debugger.sendCommand before its first await, so each command goes out
-// in this turn, and it never throws: a frame session that is gone answers with an error (J4).
+// domainOff reaches chrome.debugger.sendCommand before its first await, and eachFrameSession starts each
+// in this turn when parallel, so each command goes out in this turn. Neither throws: domainOff takes the
+// refusal of a frame session that is gone (J4), so the skip meets none.
 function networkOff(tabId: number): void {
   void domainOff(tabId, "Network");
-  for (const sessionId of stateOf(tabId)?.sessions.keys() ?? []) void domainOff(tabId, "Network", sessionId);
+  void eachFrameSession(tabId, (sessionId) => domainOff(tabId, "Network", sessionId), "parallel");
 }
 
 // The hook of each unlink (onResetTab): the detach ended the domain, so no command goes.

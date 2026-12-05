@@ -8,14 +8,13 @@
 // (TOP_TOOLS of checks/site.ts), and the call runs in state user, as read_page (D12).
 
 import type { CdpDomain, CdpSession, DomainEvent } from "../cdp.js";
-import { onConsoleEvent, withCall, withinLimit } from "../cdp.js";
+import { eachFrameSession, onConsoleEvent, withCall, withinLimit } from "../cdp.js";
 import { capUrl, cutTo } from "../caps.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
 import { ToolError, callOpen, callTimeLeft, objectOf, text, timeoutError } from "../dispatch.js";
 import type { ConsoleEntry } from "../proto.js";
 import type { PageHeader } from "../tab_read.js";
-import { stateOf } from "../tab_state.js";
 
 // The order of spec 17.5, console_read, item 2: Runtime, then Log.
 const DOMAINS: readonly CdpDomain[] = ["Runtime", "Log"];
@@ -127,22 +126,12 @@ async function replaySession(session: CdpSession, tabId: number, sessionId: stri
   }
 }
 
-// A frame session that ended during the call: stale_ref from ready, or Chrome's -32001 "Session with
-// given id not found.", which mapFailure gives as stale_ref. Each other failure goes on. The check of
-// the code and not of the frame map does not depend on whether the detach event of a frame comes
-// before the refusal of its command.
-function skipGone(thrown: unknown): void {
-  if (!(thrown instanceof ToolError && thrown.error.code === "stale_ref")) throw thrown;
-}
-
 // The top session, then each frame session that the tab has after that pass, because an unlinked tab
 // has no state before its attach (as networkRead.ts). A frame session that attaches later gets no
-// pass.
+// pass, and one that ended during the call is skipped by eachFrameSession (#574).
 async function replay(session: CdpSession, tabId: number, open: () => boolean): Promise<void> {
   await replaySession(session, tabId, undefined, open);
-  for (const sessionId of [...(stateOf(tabId)?.sessions.keys() ?? [])]) {
-    await replaySession(session, tabId, sessionId, open).catch(skipGone);
-  }
+  await eachFrameSession(tabId, (sessionId) => replaySession(session, tabId, sessionId, open), "serial");
 }
 
 // The daemon checked the args (tab_id, level of error, warning, or all, max of 1 to 100). The wait

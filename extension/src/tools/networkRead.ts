@@ -11,7 +11,7 @@
 // and the call goes on as with none (AM47).
 
 import type { CdpSession } from "../cdp.js";
-import { withCall, withinLimit } from "../cdp.js";
+import { eachFrameSession, withCall, withinLimit } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";
 import { landedPage, landedTop } from "../checks/pipeline.js";
 import type { ToolCall, ToolHandler } from "../dispatch.js";
@@ -32,7 +32,7 @@ import {
 } from "../network.js";
 import type { ProtocolError, RequestEntry, RequestHeaders } from "../proto.js";
 import type { PageHeader } from "../tab_read.js";
-import { enabledIn, frameSession, stateOf } from "../tab_state.js";
+import { enabledIn } from "../tab_state.js";
 
 // The texts of an unknown id (spec 17.5, network_read, item 4): an id that is not in the list, that
 // left the ring, whose requestWillBeSent did not come yet, or of another top site.
@@ -62,28 +62,22 @@ function ownList(call: ToolCall, tabId: number): NetworkList | undefined {
 
 // Network.enable in the top session, and then in each frame session that the tab has after it,
 // because an unlinked tab has no state before its attach. A frame session that went during the
-// call is skipped, and one that attaches meanwhile got the enable through the hook of network.ts,
-// so send sends no second one (18.1, rule 3).
+// call is skipped by the rule of console_read (eachFrameSession, #574), and one that attaches
+// meanwhile got the enable through the hook of network.ts, so send sends no second one (18.1,
+// rule 3).
 async function turnOn(call: ToolCall, session: CdpSession, tabId: number, list: NetworkList): Promise<void> {
   await session.send(tabId, "Network.enable", NETWORK_PARAMS);
   // AM63: a retry unlink of send ran resetTab during the enable. The list went with the old link,
   // and the new link has Network on in its top session. It comes back before the frames are read,
   // so the hook of a frame session that attaches from now on finds it.
   if (callOpen(call) && listOf(tabId) === undefined && enabledIn(tabId)?.has("Network.enable")) restoreList(tabId, list);
-  const frames = [...(stateOf(tabId)?.sessions.keys() ?? [])];
   // A reply that came after the call had its answer (a held reply): the send of the call now
   // refuses, so each frame session gets the enable through the raw path while the tab has a list.
   if (!callOpen(call)) {
-    for (const sessionId of frames) enableInFrame({ tabId, sessionId });
+    await eachFrameSession(tabId, async (sessionId) => enableInFrame({ tabId, sessionId }), "parallel");
     return;
   }
-  await Promise.all(
-    frames.map((sessionId) =>
-      session.send(tabId, "Network.enable", NETWORK_PARAMS, sessionId).catch((thrown: unknown) => {
-        if (frameSession(tabId, sessionId) !== undefined) throw thrown;
-      }),
-    ),
-  );
+  await eachFrameSession(tabId, (sessionId) => session.send(tabId, "Network.enable", NETWORK_PARAMS, sessionId), "parallel");
 }
 
 // The first call (AM47, AM63). The list and its key go before any CDP command, and a throw ends
