@@ -32,7 +32,7 @@ import {
 } from "../network.js";
 import type { ProtocolError, RequestEntry, RequestHeaders } from "../proto.js";
 import type { PageHeader } from "../tab_read.js";
-import { enabledIn } from "../tab_state.js";
+import { enabledIn, stateOf } from "../tab_state.js";
 
 // The texts of an unknown id (spec 17.5, network_read, item 4): an id that is not in the list, that
 // left the ring, whose requestWillBeSent did not come yet, or of another top site.
@@ -62,7 +62,7 @@ function ownList(call: ToolCall, tabId: number): NetworkList | undefined {
 
 // Network.enable in the top session, and then in each frame session that the tab has after it,
 // because an unlinked tab has no state before its attach. A frame session that went during the
-// call is skipped by the rule of console_read (eachFrameSession, #574), and one that attaches
+// call is skipped by the stale_ref rule of eachFrameSession (#574), and one that attaches
 // meanwhile got the enable through the hook of network.ts, so send sends no second one (18.1,
 // rule 3).
 async function turnOn(call: ToolCall, session: CdpSession, tabId: number, list: NetworkList): Promise<void> {
@@ -74,7 +74,7 @@ async function turnOn(call: ToolCall, session: CdpSession, tabId: number, list: 
   // A reply that came after the call had its answer (a held reply): the send of the call now
   // refuses, so each frame session gets the enable through the raw path while the tab has a list.
   if (!callOpen(call)) {
-    await eachFrameSession(tabId, async (sessionId) => enableInFrame({ tabId, sessionId }), "parallel");
+    for (const sessionId of stateOf(tabId)?.sessions.keys() ?? []) enableInFrame({ tabId, sessionId });
     return;
   }
   await eachFrameSession(tabId, (sessionId) => session.send(tabId, "Network.enable", NETWORK_PARAMS, sessionId), "parallel");

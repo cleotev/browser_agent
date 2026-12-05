@@ -235,8 +235,8 @@ export function enableInFrame({ tabId, sessionId }: { tabId: number; sessionId: 
 
 // Network.disable in the top session and in each frame session of the tab, through the raw path.
 // domainOff reaches chrome.debugger.sendCommand before its first await, and eachFrameSession starts each
-// in this turn when parallel, so each command goes out in this turn. Neither throws: domainOff takes the
-// refusal of a frame session that is gone (J4), so the skip meets none.
+// in this turn when parallel, so each command goes out in this turn. domainOff never throws: a frame
+// session that is gone answers with an error (J4).
 function networkOff(tabId: number): void {
   void domainOff(tabId, "Network");
   void eachFrameSession(tabId, (sessionId) => domainOff(tabId, "Network", sessionId), "parallel");

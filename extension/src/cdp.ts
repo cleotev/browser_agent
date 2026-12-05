@@ -173,8 +173,7 @@ const focusHolders = new Map<number, ToolCall>();
 // The call that last turned each domain on, by tab, session, and domain (holderKey). As
 // for focus, only that call turns the domain off. A detach ends each domain with the
 // session, so resetTab drops the keys of the tab: an old call then sends no off on a new
-// link, where send may have turned the domain on for another call. A retry of a call's own
-// enable re-takes it (withDomain).
+// link, where send may have turned the domain on for another call.
 const domainHolders = new Map<string, ToolCall>();
 
 function holderKey(tabId: number, domain: CdpDomain, sessionId?: string): string {
@@ -586,10 +585,8 @@ function sessionFor(call: ToolCall): CdpSession {
       if (domainHolders.get(key) === call) domainHolders.delete(key);
       throw thrown;
     }
-    // The re-take of withIntercept (#404, #574): on a stale link send attaches again, and that reset
-    // dropped the holder. The enable went out on the new link, so this call holds the domain again,
-    // unless another call took it meanwhile; else no off would follow, and the next withDomain would
-    // read the domain as one that stays on with no holder (D20) and send no enable, so its replay is lost.
+    // The re-take of withIntercept after a reset of send's retry (#574): else no off would follow, and the
+    // next withDomain would read the domain as on with no holder (D20), send no enable, and lose its replay.
     if (!domainHolders.has(key)) domainHolders.set(key, call);
     onEnd(call, () => void domainOffFor(call, tabId, domain, sessionId));
     try {
@@ -717,8 +714,9 @@ function skipGone(thrown: unknown): void {
 // `fn` in each frame session that the tab has now, and a frame session that went is skipped (skipGone):
 // the one rule of console_read, network_read, and the Network off (#574). "serial" runs them one after
 // the other. "parallel" starts each in this turn, so a held reply of one frame delays no other, and a raw
-// command of `fn` goes out in this turn. The caller sends to its top session first, because an unlinked
-// tab has no state before its attach, so a frame session that attaches later gets no call.
+// command of `fn` goes out in this turn. The frame sessions are read once, at the call, so one that
+// attaches later gets no call. The caller sends to its top session first, because an unlinked tab has no
+// state before its attach.
 export async function eachFrameSession(
   tabId: number,
   fn: (sessionId: string) => Promise<unknown>,
