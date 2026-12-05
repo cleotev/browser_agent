@@ -898,7 +898,7 @@ A delay does not stop the read loop, so a `ping` gets its answer during a slow c
 
 | Control | Answer |
 |---|---|
-| `ping`, `set_tab_mode`, `bind_prompt` | `ok: true` with `result: {}`, and the same `id` and `client`. |
+| `ping`, `set_tab_mode`, `bind_prompt`, `cancel` | `ok: true` with `result: {}`, and the same `id` and `client`. A `cancel` ends no request. |
 | Any other control | `cdp_error`, unless the script has a queue for it. |
 
 ### Fixed values

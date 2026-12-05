@@ -453,7 +453,8 @@ func TestMCPSuccessClearsCounts(t *testing.T) {
 }
 
 // TestMCPCancelledCall cancels a call while the host holds it. The queued event is
-// for another tab, so the calls go on to the host and only the cancel keeps it.
+// for another tab, so the calls go on to the host and only the cancel keeps it. Each
+// cancel reaches the host as the control cancel (spec 17.5, Cancel of a call).
 func TestMCPCancelledCall(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
@@ -462,8 +463,9 @@ func TestMCPCancelledCall(t *testing.T) {
 	for range 4 {
 		ctx, cancel := context.WithCancel(t.Context())
 		ch := mcpSend(ctx, cs, "navigate", goodNavigate)
-		f.nextTool(t, "navigate")
+		req := f.nextTool(t, "navigate")
 		cancel()
+		f.nextCancel(t, req.ID)
 		if r := mcpWait(t, ch); r.err == nil {
 			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
 		}

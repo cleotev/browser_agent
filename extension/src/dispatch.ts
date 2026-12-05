@@ -158,8 +158,8 @@ export type Checks = (call: ToolCall, tabId: number | null, met: FailureDialog |
 type Answer = ToolResult | (Refusal & { cdp?: string[] });
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
-// because a handler that passed the limit cannot be cancelled. `done` settles at
-// the answer, whatever gave it: the handler, the limit, a dialog, or an abort.
+// because a handler that passed the limit cannot be stopped. `done` settles at
+// the answer, whatever gave it: the handler, the limit, a dialog, an abort, or a cancel.
 interface Flight {
   // A promise takes the flight at once, and its answer goes out when it settles.
   finish(answer: Answer | Promise<Answer>): void;
@@ -169,7 +169,9 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
+// `ran` is true once the request passed the checks and reached its handler. `chained` is true
+// for a request that runs on the chain of its tab, and false for one that runs beside it, such
+// as act dialog. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
 // loss rules read. `decidedAt` is the end of the quiet limit of the quiet wait that ends the
 // call (decideAt).
@@ -177,6 +179,7 @@ interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  chained: boolean;
   downloadTab?: number;
   decidedAt?: number;
 }
@@ -187,9 +190,15 @@ interface OpenRequest {
 // which imports it.
 export type CallEndHook = (call: ToolCall) => Promise<void> | undefined;
 
+// The release of the buttons of a tab before a cancel ends a call that ran there (spec 17.5,
+// Cancel of a call). worker.ts registers it, so this module does not import cdp.ts, which
+// imports it.
+export type TabRelease = (tabId: number) => void;
+
 const tools = new Map<string, ToolHandler>();
 let checks: Checks | null = null;
 let callEnd: CallEndHook | null = null;
+let tabRelease: TabRelease | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
 const helloHooks: HelloHook[] = [];
@@ -217,6 +226,10 @@ export function registerCallEnd(hook: CallEndHook): void {
   callEnd = hook;
 }
 
+export function registerRelease(release: TabRelease): void {
+  tabRelease = release;
+}
+
 // True while the call has no answer. A recording writes nothing for a call after it ended (spec
 // 17.5, record_gif; AM47). The flight is taken at once also for an answer that settles later, as
 // the one of a dialog, so this is false from then on.
@@ -224,7 +237,7 @@ export function callOpen(call: ToolCall): boolean {
   return openRequests.get(call)?.flight.finished() === false;
 }
 
-export function registerControl(name: Exclude<ControlName, "ping">, handler: ControlHandler): void {
+export function registerControl(name: Exclude<ControlName, "ping" | "cancel">, handler: ControlHandler): void {
   controls.set(name, handler);
 }
 
@@ -283,6 +296,17 @@ export function timeoutError(kind: "tool" | "control", name: string): ProtocolEr
     code: "timeout",
     message: `${kind} ${name} did not finish in ${CALL_LIMIT_MS / 1_000} seconds`,
     fix: TIMEOUT_FIX,
+    source: "builtin",
+  };
+}
+
+// The error of a call that the client cancelled (spec 17.5, Cancel of a call): the texts of
+// callCancelled of the daemon (internal/daemon/choice.go).
+function cancelledError(): ProtocolError {
+  return {
+    code: "timeout",
+    message: "the call was cancelled",
+    fix: "Call the tool again if it is still needed.",
     source: "builtin",
   };
 }
@@ -518,8 +542,7 @@ async function runTool(
   flight: Flight,
   met: FailureDialog | null = null,
 ): Promise<void> {
-  // A request that an abort or a dialog ended while it waited on the chain reads
-  // no store and no tab.
+  // A request that ended while it waited on the chain reads no store and no tab.
   if (flight.finished()) return;
   try {
     const refused = checks === null ? { error: noChecksError() } : await checks(call, tabId, met);
@@ -558,6 +581,22 @@ async function runTool(
 // error of `code`. A handler that runs on cannot add to the answer.
 export function abort(code: keyof typeof ABORT_ERRORS): void {
   for (const { flight } of [...openRequests.values()]) flight.finish({ error: ABORT_ERRORS[code]() });
+}
+
+// The cancel of the client (spec 17.5, Cancel of a call): the open request `id` of `client`
+// ends at once through the end path of the limit. A request that ran on the chain of its tab
+// first releases the tab, as Stop does, so a press in its pause leaves no button down. A
+// request that waits on the chain, and a request that runs beside it, such as an act dialog,
+// release nothing: a button that is down belongs to the call that runs. The release does not
+// hold the answer. A cancel that finds no open request ends nothing.
+function cancelRequest(client: string, id: string): void {
+  for (const [call, open] of openRequests) {
+    if (call.id !== id || call.client !== client) continue;
+    if (open.flight.finished()) return; // Its answer is on the way.
+    if (open.ran && open.chained && open.tabId !== null) tabRelease?.(open.tabId);
+    open.flight.finish({ error: cancelledError() });
+    return;
+  }
 }
 
 // The tools that race the dialog signal themselves: an act (#135), and a form_fill, which keeps
@@ -764,7 +803,8 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight, ran: false });
+  const open: OpenRequest = { tabId: onTab, flight, ran: false, chained: false };
+  openRequests.set(call, open);
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
@@ -786,6 +826,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   if (isDialogAct(call) || dialog !== null) {
     void runTool(call, tabId, flight, dialog);
   } else {
+    open.chained = true;
     // The race lets the chain move on from a hung or an ended handler.
     void onChain(tabChains, tabId, () => Promise.race([runTool(call, tabId, flight), flight.done]));
   }
@@ -810,6 +851,12 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
   };
 
   if (name === "ping") {
+    respond({ result: {} });
+    return;
+  }
+  // A missing id is "", which no request has (handleRequest drops it).
+  if (name === "cancel") {
+    cancelRequest(client, text(objectOf(frame.args).id));
     respond({ result: {} });
     return;
   }
