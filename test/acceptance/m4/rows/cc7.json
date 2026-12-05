@@ -32,7 +32,10 @@
      {"kind": "check", "what": "file", "path": "$gif", "state": "present", "mode": "0600"},
      {"kind": "check", "what": "file", "path": "$root/state/recordings/*-tab$tab_id.gif", "state": "present"},
      {"kind": "check", "what": "file", "path": "$root/state/recordings", "state": "present", "mode": "0700"},
-     {"kind": "check", "what": "image", "name": "cc7-done", "question": "Does the page show Step 3 done? Step IMG also opens the GIF at the path of step-15-stop.json and checks that its 5 frames show the page before Step 1, then Step 1 done, Step 2 done, and Step 3 done in that order."},
+     {"kind": "cmd", "argv": ["/bin/cat", "$gif"], "expect": {"out": ["GIF89a"]}},
+     {"kind": "ui", "do": "click", "in": "chrome", "name": "LBA m4 steps", "role": "AXRadioButton"},
+     {"kind": "wait", "for": "ms", "ms": 1000},
+     {"kind": "check", "what": "image", "name": "cc7-done", "question": "Does the page LBA m4 steps show Step 3 done in large white type on a blue band? Step IMG also opens cmd-20.out of this row, the copy of the GIF at the path of step-15-stop.json, which the end of the run removes with its root, and checks that it has 5 frames: the page before Step 1 with an empty grey band, then Step 1 done on red, Step 2 done on green, and Step 3 done on blue in the last two frames."},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "record_gif", "client": "gate-alpha", "code": "ok"}},
      {"kind": "check", "what": "cdp",
       "lists": {
