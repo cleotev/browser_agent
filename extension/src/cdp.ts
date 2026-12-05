@@ -585,6 +585,9 @@ function sessionFor(call: ToolCall): CdpSession {
       if (domainHolders.get(key) === call) domainHolders.delete(key);
       throw thrown;
     }
+    // The re-take of withIntercept after a reset of send's retry (#574): else no off would follow, and the
+    // next withDomain would read the domain as on with no holder (D20), send no enable, and lose its replay.
+    if (!domainHolders.has(key)) domainHolders.set(key, call);
     onEnd(call, () => void domainOffFor(call, tabId, domain, sessionId));
     try {
       return await fn();
@@ -697,6 +700,34 @@ export async function domainOn(tabId: number, domain: CdpDomain, params?: object
   } catch {
     on.delete(method);
   }
+}
+
+// A frame session that went during a call: stale_ref from ready, which reads the frame map, or from send
+// for a refusal of its command (-32001 "Session with given id not found.", "No session with given id", or
+// "Detached while handling command." on a frame session). Each other failure goes on. The code decides
+// and not the frame map, because the detach event of a frame can come after the refusal of its command,
+// or never (INV J4) (#405, #574).
+function skipGone(thrown: unknown): void {
+  if (!(thrown instanceof ToolError && thrown.error.code === "stale_ref")) throw thrown;
+}
+
+// `fn` in each frame session that the tab has now, and a frame session that went is skipped (skipGone):
+// the one rule of console_read, network_read, and the Network off (#574). "serial" runs them one after
+// the other. "parallel" starts each in this turn, so a held reply of one frame delays no other, and a raw
+// command of `fn` goes out in this turn. The frame sessions are read once, at the call, so one that
+// attaches later gets no call. The caller sends to its top session first, because an unlinked tab has no
+// state before its attach.
+export async function eachFrameSession(
+  tabId: number,
+  fn: (sessionId: string) => Promise<unknown>,
+  order: "serial" | "parallel",
+): Promise<void> {
+  const frames = [...(stateOf(tabId)?.sessions.keys() ?? [])];
+  if (order === "parallel") {
+    await Promise.all(frames.map((sessionId) => fn(sessionId).catch(skipGone)));
+    return;
+  }
+  for (const sessionId of frames) await fn(sessionId).catch(skipGone);
 }
 
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do

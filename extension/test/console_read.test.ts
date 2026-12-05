@@ -12,6 +12,8 @@
 //   the test page gives only in part.
 // - "The sessions": a frame session that ends during the call, or that attaches during the top pass,
 //   needs a timing that a scratch Chrome does not give on demand.
+// - "The retry unlink" (#574): a stale link, where Chrome says "not attached" to the first enable, is a
+//   condition that a scratch Chrome cannot give on demand (as the #404 test of cdp.test.ts).
 // - "The bound": no gate row can drive a call to its limit or make Chrome hold an enable (the reason
 //   of #404). The late off after the answer is the D14 safety net that the extension unit test proves
 //   (spec 17.5, Rules for each P1 tool, item 9).
@@ -466,6 +468,35 @@ test("a frame session that ends under its Runtime.enable (-32001 Session with gi
     ...pairsTo("s3"),
   ]);
   runtimeEnables(env, 3);
+});
+
+// --- The retry unlink (#574). Rule 7: see the file header.
+
+test("#574 a Runtime.enable that gets Debugger is not attached retries on a new link and still sends Runtime.disable at the end of its pass, so Runtime is not left on with no holder; the next console_read sends Runtime.enable again and gets the replay", async (t) => {
+  const env = await bootConsole(t);
+  await link(env);
+  replays(env, { [TOP]: [LOAD_ERROR, NOT_FOUND] });
+  env.chrome.debugger.attached.delete(TAB); // The first Runtime.enable then gets "not attached".
+
+  const response = await read(env);
+  assert.equal(response.ok, true, JSON.stringify(response.error));
+  assert.deepEqual(response.result, answer([LOAD_ENTRY, NOT_FOUND_ENTRY]));
+  assert.deepEqual(response.cdp, ["Runtime.enable", ...FIRST_ATTACH, "Runtime.disable", "Log.enable", "Log.disable"]);
+  assert.deepEqual(env.chrome.debugger.loggedTabs("attach"), [TAB, TAB]);
+  assert.deepEqual(env.chrome.debugger.sentTo(undefined).map(({ method }) => method), [
+    ...FIRST_ATTACH,
+    FOCUS,
+    "Runtime.enable", // Chrome says not attached.
+    ...FIRST_ATTACH,
+    ...PAIRS,
+  ]);
+  assert.equal(env.mods.tabState.enabledIn(TAB).has(RUNTIME_ENABLE), false, "Runtime is not left on with no holder");
+
+  const next = await read(env);
+  assert.equal(next.ok, true, JSON.stringify(next.error));
+  assert.deepEqual(next.result, answer([LOAD_ENTRY, NOT_FOUND_ENTRY]), "the Runtime replay comes again");
+  assert.deepEqual(next.cdp, PAIRS);
+  runtimeEnables(env, 3); // The refused one, the retry, and the next call.
 });
 
 // --- The bound (D14). Rule 7: see the file header.

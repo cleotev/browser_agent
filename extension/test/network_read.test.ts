@@ -8,6 +8,8 @@
 // - "The mask and the merge": the mask and the merge in each header place and in any order, the
 //   caps, and the ring (Q27, AM46). A fake that fills one place in one order passes while Chrome
 //   fills another (INV J6).
+// - "The enables", the frame test of #574: a frame session whose refusal comes before its detach event
+//   (J4) is a timing that a scratch Chrome does not give on demand.
 // - "The ends", "The site of an entry", and "The first call": the list is state that outlives a
 //   call. No other test covers its ends, and the gate rows reach only Stop and a close.
 // - "The site prompt": D12 for this tool.
@@ -365,6 +367,35 @@ test("AM46 J5 the first call sends Network.enable with the three parameters in t
   assert.deepEqual(listed.result, listedResult([entry("f1", "http://a.example/data", "Fetch", { status: 204 })]));
   assert.deepEqual(listed.cdp, []);
   assert.equal(env.chrome.debugger.sentTo("s2").length, 3, "the frame session got one Network.enable");
+});
+
+// The frame test of #574. Rule 7: see the file header.
+test("#574 INV J4 a frame session that goes while the first call turns Network on, whose Network.enable Chrome refuses (-32001 Session with given id not found.) before any detach event, is skipped as in console_read: the call returns listening true, the list stays, and the next call lists a request", async (t) => {
+  const env = await bootNetwork(t);
+  await act(env);
+  env.chrome.debugger.attachFrame(TAB, "s1", { url: FRAME_URL });
+  await flush();
+  // Chrome drops the frame session while the top session turns Network on; its detach event comes after the answer.
+  env.chrome.debugger.results.set(ENABLE, (target: { sessionId?: string }) => {
+    if (target.sessionId === undefined) env.chrome.debugger.frames.delete("s1");
+    return {};
+  });
+
+  await first(env, TAB, [ENABLE, ENABLE]);
+  assert.deepEqual(env.chrome.debugger.sentTo("s1"), [
+    sentEntry("Page.enable", undefined, "s1"),
+    sentEntry("Target.setAutoAttach", AUTO_ATTACH, "s1"),
+    sentEntry(ENABLE, BUFFERS, "s1"), // Refused: the session is gone.
+  ]);
+  assert.ok(env.mods.network.listOf(TAB), "the list stays");
+  assert.deepEqual(networkTabs(env), { [TAB]: CLIENT });
+
+  env.chrome.debugger.detachFrame(TAB, "s1"); // The late event.
+  await flush();
+  fetched(env, "r1");
+  const listed = await read(env);
+  assert.deepEqual(listed.result, listedResult([entry("r1")]));
+  assert.deepEqual(listed.cdp, []);
 });
 
 // --- The mask and the merge (criteria 4 to 8; #526). Rule 7: see the file header.
