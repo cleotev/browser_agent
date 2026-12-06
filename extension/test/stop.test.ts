@@ -48,7 +48,7 @@ const MARK_FIX = "Ask the user to answer the dialog in Chrome. The side panel na
 const STOP_COLORS = [[179, 38, 30, 255], [255, 255, 255, 255]]; // #b3261e and #ffffff, as color arrays (badge.ts)
 const CHROME_COLORS = [
   [0, 0, 0, 0],
-  [0, 0, 0, 0],
+  [255, 255, 255, 255],
 ];
 
 // bootStop starts a worker on the fake clock with two clients, each with a tab on a

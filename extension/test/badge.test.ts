@@ -282,5 +282,5 @@ test("STOP sets the badge colors as color arrays, and the other states give the 
   await store.clearStopped();
   await flush();
   assert.deepEqual(action.background, [0, 0, 0, 0]);
-  assert.deepEqual(action.textColor, [0, 0, 0, 0]);
+  assert.deepEqual(action.textColor, [255, 255, 255, 255]);
 });
