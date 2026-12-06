@@ -45,7 +45,7 @@ const STOPPED = {
 };
 // The fix of the mark of a dialog open at a Stop (spec 17.3, Dialogs, item 7, #223).
 const MARK_FIX = "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call again.";
-const STOP_COLORS = ["#b3261e", "#ffffff"];
+const STOP_COLORS = [[179, 38, 30, 255], [255, 255, 255, 255]]; // #b3261e and #ffffff, as color arrays (badge.ts)
 const CHROME_COLORS = [
   [0, 0, 0, 0],
   [0, 0, 0, 0],

@@ -267,3 +267,20 @@ test("the badge uses no tabId", async (t) => {
   assert.ok(log.length > 0);
   assert.deepEqual(log.filter((entry) => "tabId" in entry), []);
 });
+
+// The STOP colors are color arrays, the form that the real Chrome accepts (a hex string gave
+// "The color specification could not be parsed" on the extensions page, 2026-12-06).
+test("STOP sets the badge colors as color arrays, and the other states give the colors back", async (t) => {
+  const env = await bootBadge(t);
+  const { store } = env.mods;
+  const { action } = env.chrome;
+  await store.setStopped(1);
+  await flush();
+  assert.deepEqual(action.background, [179, 38, 30, 255]);
+  assert.deepEqual(action.textColor, [255, 255, 255, 255]);
+
+  await store.clearStopped();
+  await flush();
+  assert.deepEqual(action.background, [0, 0, 0, 0]);
+  assert.deepEqual(action.textColor, [0, 0, 0, 0]);
+});
