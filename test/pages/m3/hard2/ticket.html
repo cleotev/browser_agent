@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard2-ticket</title>
+</head>
+<body>
+<h1>Your trip</h1>
+<p><button id="show" type="button">Show ticket</button></p>
+<div id="ticket" hidden><p>Booking code: <strong id="code">HX-4471-QR</strong></p></div>
+<div id="old"><p>Cancelled booking code: HX-4417-QR</p></div>
+<p><label for="checkin">Check-in code</label> <input id="checkin" type="text"></p>
+<p><button id="confirm" type="button">Confirm check-in</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard2-ticket", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var checkin = document.getElementById("checkin");
+document.getElementById("show").addEventListener("click", function (e) {
+  document.getElementById("ticket").hidden = false;
+  report("show", e, undefined, {t: Date.now()});
+});
+document.getElementById("confirm").addEventListener("click", function (e) {
+  report("confirm", e, checkin.value, {t: Date.now()});
+});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>
