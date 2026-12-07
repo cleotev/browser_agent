@@ -117,15 +117,15 @@ The person read the draft registry and five questions with their recommendations
 
 | ID | What | Owner | Close condition |
 |---|---|---|---|
-| TBD-1 | The tool list, the config keys, the error codes, and the permission list of the shipped build. M4 adds eight tools and `protocol_version` 4. | The M5 intake issue | #425 (the M4 epic) closes. |
-| TBD-2 | The M4 behavior of `file_upload` and of the policy file that UC19 and UC20 extend. | The M5 intake issue | #404 and #425 close. |
-| TBD-3 | The M3 findings that M5 must fix or document, the verified client entries of Claude Code and Hermes (#369), and the T8 tools (`t8.json`, the pages, `clientrun`). | The M5 intake issue | **Closed on 2026-12-02.** #370 and #369 are closed, and PR #478 merged `m3` into `main` (1306f02). Section 4.1 has the facts. |
+| TBD-1 | The tool list, the config keys, the error codes, and the permission list of the shipped build. M4 adds eight tools and `protocol_version` 4. | The M5 intake issue | #425 (the M4 epic) closes. **Closed on 2026-12-07.** #425 is closed, and the person approved the proposed close of #483 (section 4.7). Section 4.2 has the lists. |
+| TBD-2 | The M4 behavior of `file_upload` and of the policy file that UC19 and UC20 extend. | The M5 intake issue | #404 and #425 close. **Closed on 2026-12-07.** Both are closed, and the person approved the proposed close of #483 (section 4.7). Rows 1 and 2 of section 4.3 have the checks. |
+| TBD-3 | The M3 findings that M5 must fix or document, the verified client entries of Claude Code and Hermes (#369), and the T8 tools (`t8.json`, the pages, `clientrun`). | The M5 intake issue | **Closed on 2026-12-02.** #370 and #369 are closed, and PR #478 merged `m3` into `main` (1306f02). Section 4.1 has the facts. Confirmed on the merged tree by #483, and the person approved the confirmation on 2026-12-07 (section 4.7). |
 
-Proposed close (#483, 2026-12-07): TBD-1. #425 is closed, and `m4` is in `main` (196e9d0). Section 4.2 has the four lists of the shipped build, each from the code with its command: 22 tools, 7 config keys, 37 error codes with the 2 codes of #480, and 14 permissions. #508 writes the reference and its test from parts 1 to 3, and #509 uses part 4. The status stays open until the person approves.
+Proposed close (#483, 2026-12-07): TBD-1. #425 is closed, and `m4` is in `main` (196e9d0). Section 4.2 has the four lists of the shipped build, each from the code with its command: 22 tools, 7 config keys, 37 error codes with the 2 codes of #480, and 14 permissions. #508 writes the reference and its test from parts 1 to 3, and #509 uses part 4. Approved by the person on 2026-12-07 (Q1, section 4.7), so TBD-1 is closed.
 
-Proposed close (#483, 2026-12-07): TBD-2. #404 and #425 are closed. Rows 1 and 2 of section 4.3 have the two checks. M4 gave the "Not allowed" answer of Chrome no code of its own, added no section to `policy.md`, and did not move the policy read. So #496 and #491 work as their drafts say, but for one check of the row `A17-off` of #496 (row 1, question Q2). The status stays open until the person approves.
+Proposed close (#483, 2026-12-07): TBD-2. #404 and #425 are closed. Rows 1 and 2 of section 4.3 have the two checks. M4 gave the "Not allowed" answer of Chrome no code of its own, added no section to `policy.md`, and did not move the policy read. So #496 and #491 work as their drafts say, but for one check of the row `A17-off` of #496 (row 1, question Q2). Approved by the person on 2026-12-07 (Q1 and Q2, section 4.7), so TBD-2 is closed.
 
-Proposed close (#483, 2026-12-07): TBD-3. It is closed since 2026-12-02, and this line confirms it on the merged tree: each fact of section 4.1 holds on `main` at 196e9d0, with the notes of section 4.3. Section 4.3 has one proposal for each M3 output, section 4.4 has the client entries, and section 4.5 has the T8 tools. The intake proposes no new M5 issue. It proposes changes of the drafts of seven issues (#496, #505, #506, #507, #508, #511, and #515; questions Q2 to Q10 of section 4.6), and each waits for the person.
+Proposed close (#483, 2026-12-07): TBD-3. It is closed since 2026-12-02, and this line confirms it on the merged tree: each fact of section 4.1 holds on `main` at 196e9d0, with the notes of section 4.3. Section 4.3 has one proposal for each M3 output, section 4.4 has the client entries, and section 4.5 has the T8 tools. The intake proposes no new M5 issue. It proposes changes of the drafts of seven issues (#496, #505, #506, #507, #508, #511, and #515; questions Q2 to Q10 of section 4.6). The person approved the confirmation and each change on 2026-12-07 (section 4.7).
 
 ### 4.1 Facts from M3 (2026-12-02)
 
@@ -342,7 +342,7 @@ It prints four lines, each with `ok`.
 
 The client versions on record, for the support list of #505: Claude Code 2.1.333 and Hermes `ae2a81c` (M3). The parts T23R, P, and HOST2 of `M4.md` name no client version.
 
-One finding for #505. The table of the client entries in its draft (the drafts, `:5612`) says of the Claude Code entry "No run with `lba` is recorded. #483 confirms.", and the context of the same draft (`:5504`, corrected by #479) says that the file has the record of a verified run. The record is the first row above: `docs/DEV_SETUP.md:127` has a verified run with `"$PWD/lba"` and none with `"$HOME/.local/bin/lba"`. #483 did not change the draft or the body of #505 (Q9).
+One finding for #505. The table of the client entries in its draft (the drafts, `:5612`) says of the Claude Code entry "No run with `lba` is recorded. #483 confirms.", and the context of the same draft (`:5504`, corrected by #479) says that the file has the record of a verified run. The record is the first row above: `docs/DEV_SETUP.md:127` has a verified run with `"$PWD/lba"` and none with `"$HOME/.local/bin/lba"`. The intake did not change the draft or the body of #505 before the answer of the person (Q9; section 4.7 has the change).
 
 ### 4.5 The T8 tools and gate step G3 (#483, 2026-12-07)
 
@@ -384,6 +384,31 @@ One row for each tool that UC22 names (research, STE-18). By AM26 the stranger t
 - Q12 (rows 16, 32, and 33). A later milestone for the harder tasks of #476, for #580, #564, and #577, and for the nine flaky tests. Recommendation: later, with the note of row 33 for gate step G3.
 
 New issues re-enter Phase 5.5 and a new version of the sign-off page. The intake proposes no new issue, no new use case, and no new gate criterion, so the registry has no UC28. Approve, change, or drop each row.
+
+### 4.7 The answer of the person (#483, 2026-12-07)
+
+The person answered the halt comment of #483 on 2026-12-07: each recommendation of Q1 to Q12 of section 4.6 is approved ([the record of the answer](https://github.com/cleotev/browser_agent/issues/483#issuecomment-7499752511)). The answer covers what each question states and no more. It changes no decision of the plan (S15 stays), no use case, no chain claim, and no gate criterion of the epic #516, and it adds no issue. #483 then made each change below in `docs/M5_ISSUE_DRAFTS.md` and in the body of each issue that it names, so that each body again equals its section of the drafts.
+
+| Q | The answer of the person (2026-12-07) | What #483 changed (a line is a line of the drafts after the change) |
+|---|---|---|
+| Q1 | Approved: the closes of TBD-1 and TBD-2, and the confirmation of TBD-3. | The table of section 4: TBD-1 and TBD-2 are closed on 2026-12-07, and TBD-3 stays closed. |
+| Q2 | #496: the check of the row `A17-off` becomes `"absent": true`. | Draft A17, `:4032`, and the body of #496. No criterion changed. |
+| Q3 | (a): the limits page and the user guide say that a ban of `clipboard` does not cover the copy, cut, and paste chords of `act` `key`. S15 does not change. | Draft B3, the row "What your MCP client can do around LBA" (`:5971`), and the body of #507. Draft B4, the row "Block a tool" (`:6095`), and the body of #508. The draft of #491 has no sentence that the answer makes false, so it did not change. |
+| Q4 | #506, #507: add the lines on the saved tab groups, with the source named for the sync part. | Draft B2, the row "What stays in Chrome" of the uninstall guide (`:5814`), and the body of #506: the step "delete each saved tab group", with the run of 2026-12-03 as its source. Draft B3 and the body of #507: the privacy statement, the row "What the extension stores in Chrome" (`:5932`), and the new row "The tab groups that Chrome saves" of the limits page (`:5977`), each with the Chromium source named for the sync part. |
+| Q5 | #505, #507: add the lines on the two limits of Hermes and on the canvas limit. | Draft B1, the paragraph below the table of the client entries (`:5616`), and the body of #505: the two limits of Hermes. Draft B3, the new row "The default tools and the limits of a client" of the limits page (`:5972`), and the body of #507: the canvas limit and the two limits of Hermes. |
+| Q6 | (a): the quick start states the fact with its source. No run on the remote Mac is ordered. | Draft B1 (`:5613`, `:5616`) and the body of #505: the sentence "This form ran with Hermes `ae2a81c` on 2026-12-01.", and no words "not verified" (AM56). |
+| Q7 | #511: correct only the sentence on the real-profile mode. AM26 holds. | Draft CC8, `:6544`, and the body of #511. |
+| Q8 | (a): #511 keeps its `claude` line, and the sentence that describes it names each flag that it leaves out. | Draft CC8, `:6769`, and the body of #511. The line of `t8_run.sh` did not change. |
+| Q9 | #505: correct the two state cells of the table of the client entries. | Draft B1, `:5612` and `:5613`, and the body of #505, with the states of section 4.4. |
+| Q10 | #515 gets the step: the records T23R, P, and HOST2 of spec 17.5 and "Not run: P" of `test/acceptance/M4.md` get their runs of 2026-12-06. | Draft B7 and the body of #515: one line of "In" (`:7504`), the new step 17 (`:7634`), and its one criterion (`:7672`). |
+| Q11 | The rollup of P15 closes #465 with #497. | No text of a draft. The orchestrator writes the reference for #465 in the rollup. |
+| Q12 | A later milestone, with the note of row 33 for gate step G3. | No text of a draft, and no change of the epic. The later milestone has: harder tasks for two hosted models (#476), #580, #564, #577, and the flaky tests #150, #151, #191, #192, #211, #233, #428, #536, and #555. The note for gate step G3 of M5: run `make acceptance-m22-lifecycle` with the default tool folder, or count the one rerun of #577. The orchestrator carries the note into the gate run. |
+
+Three notes on the changes.
+
+1. **The line numbers.** The changes add six lines to `docs/M5_ISSUE_DRAFTS.md` before its section "Base check (A0)": one after the old line 5971, one after 5975, one after 7501, two after 7630, and one after 7666. So a line of the drafts in sections 4.3 to 4.6 above, and a "line of this file" in the correction list of #479, is a line of the drafts at 19b0341, before these changes. Above 5971 a number of today is that number plus 1 to 6, by its place. A sentence that sections 4.3 to 4.6 quote from a draft is the sentence of before the answer.
+2. **Not changed, because the answer does not state it.** (a) The table "Gate records" of spec 17.5 names section 10, "First pass bars", as a second place of the records T23R and HOST2. Step 17 of #515 has only the rows and the items of section 17.5 and the sentence of `test/acceptance/M4.md`. (b) The reads of gate step S1 after the uninstall guide are the five paths of #511 and of the part "Check" of `UNINSTALL.md`. No read looks for a saved tab group, and the Exit of chain claim CC8 did not change. (c) The headings `## 1.` to `## 7.` of `UNINSTALL.md` did not change: the step for the saved tab groups is in the part "What stays in Chrome".
+3. **The user documents.** Each new sentence for a user document names its source in its sentence (a test run of LBA with its date, or the Chromium source) and has no words "not verified" or "not tested" (AM56). It names no decision, no ruling, and no milestone, as the criteria of #506 and #507 want.
 
 ## 5. Research (2026-11-30)
 
@@ -736,7 +761,7 @@ Each issue but A0 also blocks on A0 (AM39). A0 waits for the start step of the p
 
 CC4 is the lifecycle issue of Check 6 for the install state (section 7.2). A4 can add issues to the board. Each new issue goes through Phase 5.5 and a new version of the sign-off page before it starts.
 
-Proposed (#483, 2026-12-07): no new row. The intake A4 proposes no new issue and no draft `N1` (section 4.3). It proposes changes of the drafts A17, B1, B2, B3, B4, CC8, and B7 (#496, #505, #506, #507, #508, #511, and #515), and each waits for the answer of the person to the questions of section 4.6.
+Proposed (#483, 2026-12-07): no new row. The intake A4 proposes no new issue and no draft `N1` (section 4.3). It proposes changes of the drafts A17, B1, B2, B3, B4, CC8, and B7 (#496, #505, #506, #507, #508, #511, and #515), and the person approved each on 2026-12-07 (section 4.7): the drafts and the bodies of these seven issues have the changes.
 
 ### 10.3 Gate steps
 
@@ -797,7 +822,7 @@ The source is spec section 14 and the registry. M5 has no test of spec section 1
 | UC27 | A daemon start renames an audit log over 50 MiB, and one old file stays. | T | A13, G1 | open | | |
 | EARLIER | The earlier gate targets pass on the M5 code, and each tool list stays under 3,000 tokens. | T | G3, SIZE, G51 | open | | |
 
-Proposed (#483, 2026-12-07): no new row. The intake proposes no new use case and no new gate criterion (section 4.6). If the person approves Q4 or Q5 of section 4.6, the new lines of the documents are parts of UC10, UC12, and UC13, and the criteria of these rows do not change.
+Proposed (#483, 2026-12-07): no new row. The intake proposes no new use case and no new gate criterion (section 4.6). The person approved Q4 and Q5 of section 4.6 on 2026-12-07 (section 4.7): the new lines of the documents are parts of UC10, UC12, and UC13, and the criteria of these rows do not change.
 
 ### 10.5 Amendments from the join of the drafts (2026-11-30)
 
