@@ -117,9 +117,15 @@ The person read the draft registry and five questions with their recommendations
 
 | ID | What | Owner | Close condition |
 |---|---|---|---|
-| TBD-1 | The tool list, the config keys, the error codes, and the permission list of the shipped build. M4 adds eight tools and `protocol_version` 4. | The M5 intake issue | #425 (the M4 epic) closes. |
-| TBD-2 | The M4 behavior of `file_upload` and of the policy file that UC19 and UC20 extend. | The M5 intake issue | #404 and #425 close. |
-| TBD-3 | The M3 findings that M5 must fix or document, the verified client entries of Claude Code and Hermes (#369), and the T8 tools (`t8.json`, the pages, `clientrun`). | The M5 intake issue | **Closed on 2026-12-02.** #370 and #369 are closed, and PR #478 merged `m3` into `main` (1306f02). Section 4.1 has the facts. |
+| TBD-1 | The tool list, the config keys, the error codes, and the permission list of the shipped build. M4 adds eight tools and `protocol_version` 4. | The M5 intake issue | #425 (the M4 epic) closes. **Closed on 2026-12-07.** #425 is closed, and the person approved the proposed close of #483 (section 4.7). Section 4.2 has the lists. |
+| TBD-2 | The M4 behavior of `file_upload` and of the policy file that UC19 and UC20 extend. | The M5 intake issue | #404 and #425 close. **Closed on 2026-12-07.** Both are closed, and the person approved the proposed close of #483 (section 4.7). Rows 1 and 2 of section 4.3 have the checks. |
+| TBD-3 | The M3 findings that M5 must fix or document, the verified client entries of Claude Code and Hermes (#369), and the T8 tools (`t8.json`, the pages, `clientrun`). | The M5 intake issue | **Closed on 2026-12-02.** #370 and #369 are closed, and PR #478 merged `m3` into `main` (1306f02). Section 4.1 has the facts. Confirmed on the merged tree by #483, and the person approved the confirmation on 2026-12-07 (section 4.7). |
+
+Proposed close (#483, 2026-12-07): TBD-1. #425 is closed, and `m4` is in `main` (196e9d0). Section 4.2 has the four lists of the shipped build, each from the code with its command: 22 tools, 7 config keys, 37 error codes with the 2 codes of #480, and 14 permissions. #508 writes the reference and its test from parts 1 to 3, and #509 uses part 4. Approved by the person on 2026-12-07 (Q1, section 4.7), so TBD-1 is closed.
+
+Proposed close (#483, 2026-12-07): TBD-2. #404 and #425 are closed. Rows 1 and 2 of section 4.3 have the two checks. M4 gave the "Not allowed" answer of Chrome no code of its own, added no section to `policy.md`, and did not move the policy read. So #496 and #491 work as their drafts say, but for one check of the row `A17-off` of #496 (row 1, question Q2). Approved by the person on 2026-12-07 (Q1 and Q2, section 4.7), so TBD-2 is closed.
+
+Proposed close (#483, 2026-12-07): TBD-3. It is closed since 2026-12-02, and this line confirms it on the merged tree: each fact of section 4.1 holds on `main` at 196e9d0, with the notes of section 4.3. Section 4.3 has one proposal for each M3 output, section 4.4 has the client entries, and section 4.5 has the T8 tools. The intake proposes no new M5 issue. It proposes changes of the drafts of seven issues (#496, #505, #506, #507, #508, #511, and #515; questions Q2 to Q10 of section 4.6). The person approved the confirmation and each change on 2026-12-07 (section 4.7).
 
 ### 4.1 Facts from M3 (2026-12-02)
 
@@ -132,6 +138,277 @@ The check of 2026-12-02: PR #478 merged `m3` into `main` at 1306f02, and the M3 
 5. **One M3 defect is for M5: #465.** macOS refused the read of `~/Library/Application Support/Google/Chrome/Local State` by the daemon ("Operation not permitted"), because the terminal app that started the client had no Full Disk Access. `profileList` (`internal/daemon/hello.go:111-116`) turns each read error into an empty list, so the panel says only "LBA could not read the profile list." (`extension/src/browser_view.ts:25`), and the pick fails (`internal/daemon/pick.go:59-63`). With no pick, the browser is not paired. `browser_launch` with no record gives `launch_failed` with the fix "Set `profile` by hand." (`internal/daemon/tool_launch.go:160-163`, `:468-471`). A scratch Chrome keeps its data in a test folder, so no earlier gate saw it. Full Disk Access for the terminal app fixed it. No record shows if macOS also refuses the write of the registration file in `NativeMessagingHosts`, because G-C did not run `lba register` (`test/acceptance/M3.md`, "Real profile", step 2). Decision D29 has the ruling.
 6. **The public tree** (AM37, AM62). The M3 files on `main` add the home path of the author to `test/README.md`, `test/acceptance/M3.md`, `test/acceptance/m3/base.md`, `test/acceptance/m3/spikes.md`, and `test/acceptance/m3/clients/hermes/client.json`, and the host name `cleos-mac-mini.lan` to `test/acceptance/M3.md`. `TestPublicTree` of #A5 fails on a public file with the home path, so #A5 must replace the home path with `~` in these files, or `release/private.txt` must name them. #A5 decides by the rule of AM62: a gate record stays public, and its home path becomes `~`.
 7. **M4.** The base check of M4 (#397) merges `main` into `m4` inside an issue, after `project-orc` cut `project/14`. So before `/project-orc 14`, the person merges `origin/main` into `m4` and pushes (AM39, last sentence).
+
+### 4.2 TBD-1: the lists of the shipped build (#483, 2026-12-07)
+
+The intake #483 read the tree of `main` at 196e9d0 on 2026-12-07, in the work tree of `issue/483`, which was cut from `origin/project/15` at 1e62c49. `git diff --stat origin/main HEAD -- cmd internal extension schema test` is empty there, so the code is the code of `main`. The preconditions: `gh issue view <n> --json state` gave `CLOSED` for each of #425, #404, #370, and #369, and the correction list of #479 (PR #589, merged into `project/15`) ends with `BASE: agrees`. The intake proposes, and the person decides. A `file:line` below is a place on `main` at 196e9d0.
+
+**Part 1. The tools.** `toolTable` has 22 tools (`internal/daemon/tools.go:84-278`), and `buildTools` leaves out a tool whose switch is off (`:285-299`). The command, with the tagged build in a temporary root, as `make toolsize` runs it:
+
+```sh
+go build -tags lbatest -o <bin>/lba ./cmd/lba && go build -o <bin>/probe ./test/probe
+printf '[{"method":"tools/list"}]' > <dir>/calls.json
+LBA_TEST_ROOT=<root> LBA_TEST_CHROME_HOME= <bin>/probe --calls <dir>/calls.json -- <bin>/lba mcp [--screenshots] [--dev-tools] \
+  | jq -r 'select(.name=="tools/list") | .raw | fromjson | .result.tools | "\(length) " + (map(.name) | join(","))'
+```
+
+A config key goes on through the file `<root>/config/config`. The output of 2026-12-07:
+
+```
+no flag, no file:                 17 act,browser_launch,browser_status,clipboard,downloads_list,file_upload,find,form_fill,hand_over,navigate,page_text,read_page,tab_add,tab_close,tab_list,tab_open,wait_for
+--screenshots:                    18 the 17 and screenshot
+--dev-tools:                      20 the 17 and console_read,network_read,record_gif
+eval_js = true:                   18 the 17 and eval_js
+launch = false:                   16 the 17 with no browser_launch
+--screenshots --dev-tools, eval_js = true: 22
+```
+
+| Tool | Switch that puts it in the list | `tools.go` | Spec place |
+|---|---|---|---|
+| `browser_status` | none | `:85` | 17.1 (`:661`) |
+| `browser_launch` | `launch` (a config key with no flag; the default is true) | `:87` | 17.1 |
+| `tab_open` | none | `:95` | 17.1 |
+| `tab_close` | none | `:101` | 17.1 |
+| `tab_list` | none | `:102` | 17.1 |
+| `navigate` | none | `:104` | 17.1 |
+| `page_text` | none | `:113` | 17.1 |
+| `read_page` | none | `:122` | 17.3 (`:1004`) |
+| `find` | none | `:132` | 17.3 |
+| `act` | none | `:141` | 17.3, with `type_secret` in 17.4 and the three chords in 17.5 |
+| `form_fill` | none | `:164` | 17.5 (`:1765`) |
+| `file_upload` | none | `:174` | 17.5 |
+| `screenshot` | `screenshots` (the key, or the flag `--screenshots`; the default is false) | `:186` | 17.3 |
+| `console_read` | `dev_tools` (the key, or the flag `--dev-tools`; the default is false) | `:195` | 17.5 |
+| `network_read` | `dev_tools` | `:207` | 17.5 |
+| `record_gif` | `dev_tools` | `:218` | 17.5 |
+| `wait_for` | none | `:227` | 17.3 |
+| `hand_over` | none | `:239` | 17.4 (`:1332`) |
+| `clipboard` | none | `:248` | 17.5 |
+| `downloads_list` | none | `:259` | 17.5 |
+| `eval_js` | `eval_js` (a config key with no flag; the default is false). Each call also needs "Page scripts" of the side panel. | `:268` | 17.5 |
+| `tab_add` | none | `:277` | 17.4 |
+
+The eight lists of gate step SIZE are in the correction list of #479 (`docs/M5_ISSUE_DRAFTS.md`, "The output of `make toolsize`"): 17 to 22 tools, 2,387 to 2,974 tokens.
+
+**Part 2. The config keys.** The command: `sed -n '178,207p' internal/config/config.go` (`setKey`), with the flags at `:69-73` and the defaults at `:24`, `:29`, and `:87`. The file is `config` in the config folder (`paths.ConfigPath`, `internal/paths/paths.go:86`), with one `key = value` in each line. A value is `true`, `false`, an integer, or a text in double quotes (`config.go:41-42`).
+
+| Key | Type | Default | Flag of `lba mcp` |
+|---|---|---|---|
+| `profile` | text | none: no choice of a profile | `--profile` |
+| `launch` | true or false | true | none |
+| `screenshots` | true or false | false | `--screenshots` |
+| `dev_tools` | true or false | false | `--dev-tools` |
+| `eval_js` | true or false | false | none (M4 plan D17) |
+| `quiet_ms` | integer, 0 to 10000; a larger value becomes 10000 with a warning (`:104-107`) | 1500 | `--quiet-ms` |
+| `secrets_file` | text | none: `accounts.md` in the config folder (`paths.go:105`) | none |
+
+Seven keys. An unknown key gives a warning (`:204-205`). The flag `--client-name` has no key (`:73`).
+
+**Part 3. The error codes.** `errorCodes` has 37 codes (`internal/proto/envelope.go:172-210`), and `ERROR_CODES` of `extension/src/proto.ts:6-44` has the same 37. The commands:
+
+```sh
+sed -n '/^var errorCodes/,/^}/p' internal/proto/envelope.go                  # the 37 names
+rg -n -A3 'proto\.MustError\(proto\.Code' internal cmd -g '!*_test.go'       # each code that the daemon makes, with its source
+rg -n -A8 'code: "[a-z_]+"' extension/src -g '!proto.ts'                     # each code that the extension makes, with its source
+```
+
+The daemon makes 17 codes and the extension 26, and 8 of them come from both. The daemon passes each code of the extension on to the client. The native host makes no code.
+
+| Code | Layer that returns it | Source | Place |
+|---|---|---|---|
+| `no_browser` | daemon | `builtin` | `internal/daemon/choice.go:225` |
+| `launch_failed` | daemon | `builtin` | `internal/daemon/tool_launch.go:469`, `:475`, `:481` |
+| `extension_missing` | daemon | `builtin` | `tool_launch.go:456` |
+| `ambiguous_browser` | daemon, extension | `builtin` | `choice.go:258`, `tool_launch.go:448`; `extension/src/prompt_router.ts:280` |
+| `stale_ref` | extension | `builtin` | `extension/src/cdp_errors.ts:52` |
+| `covered` | extension | `builtin` | `extension/src/locate.ts:103` |
+| `site_not_allowed` | extension | `user` | `extension/src/checks/site.ts:32` |
+| `site_blocked` | extension | `user` or `organization`, the source of the list item | `extension/src/checks/block.ts:17` |
+| `user_has_control` | extension | `builtin` | `extension/src/checks/state.ts:19` |
+| `not_attachable` | daemon, extension | `builtin` | `internal/daemon/urlcheck.go:35`; `cdp_errors.ts:35`, `:44` |
+| `unknown_tab` | extension | `builtin` | `extension/src/dispatch.ts:278` |
+| `dialog_open` | extension | `builtin` | `dispatch.ts:477`, `:480` |
+| `use_type_secret` | extension | `builtin` | `extension/src/tools/act.ts:304` |
+| `secret_not_found` | daemon | `user` | `internal/daemon/tool_secret.go:138` |
+| `secret_site_mismatch` | daemon, extension | `builtin` | `tool_secret.go:151`; `extension/src/secrets.ts:24` |
+| `secrets_unsafe` | daemon | `builtin` | `tool_secret.go:143` |
+| `secret_attempts` | extension | `builtin` | `secrets.ts:33` |
+| `secret_visible` | extension | `builtin` | `secrets.ts:42` |
+| `secret_declined` | no layer: the code is only in the lists | none | `envelope.go:141`, `proto.ts:25` |
+| `debugger_detached` | daemon, extension | `builtin` | `internal/daemon/events.go:75`; `cdp_errors.ts:210` |
+| `policy_restricted` | extension | `organization` | `cdp_errors.ts:13`, `:20`, `:28` |
+| `timeout` | daemon, extension | `builtin` | `choice.go:284`, `:290`; `extension/src/load_wait.ts:17`, `dispatch.ts:296`, `:307` |
+| `bad_args` | daemon, extension | `builtin` | `internal/daemon/args.go:218`, `choice.go:273`, `:278`; 23 places of `extension/src`, for example `tools/act.ts:86` |
+| `repeated_failure` | daemon | `builtin` | `internal/daemon/loop.go:296` |
+| `protocol_mismatch` | daemon, extension | `builtin` | `internal/daemon/version.go:17`; `dispatch.ts:269` |
+| `extension_asleep` | daemon | `builtin` | `choice.go:263` |
+| `protected_action_declined` | extension | `builtin`, `user`, or `organization`, the highest source of the rules of the prompt | `extension/src/checks/protected.ts:61` |
+| `path_blocked` | daemon | `builtin` | `internal/daemon/tool_upload.go:56` |
+| `tab_hidden` | no layer: the code is only in the lists (spec `:1213`) | none | `envelope.go:151`, `proto.ts:35` |
+| `bind_declined` | daemon | `user` | `tool_launch.go:462` |
+| `navigate_failed` | extension | `builtin` | `extension/src/nav_method.ts:51` |
+| `cdp_error` | daemon, extension | `builtin` | `internal/daemon/tool_gif.go:124`, `result.go:667`; 8 places of `extension/src`, for example `cdp_errors.ts:147` |
+| `stopped` | extension | `builtin` | `dispatch.ts:316` |
+| `declined` | extension | `user` | `extension/src/tools/tabAdd.ts:80` |
+| `script_off` | extension | `user` | `extension/src/page_scripts.ts:15` |
+| `not_recording` | extension | `builtin` | `extension/src/tools/recordGif.ts:23` |
+| `clipboard_denied` | extension | `builtin` | `extension/src/tools/clipboard.ts:28` |
+| `tool_blocked` (M5, #480 and #491) | daemon | `user` or `organization` (S15) | Not on `project/15` on 2026-12-07: #480 adds it. |
+| `file_access_off` (M5, #480 and #496) | extension | `builtin` (S16, AM11) | Not on `project/15` on 2026-12-07: #480 adds it. |
+
+Two notes for #508. (1) No non-test file of `cmd`, `internal`, or `extension/src` makes `secret_declined` or `tab_hidden`, so the reference states each as "not returned by this build". (2) A "Not allowed" answer of Chrome to `DOM.setFileInputFiles` gives `bad_args` and not a code of its own (row 1 of section 4.3).
+
+**Part 4. The manifest permissions.** The command: `jq -r '.permissions[]' extension/manifest.json` (`extension/manifest.json:11`). Fourteen permissions, no host permission, and no `activeTab` (the fact row of #479).
+
+| Permission | The tool or the feature that needs it |
+|---|---|
+| `debugger` | Each tool that reads or changes a page: each CDP command goes through `chrome.debugger` (`extension/src/cdp.ts`). |
+| `nativeMessaging` | The link to `lba host` (`extension/src/native.ts`). |
+| `tabs` | The agent tabs: `tab_open`, `tab_close`, `tab_list`, `tab_add`, `navigate`, and the URL and the title of each result header. |
+| `tabGroups` | The agent tab group and its label (`extension/src/group.ts`). |
+| `sidePanel` | The side panel. |
+| `storage` | The site answers, the pairing state, and the session state (`extension/src/store.ts`, `perm_store.ts`). |
+| `alarms` | The retry of the native port every 30 seconds (`extension/src/worker.ts:164-168`, `native.ts:17`). |
+| `webNavigation` | The follow of a new tab, the rules of a history move, and the block of a navigation (`new_tab.ts`, `tab_safety.ts`, `block_rules.ts`). |
+| `contextMenus` | The menu item "Stop agent" of the kill switch (`extension/src/stop.ts`). |
+| `notifications` | The notification of a handover (`extension/src/notification.ts`; M2.2 plan D65). |
+| `declarativeNetRequest` | The session rules of the block lists (`block_rules.ts`; M2.2 plan D45). |
+| `downloads` | The hold of a download, and `downloads_list` (`extension/src/downloads.ts`; M2.2 plan D40). |
+| `clipboardRead` | `clipboard` `read` (#528, AM85 of the M4 plan). |
+| `offscreen` | The offscreen document of `clipboard` `read` (`extension/src/clipboard_read.ts`; #528). |
+
+### 4.3 The proposals of #483 (2026-12-07)
+
+One row for each check of TBD-2, for each issue with the label `m3-finding` (14, read on 2026-12-07 with `gh issue list --label m3-finding --state all --json number,title,state,body,labels --limit 200`), for each line of "Scope for M4" of `test/acceptance/M3.md` (`:2367-2412`) that M4 did not close, for each client limit (`:2345-2350`), for each M5 row of the M4 intake (`docs/M4_PROJECT_PLAN.md`, sections 2.7 and 4.1), for the tool names (D10), and for each other M3 or M4 output that the read found. Section 4.5 has the rows of the T8 tools and of gate step G3. A proposal is an M5 issue, a later milestone, or no issue. "Q<n>" is a question of section 4.6. `M3.md` and `M4.md` are the files of `test/acceptance/`, and "the drafts" is `docs/M5_ISSUE_DRAFTS.md`.
+
+On 2026-12-07 board P14 has 93 items, each Done, and no open issue has the label `found-by:INV`. The repository has no label `found-by:gate`. The open issues that M4 found are outside the board (rows 31 to 33).
+
+| # | Item | Source | Evidence | Proposal | Reason |
+|---|---|---|---|---|---|
+| 1 | TBD-2: `file_upload` and the "Not allowed" answer of Chrome (#496) | The `file_upload` handler of #404 | The handler is `extension/src/tools/fileUpload.ts:123-137`. `setFiles` (`:69-79`) sends `DOM.setFileInputFiles` (`:71`) and turns a `cdp_error` into `bad_args` with the message "Chrome refused DOM.setFileInputFiles." and the fix "Check that the file exists, then call file_upload again." (`:39`, `:74`; the test at `extension/test/file_upload.test.ts:596-604`). No file of `extension/src` has `isAllowedFileSchemeAccess`. | No new issue. #496 adds the check as its draft says: the first line of the function of `withCall` (`:124`), before `targetOf` (`:126`, which calls `refTarget`, `extension/src/tools/act.ts:154-157`). One change of the draft (Q2): the check `{"kind": "check", "what": "ax", "in": "window", "lacks": "wants to upload"}` of the row `A17-off` (the drafts, `:4032`) becomes `{"kind": "check", "what": "ax", "in": "window", "absent": true}`. | M4 returns no code of its own for the case, so #496 changes what its draft names. The M4 fix #559 made an `ax` check with `lacks` fail on a read with no row of its scope (`axVerdict`, `test/gate/gaterun/checks.go:346-354`; `test/README.md:1238`). After `file_access_off` no prompt opens, so no extension window is there, and the check as written fails. The contract (S16) does not change. |
+| 2 | TBD-2: the policy file and the tool table (#491) | `internal/policy/policy.go`, `internal/daemon` | Six section kinds and `kindUnknown` (`policy.go:62-70`, `sectionOf` at `:177-195`): the lines of a672bd5, so M4 added no section. `newDaemon` calls `buildTools` (`internal/daemon/lifecycle.go:198`, `tools.go:285`), and `run` calls `loadPolicy` one time after it (`lifecycle.go:152`, `internal/daemon/policy.go:48`), as the draft of #491 says (the drafts, `:3048`). | No new issue. #491 works as written: `bannable()` of its draft reads `toolTable`, so each of the 22 names is a valid item, also a tool that a switch turned off. One line for the documents (Q3): a ban of `clipboard` does not cover the copy, cut, and paste chords of `act` `key` (#419). | M4 moved no policy code. The ban is by tool name in `breakLoop`, and the chords are an action of the tool `act`. A change of S15 for the chords is a question for the person. |
+| 3 | #404 `file_upload` | `m3-finding`; "Scope for M4", part 1 (`M3.md:2373`) | CLOSED on 2026-12-07. Gate step T23R of M4: `t23-file` passed in the four cells (`M4.md:532`). | No issue. | The M4 tool. #496 adds the M5 check (row 1). |
+| 4 | #416 `clipboard` | `m3-finding`; part 1 (`M3.md:2374`) | CLOSED on 2026-12-07. T23R: `t23-clipboard` passed in the four cells (`M4.md:532`). | No issue. | The M4 tool. |
+| 5 | #458 an `act` on a StaticText ref gave `covered` | `m3-finding`; part 2 (`M3.md:2386`) | CLOSED on 2026-12-03 (PR #460, in M3). | No issue. | Fixed. |
+| 6 | #462 a download hold asked for old items of the history | `m3-finding`; part 2 (`M3.md:2385`) | CLOSED on 2026-12-07 (M4 draft D5, the row `D5-history`). | No issue. | Fixed in M4. |
+| 7 | #464 the prompt window hid "Always allow" and "Decline" | `m3-finding`; part 2 (`M3.md:2380`) | CLOSED on 2026-12-07 (M4 draft D1, the images `d1-site-window` and `d1-long-window`). | No issue. | Fixed in M4. A stranger meets the site prompt in the first session, and each button is now in view. |
+| 8 | #465 the profile list is empty with no fix text when macOS refuses the read of `Local State` | `m3-finding`; part 2 (`M3.md:2381`); the M4 intake, "Later milestone: M5" (`docs/M4_PROJECT_PLAN.md:134`) | OPEN, on board P13. `M3.md:2241` has the event of gate step G-C. | M5 issue: it exists, #497 (draft A18; D29, AM63). No new draft. | A defect that a stranger meets at the first pick. The M4 intake did not take it, so the condition of D29 for a drop is not met. #465 itself stays open until #497 merges (Q11). |
+| 9 | #466 an `act` on a part of a native date input gave `covered` | `m3-finding`; part 2 (`M3.md:2382`) | CLOSED on 2026-12-07 (M4 draft D2). | No issue. | Fixed in M4. |
+| 10 | #467 a cancelled call kept its tab busy | `m3-finding`; part 2 (`M3.md:2383`) | CLOSED on 2026-12-07 (M4 draft D3, the control `cancel`). | No issue. | Fixed in M4. |
+| 11 | #468 the CAPTCHA check missed a widget that renders after the load | `m3-finding`; part 2 (`M3.md:2384`) | CLOSED on 2026-12-07 (M4 draft D4). | No issue. | Fixed in M4. |
+| 12 | #469 `t23-canvas` needs `screenshot`, which is off in the default list | `m3-finding`; part 1 (`M3.md:2375`) | CLOSED as not planned on 2026-12-03 (Q1 of #402). A recorded limit of the default list (`M4.md:547`). | No issue. A line for the limits page (#507): with the default settings the agent cannot read a canvas, and `--screenshots` or `screenshots = true` turns `screenshot` on (Q5). | A setting, not a defect. The draft of #507 names `screenshots` as a choice of the client entry (the drafts, `:5971`) and has no line for this limit. |
+| 13 | #470 `clientrun` gave `model_error` to a lost browser, a prompt, and a hosted 429 | `m3-finding`; part 2, harness (`M3.md:2390`) | CLOSED on 2026-12-07 (M4 draft D6; gate step HARN, `M4.md:736`). | No issue. | Harness, fixed in M4. The stranger test does not use `clientrun` (AM26). |
+| 14 | #471 the `clientrun` measures missed a frame click and a retry | `m3-finding`; part 2, harness (`M3.md:2391`) | CLOSED on 2026-12-07 (M4 draft D7; HARN). | No issue. | Harness, fixed in M4. |
+| 15 | #472 `CC4-redirect` failed once at `scratch start` | `m3-finding`; part 2, harness (`M3.md:2392`) | CLOSED on 2026-12-07 (M4 draft D8; HARN). | No issue. | Harness, fixed in M4. |
+| 16 | #476 the harder set in a cell with a second hosted model | `m3-finding` (filed after #370) | CLOSED on 2026-12-07. Gate step HOST2 ran on 2026-12-06: both cells passed 5 of 5, also with the set HARD2, so the tasks do not separate the two hosted models (`M4.md:818-820`). The record says: "A later issue writes harder tasks." (`:956`). | A later milestone (Q12). | A test set for models. It is no part of the packaging, and no stranger meets it. |
+| 17 | The link URL on `read_page` items | Part 3 (`M3.md:2396`) | No run failed for want of a URL (`M3.md:2358`). The M4 intake: no issue. | A later milestone, with no M5 issue. | No evidence of a need, and M5 adds no tool and no result key (plan 10.3, SIZE). |
+| 18 | An echo of the target in the `act` result | Part 3 (`M3.md:2397`) | No run shows an `act` on a wrong item (`M3.md:2359`). | A later milestone, with no M5 issue. | As row 17. |
+| 19 | A snapshot diff | Part 3 (`M3.md:2398`) | The `act` results are under 1,500 bytes (`M3.md:2360`). | A later milestone, with no M5 issue. | As row 17. |
+| 20 | A page-level wait for a network idle | Part 3 (`M3.md:2399`) | 2 late changes in 228 measured acts (`M3.md:2361`). | A later milestone, with no M5 issue. | As row 17. |
+| 21 | `wait_for` until a text is gone or an element is hidden | Part 3 (`M3.md:2400`) | No task needed it (`M3.md:2362`). | A later milestone, with no M5 issue. | As row 17. |
+| 22 | A screenshot of a region, or a zoom | Part 3 (`M3.md:2401`) | No grid run had `screenshot` on (`M3.md:2363`). | A later milestone, with no M5 issue. | As row 17. |
+| 23 | The part of `form_fill` that #403 left out: `<select multiple>`, and date, time, and color inputs | Part 3 (`M3.md:2403`); Q6 of #402 | No M3 task has such a field in a form, and `act` operates a date field since #466. | A later milestone, with no M5 issue. | As row 17. The reference of #508 states the field kinds that `form_fill` takes, from the code. |
+| 24 | Each other line of parts 1 to 3: `downloads_list`, the date picker, the hash for the quiet wait (#521), and `form_fill` (#403) | Parts 1 and 3 (`M3.md:2376`, `:2402`, `:2403`) | Each has its M4 issue, closed with #425, or failed no task. | No issue. | Closed by M4. |
+| 25 | The six inputs that #370 weighed with no issue | "Weighed, with no issue" (`M3.md:2405-2412`) | The M4 intake gave each "No issue" (`docs/M4_PROJECT_PLAN.md:157-162`). | No issue. | As #370 and #402. None is a part of the install or of the first session. |
+| 26 | Hermes: its MCP circuit breaker answers each call itself for about 60 seconds after 3 error results in a row | Client limits (`M3.md:2349`) | The 4 Hermes rows of T9 in gate step G-A (`M3.md:209-212`). | No issue. A line for the limits page (#507) and for the Hermes entry of the quick start (#505) (Q5). | A limit of the client (section 4.1, fact 4). The drafts of #505 and #507 do not have the line yet: a search of the drafts, `:5499-6174`, for "circuit" and "60 seconds" finds nothing. |
+| 27 | Hermes: with its default mode some models send `args` in place of `arguments`, and Hermes drops the key with no word | Client limits (`M3.md:2350`) | 8 runs, each with the model error as its cause. | No issue. A line for the limits page (#507) and for the Hermes entry (#505) (Q5). | As row 26. |
+| 28 | The tool names in the fix texts (D10, research A4) | "Tool names and tool size" of #353 (`M3.md:894`, the table at `:1134-1143`) | Each client shows the model each LBA name with a prefix, `mcp__lba__<tool>` (H5, K2; `M3.md:903`), with 0 dropped tools and 0 name matches in the six rows. No T8 or T9 run failed for a bare name in a fix: 59 of the 60 T8 runs of record passed, the one failure is the `args` slip of row 27 (`M3.md:167`, `:185`), no run had `repeated_failure`, and `claude-sonnet` went on after 2 `bad_args` in each `t8-form` run (`M3.md:189`). In T9 each Claude Code run reached the fourth call, and each Hermes run stopped at the limit of row 26 (`M3.md:206-218`). | No issue and no change: the fix texts keep the bare tool names. | The condition of D10 for a change (a client shows a prefix, and a T8 or T9 run failed for it) is met only in its first half. The P1 names of M4 are in no M3 run, and T23R, P, and HOST2 of M4 passed with them (`M4.md:532`, `:627`, `:818`). |
+| 29 | The saved tab groups: Chrome saves each agent group as a saved tab group, with a button on the bookmarks bar | Gate step G-C (`M3.md:2302-2303`); spec 17.1, "Saved groups" (`:853-866`) | After G-C the real profile had 15 saved groups `disconnected · m3c-<cell>`, and the agent removed each by hand with "Delete group". The spec accepts the behavior, and by the Chromium source a saved group can sync with the account (`:864`, not tested live). | No issue. A line for the uninstall guide (#506), for the privacy statement, and for the limits page (#507) (Q4). | A behavior of Chrome that no extension API changes (spec `:866`). It is a trace of LBA in the profile of a stranger, and UC10 and UC12 name each trace and each stored value. The drafts of #506 and #507 have no line for it: a search of the drafts, `:5708-6044`, for "saved" with "group" finds nothing. |
+| 30 | Chrome stopped one time in the grid of gate step G-C | `M3.md:2253` | The cause is not confirmed, and no crash report was found. Gate step P of M4 ran its five tasks in the real profile on 2026-12-06 with no stop (`M4.md:627`). | No issue. | One event with no cause and no second event. #370 filed no finding for it. |
+| 31 | The M5 rows of the M4 plan: the file access setting of a packed extension, and an organization ban of a P1 tool | `docs/M4_PROJECT_PLAN.md:93`, `:97` | Both are in M5: UC19 with #496, and UC20 with #491 and #502. | No new issue. | Rows 1 and 2. |
+| 32 | #580 a gate image of one window for a question about the whole screen ("Proposed for M5 or later; the person decides") | Gate step IMG of M4 (`M4.md:345`); the comment of the person on #580 | OPEN, outside the boards. | A later milestone (Q12). | Harness. The images of gate step IMG of M5 are of the side panel (plan 10.3), and none asks about the whole screen. |
+| 33 | #564 and #577 (the gate harness), and the flaky tests #150, #151, #191, #192, #211, #233, #428, #536, and #555 | Found by M4 issues and by gate step G3 of M4 (`M4.md:1094-1103`; `docs/DEV_SETUP.md:521`) | Each is OPEN and outside the boards. With `GATE_BIN` on another folder, the rows `T25-windows` and `T25-one-window` of `make acceptance-m22-lifecycle` fail (#577). | A later milestone (Q12). A note for gate step G3 of M5: run `make acceptance-m22-lifecycle` with the default tool folder, or count the one rerun of #577. | Tests and harness. No stranger meets them. Gate step REL runs `make test`, so a flaky test can cost it a second run. |
+| 34 | Spec 17.5, "Gate records": the records T23R, P, and HOST2 read `not run` | `BROWSER_AGENT_SPEC.md:2144-2146`, `:2155-2157` | `M4.md` has the three runs of 2026-12-06, each a pass (`:532`, `:627`, `:818`), and its part "Run of record" still says "Not run: P" (`:1103`). | No new issue. #515, which makes the spec say what is true, also sets these three records to their runs (Q10). | UC25 wants that the next milestone starts from true text. The draft of #515 does not name these lines. |
+
+### 4.4 The client entries (#483, 2026-12-07)
+
+The entries that #369 wrote into `docs/DEV_SETUP.md` (`:117-192`), each with the run that verified it, and the entry for the quick start, changed only in the path of the program (`~/.local/bin/lba`, D2). The server name of each entry is `lba`, so a client shows the tools as `mcp__lba__<tool>`, and no entry of #369 has another server name. #505 copies the entries from this table.
+
+| Client | Server name | The entry that M3 verified | The run that verified it | The entry for the quick start | State |
+|---|---|---|---|---|---|
+| Claude Code | `lba` | `claude mcp add --scope user lba -- "$PWD/lba" mcp` (`docs/DEV_SETUP.md:124`) | Gate step G-C of M3, 2026-12-02, steps 6 and 7 (`test/acceptance/M3.md:2238-2242`; `docs/DEV_SETUP.md:127`): the command added the entry, `claude mcp list` showed `lba: <folder>/lba mcp - ✔ Connected`, and a `claude -p` call of `browser_status` through the entry gave `paired: true` after the profile pick. The client of the M3 runs is Claude Code 2.1.333 (`M3.md:164-165`). | `claude mcp add --scope user lba -- "$HOME/.local/bin/lba" mcp` | The form is verified, with the path of a build folder and with `lba` itself as the command. With the path `~/.local/bin/lba`: not verified. Gate step S1 is its first run. |
+| Claude Code, a run with `-p` | `lba` | `claude -p "<prompt>" --mcp-config <file> --strict-mcp-config --allowedTools "mcp__lba__*" --tools "" --no-chrome`, with the file `{"mcpServers": {"lba": {"command": "<full path>", "args": ["mcp"]}}}` (`docs/DEV_SETUP.md:132-136`) | The spikes K2 and K3 of 2026-12-01 and each Claude Code run of M3 (`:138-143`). With no `--allowedTools`, Claude Code denies each LBA call (`:139`). In each of these runs the `command` of the file was a wrapper that keeps a copy of the output, so "a file whose `command` is `lba` itself is inferred from that form, and it is unverified" (`:141`). | The same line, with the file `{"mcpServers": {"lba": {"command": "/Users/<you>/.local/bin/lba", "args": ["mcp"]}}}`, or with no `--mcp-config` and the user entry of the row above | The flags are verified. A file with the path `~/.local/bin/lba` as its `command`: not verified. The stranger test runs `claude -p` on the user entry of the row above (#511, AM26). |
+| Hermes | `lba` | In `~/.hermes/config.yaml`: `mcp_servers:`, then `lba:`, then `command: /full/path/to/browser_agent/lba` and `args: ["mcp", "--client-name", "hermes"]` (`docs/DEV_SETUP.md:171-176`) | Verified 2026-12-01 on `lba` with Hermes `ae2a81c` (the spikes H1, H2, and H3; `:167`): the keys under `mcp_servers`, the `args` list form, `--client-name`, and the command `hermes chat -Q -q "<prompt>" -t lba` (`:184`). `hermes mcp test lba` listed the 13 tools (H5, `:186`). Each M3 run used the form through its template. In each run `command` was a wrapper, so an entry whose `command` is `lba` itself "is inferred from that form, and it is unverified" (`:180`). | `command: /Users/<you>/.local/bin/lba` (a full path with no `~` and no variable, `:181`) and `args: ["mcp", "--client-name", "hermes"]`, under `mcp_servers:` and `lba:` | The keys and the arguments are verified. With `lba` itself as `command`, and with the path `~/.local/bin/lba`: not verified, and no gate step of M5 runs Hermes (D26). The name `/reload mcp` of the draft of #505 has no run on `lba` (`:187`). Question Q6. |
+| Another MCP client | `lba` | none | No run of a third client is on record. The form `lba mcp` over stdio, with no wrapper, is the form of `test/probe` and of each client of `gaterun`, with the tagged build (part 1 of section 4.2). | A stdio server with the name `lba`, the command `/Users/<you>/.local/bin/lba` (a full path), the one argument `mcp`, and no environment variable (`lba mcp` needs no `env` block, `:182`). A sample: `{"mcpServers": {"lba": {"command": "/Users/<you>/.local/bin/lba", "args": ["mcp"]}}}`. The flag `--client-name <name>` sets the name of the tab group. | not verified. The quick start says in plain words that many clients use this form and that the person reads the documents of the client (the draft of #505). |
+
+The check of the hand-on to #505 (each entry row has the server name `lba` and the path `.local/bin/lba`):
+
+```sh
+awk '/^### 4.4 /,/^### 4.5 /' docs/M5_PROJECT_PLAN.md | rg '^\| (Claude Code|Hermes|Another MCP client)' \
+  | awk -F'|' '{ name = ($3 ~ /`lba`/); path = ($6 ~ /\.local\/bin\/lba/); print $2 ":" (name && path ? " ok" : " FAIL") }'
+```
+
+It prints four lines, each with `ok`.
+
+The client versions on record, for the support list of #505: Claude Code 2.1.333 and Hermes `ae2a81c` (M3). The parts T23R, P, and HOST2 of `M4.md` name no client version.
+
+One finding for #505. The table of the client entries in its draft (the drafts, `:5612`) says of the Claude Code entry "No run with `lba` is recorded. #483 confirms.", and the context of the same draft (`:5504`, corrected by #479) says that the file has the record of a verified run. The record is the first row above: `docs/DEV_SETUP.md:127` has a verified run with `"$PWD/lba"` and none with `"$HOME/.local/bin/lba"`. The intake did not change the draft or the body of #505 before the answer of the person (Q9; section 4.7 has the change).
+
+### 4.5 The T8 tools and gate step G3 (#483, 2026-12-07)
+
+One row for each tool that UC22 names (research, STE-18). By AM26 the stranger test uses the task file, the pages, the server, and the `claude` line of the client template, and it does not use `clientrun`.
+
+| Tool | Place on `main` | Can #511 use it as it is in the guest | Proposal |
+|---|---|---|---|
+| The task file | `test/acceptance/m3/tasks/t8.json` (37 lines, 5 tasks) | Yes. Each prompt has the one placeholder `$base` and names "the MCP server lba". The ten rows of #511 (the drafts, `:6803-6884`) were compared with the file by a script on 2026-12-07: the checks of each row are equal to the `check` list of its task, and no check differs. | No issue. |
+| The pages | `test/pages/m3/t8/` (9 files) | Yes, with the server. The files have inline scripts and no `src` attribute. The stage of #511 copies `test/pages` whole (the drafts, `:6603`). | No issue. |
+| The page server | `test/server/main.go`, with the default address `127.0.0.1:8765` (`:37`). `make gate-run-tools` builds it with no tag (`Makefile:119-121`). | Yes. The tasks and gate step G-C use the same address. | No issue. |
+| `clientrun` | `test/gate/clientrun/` | Not used (AM26). M3 landed a real-profile mode (#368): `real.go`, the flag `--real-profile` (`main.go:12-14`), and `make acceptance-m3-c` (`Makefile:231-235`). Gate step G-C of M3 and gate step P of M4 ran it (`M3.md:2208`, `M4.md:627`). So the sentence of #511 "The mode for a real profile of #368 is not on `project/13`" (the drafts, `:6542`) is not true on `main`. | No issue. Question Q7: does #511 change. |
+| `auditcount` | `test/gate/auditcount/` | Not used: no line of the draft of #511 names it. | No issue. |
+| The cell `claude-sonnet` | `test/acceptance/m3/cells.json:17-18`: the model `claude-sonnet-5-5`, `time_limit_s` 300, and the one mode `eager` | Yes. #511 takes the limit of 300 seconds and the model name (the drafts, `:6767`, `:6786`). | No issue. |
+| The Claude Code client template | `test/acceptance/m3/clients/claude/client.json`, with `mcp.json` and `mcp-real.json` | In part. The `claude` line of the template is `claude -p <prompt> --mcp-config <file> --strict-mcp-config --model <model> --output-format stream-json --verbose --no-session-persistence --no-chrome --allowedTools mcp__lba__* --setting-sources "" --disable-slash-commands`, with `--tools ""` in the mode `eager` and an `env` block. The line of `t8_run.sh` in #511 (the drafts, `:6786-6788`) has no `--mcp-config` and no `--strict-mcp-config`, as its text says, and also no `--setting-sources ""`, no `--disable-slash-commands`, no `--tools ""`, and no `env` block. Each T8 run of record of M3 through Claude Code had `--tools ""` (`M3.md:164-165`), so M3 has no T8 record for a run with the built-in tools of Claude Code in the list. | No issue. Question Q8: #511 keeps its line, or takes `--tools ""`. |
+
+**Gate step G3 (plan 10.3).** `make acceptance-m3-rows` is on `main` (`Makefile:187-188`). It runs `gate-awake`, `gate-preflight`, `gate-run-tools`, and then only `gaterun run --table test/acceptance/m3/rows --step g1`: no `clientrun`, so it starts no client and no model. In gate step G3 of M4 it gave 22 PASS and 0 FAIL on the final code (`M4.md:1066`). Not in G3: `acceptance-m3-a` (`Makefile:200`) and `acceptance-m3-b` (`:216`), which start clients and models; `acceptance-m3-c` (`:231`), which runs in the real profile with the person; and `m3-base` (`:259`), a record that is not kept runnable on the M4 code (Q5 of #402).
+
+### 4.6 The known items and the questions for the person (#483, 2026-12-07)
+
+**The three known items.**
+
+1. The T8 record on the stand-in (spec `:273-274`) is no LBA run (research, A4). The same place now has the record of the T8 runs on LBA: gate step G-A of 2026-12-02 (`claude-sonnet` 10 of 10, `M3.md:165`) and gate step G-C of 2026-12-02 and 2026-12-03 (`claude-sonnet` 5 of 5 in the real profile, with the repeats that the person accepted, `M3.md:2289`, `:2333`). The intake starts from that record, and no first T8 run on LBA is needed before S1 (the answer of the person of 2026-12-07 on #479).
+2. The stranger test needs a model credential in the guest, which the person puts there (D26). The M3 template of the cell `claude-sonnet` has no credential variable: its hosted endpoint passes only `USER` and uses the CLI login of the home (`test/acceptance/m3/clients/claude/client.json`, `endpoints.hosted`; `M3.md:933`, `:1145`). So the credential is a CLI login in the guest, or a variable in the file `~/.lba-stranger-env` that the helper of #511 reads (the drafts, `:6781`).
+3. Gate step G3 of M5 runs only the M3 rows that need no model, through `make acceptance-m3-rows`. Section 4.5 confirms the target and lists each M3 target that is not in G3.
+
+**The questions.** Each has the recommendation of the intake. A change of a draft is also a change of the body of its issue, and the orchestrator makes it after the answer.
+
+- Q1. The proposed closes of TBD-1 and TBD-2, and the confirmation of TBD-3. Recommendation: approve.
+- Q2 (#496, row 1). The check of the row `A17-off` for "no prompt" becomes `"absent": true` in place of `"lacks": "wants to upload"`. Recommendation: change the draft. No criterion and no contract text changes.
+- Q3 (#491, #507, #508, row 2). A ban of `clipboard` in `## Block tools` does not cover the copy, cut, and paste chords of `act` `key`. (a) The limits page and the user guide say so. (b) #491 also refuses the three chords when `clipboard` is banned, which changes S15. Recommendation: (a).
+- Q4 (#506, #507, row 29). The saved tab groups. The uninstall guide gets the step "delete each saved tab group of LBA", and the privacy statement and the limits page say that Chrome saves each agent group with its title and its tabs, and that a saved group can sync with the account of the person. Recommendation: add the lines. The sync part is from the Chromium source and not from a run, so the lines name that source.
+- Q5 (#505, #507, rows 12, 26, and 27). The two limits of Hermes and the canvas limit of the default tool list get their lines in the limits page, and the Hermes entry of the quick start names the two limits of Hermes. Recommendation: add the lines. Section 4.1, fact 4, already says so for Hermes, and the drafts do not have them.
+- Q6 (#505, section 4.4). The Hermes entry has no run with `lba` itself as its `command`, and M5 has no gate step with Hermes. The issue #483 wants the words "not verified" for such an entry, and AM56 wants no such words in a user document. (a) The quick start states the fact with its source: "This form ran with Hermes `ae2a81c` on 2026-12-01." (b) One `hermes mcp test lba` on the remote Mac, with the `lba` of `make build` as `command`, before gate step PUB: it needs no model and no Chrome. (c) The quick start marks the entry as not verified. Recommendation: (a), and (b) if the person wants the run.
+- Q7 (#511, section 4.5). M3 landed the real-profile mode of `clientrun`. Does #511 change? Recommendation: only the sentence at the drafts, `:6542`. AM26 holds: the mode gives the client an entry of its own (`mcp-real.json`, through a wrapper), it needs the repository and a tagged helper in the guest, and its rule 1 gives each prompt to the person.
+- Q8 (#511, section 4.5). The `claude` line of `t8_run.sh` has no `--tools ""`, and each T8 record of M3 has it. (a) #511 keeps its line: it is the form that a stranger runs, and S1 is the first T8 record of that form. (b) #511 adds `--tools ""`, the form of the record behind the bar of 90 percent. Recommendation: (a), with the sentence of the draft "the line of the M3 template without `--mcp-config` and `--strict-mcp-config`" corrected to name each flag that it leaves out.
+- Q9 (#505, section 4.4). The state cell of the Claude Code row of the draft table ("No run with `lba` is recorded. #483 confirms.") becomes the state of section 4.4, and the state cell of the Hermes row follows Q6. Recommendation: correct the two cells.
+- Q10 (#515, row 34). #515 sets the records T23R, P, and HOST2 of spec 17.5 to their runs of 2026-12-06, and corrects "Not run: P" in `test/acceptance/M4.md`. Recommendation: add the step to #515. The alternative is a commit of the person on `main`.
+- Q11 (row 8). #465 is open on board P13 and is not on board P15. Recommendation: the rollup of P15 closes #465 with #497.
+- Q12 (rows 16, 32, and 33). A later milestone for the harder tasks of #476, for #580, #564, and #577, and for the nine flaky tests. Recommendation: later, with the note of row 33 for gate step G3.
+
+New issues re-enter Phase 5.5 and a new version of the sign-off page. The intake proposes no new issue, no new use case, and no new gate criterion, so the registry has no UC28. Approve, change, or drop each row.
+
+### 4.7 The answer of the person (#483, 2026-12-07)
+
+The person answered the halt comment of #483 on 2026-12-07: each recommendation of Q1 to Q12 of section 4.6 is approved ([the record of the answer](https://github.com/cleotev/browser_agent/issues/483#issuecomment-7499752511)). The answer covers what each question states and no more. It changes no decision of the plan (S15 stays), no use case, no chain claim, and no gate criterion of the epic #516, and it adds no issue. #483 then made each change below in `docs/M5_ISSUE_DRAFTS.md` and in the body of each issue that it names, so that each body again equals its section of the drafts.
+
+| Q | The answer of the person (2026-12-07) | What #483 changed (a line is a line of the drafts after the change) |
+|---|---|---|
+| Q1 | Approved: the closes of TBD-1 and TBD-2, and the confirmation of TBD-3. | The table of section 4: TBD-1 and TBD-2 are closed on 2026-12-07, and TBD-3 stays closed. |
+| Q2 | #496: the check of the row `A17-off` becomes `"absent": true`. | Draft A17, `:4032`, and the body of #496. No criterion changed. |
+| Q3 | (a): the limits page and the user guide say that a ban of `clipboard` does not cover the copy, cut, and paste chords of `act` `key`. S15 does not change. | Draft B3, the row "What your MCP client can do around LBA" (`:5971`), and the body of #507. Draft B4, the row "Block a tool" (`:6095`), and the body of #508. The draft of #491 has no sentence that the answer makes false, so it did not change. |
+| Q4 | #506, #507: add the lines on the saved tab groups, with the source named for the sync part. | Draft B2, the row "What stays in Chrome" of the uninstall guide (`:5814`), and the body of #506: the step "delete each saved tab group", with the run of 2026-12-03 as its source. Draft B3 and the body of #507: the privacy statement, the row "What the extension stores in Chrome" (`:5932`), and the new row "The tab groups that Chrome saves" of the limits page (`:5977`), each with the Chromium source named for the sync part. |
+| Q5 | #505, #507: add the lines on the two limits of Hermes and on the canvas limit. | Draft B1, the paragraph below the table of the client entries (`:5616`), and the body of #505: the two limits of Hermes. Draft B3, the new row "The default tools and the limits of a client" of the limits page (`:5972`), and the body of #507: the canvas limit and the two limits of Hermes. |
+| Q6 | (a): the quick start states the fact with its source. No run on the remote Mac is ordered. | Draft B1 (`:5613`, `:5616`) and the body of #505: the sentence "This form ran with Hermes `ae2a81c` on 2026-12-01.", and no words "not verified" (AM56). |
+| Q7 | #511: correct only the sentence on the real-profile mode. AM26 holds. | Draft CC8, `:6544`, and the body of #511. |
+| Q8 | (a): #511 keeps its `claude` line, and the sentence that describes it names each flag that it leaves out. | Draft CC8, `:6769`, and the body of #511. The line of `t8_run.sh` did not change. |
+| Q9 | #505: correct the two state cells of the table of the client entries. | Draft B1, `:5612` and `:5613`, and the body of #505, with the states of section 4.4. |
+| Q10 | #515 gets the step: the records T23R, P, and HOST2 of spec 17.5 and "Not run: P" of `test/acceptance/M4.md` get their runs of 2026-12-06. | Draft B7 and the body of #515: one line of "In" (`:7504`), the new step 17 (`:7634`), and its one criterion (`:7672`). |
+| Q11 | The rollup of P15 closes #465 with #497. | No text of a draft. The orchestrator writes the reference for #465 in the rollup. |
+| Q12 | A later milestone, with the note of row 33 for gate step G3. | No text of a draft, and no change of the epic. The later milestone has: harder tasks for two hosted models (#476), #580, #564, #577, and the flaky tests #150, #151, #191, #192, #211, #233, #428, #536, and #555. The note for gate step G3 of M5: run `make acceptance-m22-lifecycle` with the default tool folder, or count the one rerun of #577. The orchestrator carries the note into the gate run. |
+
+Three notes on the changes.
+
+1. **The line numbers.** The changes add six lines to `docs/M5_ISSUE_DRAFTS.md` before its section "Base check (A0)": one after the old line 5971, one after 5975, one after 7501, two after 7630, and one after 7666. So a line of the drafts in sections 4.3 to 4.6 above, and a "line of this file" in the correction list of #479, is a line of the drafts at 19b0341, before these changes. Above 5971 a number of today is that number plus 1 to 6, by its place. A sentence that sections 4.3 to 4.6 quote from a draft is the sentence of before the answer.
+2. **Not changed, because the answer does not state it.** (a) The table "Gate records" of spec 17.5 names section 10, "First pass bars", as a second place of the records T23R and HOST2. Step 17 of #515 has only the rows and the items of section 17.5 and the sentence of `test/acceptance/M4.md`. (b) The reads of gate step S1 after the uninstall guide are the five paths of #511 and of the part "Check" of `UNINSTALL.md`. No read looks for a saved tab group, and the Exit of chain claim CC8 did not change. (c) The headings `## 1.` to `## 7.` of `UNINSTALL.md` did not change: the step for the saved tab groups is in the part "What stays in Chrome".
+3. **The user documents.** Each new sentence for a user document names its source in its sentence (a test run of LBA with its date, or the Chromium source) and has no words "not verified" or "not tested" (AM56). It names no decision, no ruling, and no milestone, as the criteria of #506 and #507 want.
 
 ## 5. Research (2026-11-30)
 
@@ -484,6 +761,8 @@ Each issue but A0 also blocks on A0 (AM39). A0 waits for the start step of the p
 
 CC4 is the lifecycle issue of Check 6 for the install state (section 7.2). A4 can add issues to the board. Each new issue goes through Phase 5.5 and a new version of the sign-off page before it starts.
 
+Proposed (#483, 2026-12-07): no new row. The intake A4 proposes no new issue and no draft `N1` (section 4.3). It proposes changes of the drafts A17, B1, B2, B3, B4, CC8, and B7 (#496, #505, #506, #507, #508, #511, and #515), and the person approved each on 2026-12-07 (section 4.7): the drafts and the bodies of these seven issues have the changes.
+
 ### 10.3 Gate steps
 
 | Step | Command | What it runs | Who | Time (estimate) | On a failure |
@@ -542,6 +821,8 @@ The source is spec section 14 and the registry. M5 has no test of spec section 1
 | UC26 | An update of the extension has a recorded timing, and the limits page or a handler covers it. | A | C1, B3, INV-S | open | | |
 | UC27 | A daemon start renames an audit log over 50 MiB, and one old file stays. | T | A13, G1 | open | | |
 | EARLIER | The earlier gate targets pass on the M5 code, and each tool list stays under 3,000 tokens. | T | G3, SIZE, G51 | open | | |
+
+Proposed (#483, 2026-12-07): no new row. The intake proposes no new use case and no new gate criterion (section 4.6). The person approved Q4 and Q5 of section 4.6 on 2026-12-07 (section 4.7): the new lines of the documents are parts of UC10, UC12, and UC13, and the criteria of these rows do not change.
 
 ### 10.5 Amendments from the join of the drafts (2026-11-30)
 
