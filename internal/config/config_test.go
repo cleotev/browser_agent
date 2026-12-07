@@ -92,6 +92,8 @@ func TestKeyWinsOverDefault(t *testing.T) {
 		{`profile = "Profile 1"`, Settings{Profile: "Profile 1", Launch: true, QuietMS: 1500}},
 		{`launch = false`, Settings{QuietMS: 1500}},
 		{`screenshots = true`, Settings{Launch: true, Screenshots: true, QuietMS: 1500}},
+		{`dev_tools = true`, Settings{Launch: true, DevTools: true, QuietMS: 1500}},
+		{`eval_js = true`, Settings{Launch: true, EvalJS: true, QuietMS: 1500}},
 		{`quiet_ms = 3000`, Settings{Launch: true, QuietMS: 3000}},
 		{`secrets_file = "/x/accounts.md"`, Settings{Launch: true, QuietMS: 1500, SecretsFile: "/x/accounts.md"}},
 	}
@@ -105,9 +107,9 @@ func TestKeyWinsOverDefault(t *testing.T) {
 }
 
 func TestFlagWinsOverKey(t *testing.T) {
-	const file = "profile = \"file\"\nquiet_ms = 3000\nscreenshots = false\n"
-	s, stderr, err := load(t, file, "--profile", "flag", "--quiet-ms", "4000", "--screenshots")
-	wantSettings(t, s, err, Settings{Profile: "flag", Launch: true, Screenshots: true, QuietMS: 4000})
+	const file = "profile = \"file\"\nquiet_ms = 3000\nscreenshots = false\ndev_tools = false\n"
+	s, stderr, err := load(t, file, "--profile", "flag", "--quiet-ms", "4000", "--screenshots", "--dev-tools")
+	wantSettings(t, s, err, Settings{Profile: "flag", Launch: true, Screenshots: true, DevTools: true, QuietMS: 4000})
 	wantWarnings(t, stderr)
 }
 
@@ -283,6 +285,8 @@ func TestWrongTypeWarns(t *testing.T) {
 		{`launch = 1`, "launch needs true or false"},
 		{`launch = "true"`, "launch needs true or false"},
 		{`screenshots = 0`, "screenshots needs true or false"},
+		{`dev_tools = 0`, "dev_tools needs true or false"},
+		{`eval_js = 1`, "eval_js needs true or false"},
 		{`profile = 5`, "profile needs a double-quoted string"},
 		{`secrets_file = false`, "secrets_file needs a double-quoted string"},
 		{`quiet_ms = "5"`, "quiet_ms needs an integer"},
@@ -500,6 +504,7 @@ func TestUsageErrors(t *testing.T) {
 		{"word after a bool flag", []string{"--screenshots", "false", "--profile", "x"},
 			`lba mcp: unexpected argument "false"`},
 		{"no launch flag", []string{"--launch=false"}, "-launch"},
+		{"no eval_js flag", []string{"--eval-js"}, "-eval-js"},
 		{"negative quiet", []string{"--quiet-ms=-1"}, "lba mcp: --quiet-ms must not be negative"},
 		{"help", []string{"--help"}, "Usage of lba mcp"},
 	}

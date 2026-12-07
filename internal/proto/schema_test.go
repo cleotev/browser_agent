@@ -465,7 +465,7 @@ func TestDialogTypesMatchSchema(t *testing.T) {
 
 func TestControlNamesMatchSchema(t *testing.T) {
 	sameSet(t, "control names", formConsts(t, TypeControl, "name"), []string{
-		ControlPing, ControlSetTabMode, ControlBindPrompt,
+		ControlPing, ControlSetTabMode, ControlBindPrompt, ControlCancel,
 	})
 }
 

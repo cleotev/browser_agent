@@ -5,7 +5,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -497,11 +496,8 @@ func (w *watcher) newWindow(st *showing, rows []axtree.Row) bool {
 	return now != "" && now != st.win
 }
 
-// windowLine is one line of uidrive windows.
-var windowLine = regexp.MustCompile(`^id=(\d+) x=(-?[\d.]+) y=(-?[\d.]+) w=(-?[\d.]+) h=(-?[\d.]+) `)
-
 // promptWindow returns the id of the prompt window of a read (uidrive windows,
-// windowOf). It is "" for another scope than window, and when uidrive fails.
+// axtree.WindowOf). It is "" for another scope than window, and when uidrive fails.
 func (s *session) promptWindow(rows []axtree.Row, scope string) string {
 	if scope != "window" {
 		return ""
@@ -514,31 +510,7 @@ func (s *session) promptWindow(rows []axtree.Row, scope string) string {
 	if err != nil || code != 0 {
 		return ""
 	}
-	return windowOf(rows[in[0]].Frame, out)
-}
-
-// windowOf returns the id of the window of a uidrive windows list whose bounds are the
-// frame "x,y,w,h" of an AXWindow, within 1 point, or "" with none.
-func windowOf(frame, list string) string {
-	var want [4]float64
-	if n, _ := fmt.Sscanf(frame, "%g,%g,%g,%g", &want[0], &want[1], &want[2], &want[3]); n != 4 {
-		return ""
-	}
-	for _, line := range strings.Split(list, "\n") {
-		m := windowLine.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		same := true
-		for k := range want {
-			v, _ := strconv.ParseFloat(m[k+2], 64)
-			same = same && math.Abs(v-want[k]) <= 1
-		}
-		if same {
-			return m[1]
-		}
-	}
-	return ""
+	return axtree.WindowOf(rows[in[0]].Frame, out)
 }
 
 // The texts of a prompt block that change while the same prompt shows

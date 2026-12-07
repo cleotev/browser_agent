@@ -1,28 +1,59 @@
 // The call log. The ring is what the side panel shows, so it holds the host and
-// never the path, the query, or the args.
+// never the path, the query, or the args; only the file name of a file_upload
+// (CallEntry.file).
 
+import { cutTo, fileNameOf } from "./caps.js";
 import type { CallEvent, ToolCall } from "./dispatch.js";
-import type { ActAction, ProtocolError, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
+import type { ClipboardArgs, ProtocolError, RecordGifArgs, ResponseError, ResponseOk, ResponsePrompt } from "./proto.js";
 import { ACT_ACTIONS } from "./proto.js";
 import type { PromptOutcome } from "./prompts.js";
-import type { CallEntry, Clients } from "./store.js";
+import type { CallAction, CallEntry, Clients } from "./store.js";
 import { UNKNOWN_CLIENT, updateRing } from "./store.js";
 
 export const RING_SIZE = 200;
 
-// The ring keeps only a listed action, so a panel cell never shows other text.
-function actionOf({ tool, args }: ToolCall): ActAction | undefined {
-  return tool === "act" ? ACT_ACTIONS.find((listed) => listed === args.action) : undefined;
+const RECORD_OPS: readonly RecordGifArgs["op"][] = ["start", "stop"];
+const CLIPBOARD_OPS: readonly ClipboardArgs["op"][] = ["read", "write"];
+
+// The ring keeps only a listed action, so a panel cell never shows other text: the action of an
+// act, and the op of a record_gif or a clipboard, for the tool cells "record_gif start" and
+// "clipboard read" (plan 8.2, C2). The text of a clipboard write is never in an entry.
+function actionOf({ tool, args }: ToolCall): CallAction | undefined {
+  if (tool === "act") return ACT_ACTIONS.find((listed) => listed === args.action);
+  if (tool === "record_gif") return RECORD_OPS.find((op) => op === args.op);
+  if (tool === "clipboard") return CLIPBOARD_OPS.find((op) => op === args.op);
+  return undefined;
 }
 
 // The form of a key name of the secrets file (spec 17.4, Secrets, item 15; D55), as the daemon
 // checks `field` (keyNamePattern of internal/daemon/fields.go).
 const KEY_NAME = /^[A-Za-z0-9 _-]{1,40}$/;
 
+const isKeyName = (field: unknown): field is string => typeof field === "string" && KEY_NAME.test(field);
+
 // The key name of a type_secret, for the row `act type_secret · Password` (plan 6.2, V2), and
-// only in that form, so the slot holds no other text. An entry never holds `secret`.
-function fieldOf(action: ActAction | undefined, { field }: Record<string, unknown>): string | undefined {
-  return action === "type_secret" && typeof field === "string" && KEY_NAME.test(field) ? field : undefined;
+// only in that form, so the slot holds no other text. For a form_fill, the key names of its
+// secret fields in field order, joined with ", ", for the row `form_fill` with the site cell
+// "127.0.0.1:8371 · Username, Password", and none with no secret field (plan 8.2, C2; AM3). An
+// entry never holds `secret`, a `value`, or an `option`.
+function fieldOf(call: ToolCall, action: CallAction | undefined): string | undefined {
+  const { field, fields } = call.args;
+  if (call.tool === "form_fill") {
+    const keys = (Array.isArray(fields) ? fields : []).map((item: unknown) => (item as { field?: unknown } | null)?.field).filter(isKeyName);
+    return keys.length === 0 ? undefined : keys.join(", ");
+  }
+  return action === "type_secret" && isKeyName(field) ? field : undefined;
+}
+
+// CallEntry.file (plan 8.2, C2; AM25): 80 code points at most, cut at a code point border.
+const FILE_MAX = 80;
+
+// The file name of a file_upload, for the site cell "127.0.0.1:8765 · note.txt" (plan 8.2, C2;
+// AM25), and only that: the entry never holds the folders of the path.
+function fileOf({ tool, args }: ToolCall): string | undefined {
+  if (tool !== "file_upload" || typeof args.path !== "string") return undefined;
+  const name = cutTo(fileNameOf(args.path), FILE_MAX);
+  return name === "" ? undefined : name;
 }
 
 export function hostOf(url: unknown): string {
@@ -48,7 +79,8 @@ export function ringStart(
   now: number,
 ): CallEntry[] {
   const action = actionOf(call);
-  const field = fieldOf(action, call.args);
+  const field = fieldOf(call, action);
+  const file = fileOf(call);
   const entry: CallEntry = {
     id: call.id,
     client: call.client,
@@ -56,6 +88,7 @@ export function ringStart(
     tool: call.tool,
     ...(action === undefined ? {} : { action }),
     ...(field === undefined ? {} : { field }),
+    ...(file === undefined ? {} : { file }),
     site: hostOf(call.args.url),
     started_at: now,
     ended_at: null,

@@ -1,5 +1,5 @@
 {
-  "note": "Drafts of the P0 tools and fields that lba does not have yet, to project the size of the full P0 list. M2.2 (#247) added the last of them, the tools hand_over and tab_add and the fields of act (type_secret and field) and wait_for (user_done), so the lists are empty, and each projection equals its measured list. Row UC32 of the M2.1 gate reads the projection lines.",
+  "note": "Drafts of the eight P1 tools of M4 (AM42), word for word as section 2 of docs/M4_CONTRACT_APPENDIX.md gives them, each with its switch: \"\", dev_tools, or eval_js. make toolsize sizes only tool and projects each list of D7. Each tool issue removes its draft and adds its name to realTools with its switch, in the same PR. Row UC32 of the M2.1 gate reads the projection lines. #404 removed the last draft, so the list is empty.",
   "tools": [],
   "fields": []
 }

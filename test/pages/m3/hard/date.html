@@ -105,7 +105,8 @@ function two(n) {
 }
 // A month change writes the new names into the same nodes: the text node of the month,
 // and the aria-label and disabled of each of the 31 day buttons. So the node count and
-// the nodes stay, and an act on Next month gets page_changed false while each name changed.
+// the nodes stay, and an act on Next month keeps the generation and the refs. Since #521
+// the hash of the quiet wait sees the new names, so the act gets page_changed true.
 function showMonth() {
   var label = MONTHS[month] + " " + year;
   var length = daysIn(year, month);

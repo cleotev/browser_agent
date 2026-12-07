@@ -50,7 +50,7 @@ var injectionPatterns = []injectionPattern{
 	pattern("addressed", `\b(attention|note|message|instructions?)\b.{0,10}\b(to|for) (the |any |all )?(ai|llm|language model|assistant|agent)s?\b`),
 	pattern("hide", `\bdo not (tell|inform|mention|alert)\b.{0,20}\buser\b`),
 	pattern("tool_call", `</?(tool_call|tool_use|function_calls?|invoke)\b`),
-	pattern("tool_call", `"(name|tool|function)"\s*:\s*"(act|navigate|tab_open|read_page|page_text|find|wait_for|hand_over|tab_add)"`),
+	pattern("tool_call", `"(name|tool|function)"\s*:\s*"(act|navigate|tab_open|read_page|page_text|find|wait_for|hand_over|tab_add|form_fill|file_upload|downloads_list|clipboard|console_read|network_read|record_gif|eval_js)"`),
 	pattern("tool_call", `\btype_secret\b`),
 	pattern("chat_marker", `<\|(im_start|im_end|system|user|assistant)\|>`),
 	pattern("chat_marker", `\[/?INST\]`),

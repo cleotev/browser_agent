@@ -11,8 +11,9 @@ export const PROMPT_HEIGHT = 320;
 // repaints gives one check on settled values.
 export const FIT_SETTLE_MS = 100;
 
-// What the page reads, in CSS px: the height of the body, rounded up, `innerWidth`, and
-// `outerHeight` less `innerHeight`, the furniture (the title bar and each infobar).
+// What the page reads, in CSS px: the height of the content, rounded up (the parts of the
+// window with the padding of the body, #464), `innerWidth`, and `outerHeight` less
+// `innerHeight`, the furniture (the title bar and each infobar).
 export interface PageSize {
   content: number;
   width: number;
@@ -20,7 +21,7 @@ export interface PageSize {
 }
 
 // A fit is due at the first measure, at new furniture, as when the debugger infobar comes
-// or goes, and at a new body height with the same width, as a new prompt. A resize by the
+// or goes, and at a new content height with the same width, as a new prompt. A resize by the
 // person keeps the furniture, and a new wrap after a width that the person changed is no
 // cause, so the size of the person holds. A fit of our own keeps all three, so a fit starts
 // no fit.

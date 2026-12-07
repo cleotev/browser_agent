@@ -378,6 +378,7 @@ func TestConstructorsMatchSchema(t *testing.T) {
 				BrowserID: "b", Label: "Work", ProfileDirectory: "Profile 1", ClientName: "c", ClientPath: "/p",
 			})
 		}},
+		{"cancel", func() (Envelope, error) { return NewControl("a", ControlCancel, CancelArgs{ID: "r"}) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -622,14 +623,17 @@ func TestFailurePageAlwaysUntrusted(t *testing.T) {
 // an id of a grant, so grant_with_id has no case here.
 func TestPromptAndGrantValid(t *testing.T) {
 	prompts := map[string]bool{
-		"valid/response_prompt_site.json":        true,
-		"valid/response_prompt_tab_add.json":     true,
-		"valid/response_ok_prompt_download.json": true,
-		"invalid/prompt_site_no_site.json":       false,
-		"invalid/prompt_tab_add_with_site.json":  false,
-		"invalid/prompt_unknown_kind.json":       false,
-		"invalid/prompt_unknown_rule.json":       false,
-		"invalid/response_error_and_prompt.json": true, // The prompt is good. The envelope has both keys.
+		"valid/response_prompt_site.json":           true,
+		"valid/response_prompt_tab_add.json":        true,
+		"valid/response_ok_prompt_download.json":    true,
+		"valid/response_prompt_file_upload.json":    true,
+		"valid/response_prompt_clipboard_read.json": true,
+		"invalid/prompt_site_no_site.json":          false,
+		"invalid/prompt_tab_add_with_site.json":     false,
+		"invalid/prompt_unknown_kind.json":          false,
+		"invalid/prompt_unknown_rule.json":          false,
+		"invalid/prompt_unknown_rule_m4.json":       false,
+		"invalid/response_error_and_prompt.json":    true, // The prompt is good. The envelope has both keys.
 	}
 	for rel, want := range prompts {
 		p, err := mustDecode(t, readFixture(t, rel)).ResponsePrompt()
@@ -648,10 +652,11 @@ func TestPromptAndGrantValid(t *testing.T) {
 
 	good := Grant{Kind: PromptProtected, Rules: []string{RulePattern, RuleRForm}, Source: SourceUser, Site: "a.com"}
 	bad := map[string]func(*Grant){
-		"no rules":       func(g *Grant) { g.Rules = nil },
-		"a repeat":       func(g *Grant) { g.Rules = []string{RulePattern, RulePattern} },
-		"unknown source": func(g *Grant) { g.Source = "page" },
-		"no site":        func(g *Grant) { g.Site = "" },
+		"no rules":               func(g *Grant) { g.Rules = nil },
+		"a repeat":               func(g *Grant) { g.Rules = []string{RulePattern, RulePattern} },
+		"unknown source":         func(g *Grant) { g.Source = "page" },
+		"no site":                func(g *Grant) { g.Site = "" },
+		"a rule of no milestone": func(g *Grant) { g.Rules = []string{"clipboard_write"} },
 	}
 	if !good.Valid() || (Prompt{Grant: good}).Valid() || !(Prompt{ID: "p1", Grant: good}).Valid() {
 		t.Error("the good grant, or the prompt with and without an id, has the wrong answer")

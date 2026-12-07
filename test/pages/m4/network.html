@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 network</title>
+</head>
+<body>
+<p><button id="load" type="button">Load data</button></p>
+<script>
+document.getElementById("load").addEventListener("click", function () {
+  document.cookie = "lba_m4_in=lba-cookie-in; path=/";
+  fetch("/auth?page=network&ev=data", {headers: {Authorization: "Bearer lba-test-token"}});
+});
+</script>
+</body>
+</html>

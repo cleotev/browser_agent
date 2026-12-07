@@ -21,11 +21,13 @@ import {
 } from "../dispatch.js";
 import { dialogOf } from "../dialog.js";
 import { findKept, grantOf } from "../grants.js";
+import { scriptOffError } from "../page_scripts.js";
 import { askPrompt } from "../prompt_router.js";
 import type { FailureDialog, FailurePage, ProtocolError } from "../proto.js";
 import type { Ask } from "../prompts.js";
 import { callHash, promptKey } from "../prompts.js";
-import { getTabs, isStopped } from "../store.js";
+import { siteKey } from "../site_key.js";
+import { getTabs, isStopped, pageScriptsOn } from "../store.js";
 import type { PageHeader } from "../tab_read.js";
 import { ownedTab, pageHeader } from "../tab_read.js";
 import type { TargetNode } from "../target.js";
@@ -58,16 +60,19 @@ export type StepName = (typeof STEP_ORDER)[number];
 const NEEDS_TAB: readonly StepName[] = ["owner", "state", "dialog"];
 // The steps that run only for some tools. The step `site` is the only site rule, for each
 // page tool (checks/site.ts). The inner secret_site of #259 takes the steps of an act (spec
-// 17.4, Secrets), and no other tool joins this list.
+// 17.4, Secrets). form_fill joins the step `protected` for the rule ask_each of a tab mode,
+// before its first field (spec 17.5, Rules for each P1 tool, item 2; AM22), and no other tool
+// joins this list.
 const STEP_TOOLS: Partial<Record<StepName, readonly string[]>> = {
-  protected: ["navigate", "tab_open", "act", "secret_site"],
+  protected: ["navigate", "tab_open", "act", "secret_site", "form_fill"],
 };
 const TARGET_TOOLS = ["navigate", "tab_open"];
 // The steps of a target URL that a handler checks (checkTarget). A history entry of back and
 // forward gets no declined target check (#256; spec 17.4, Recorded limits, item 9).
 const TARGET_STEPS: readonly StepName[] = ["block", "site"];
 // secret_site reads a grant and does not end it, so the type_secret act after it passes
-// on the same grant and ends it (A2).
+// on the same grant and ends it (A2), as the form_fill request after the secret_site steps
+// of a form_fill does (AM41).
 const READS_ONLY = "secret_site";
 
 // The M2.1 rules (spec 17.3, Order in the extension).
@@ -76,8 +81,13 @@ async function owner({ call, tabId }: CheckContext): Promise<Verdict> {
   return { error: unknownTabError(tabId) };
 }
 
+// Stop first, so a stopped agent gives stopped. Page scripts come in this step, before the steps
+// block and site, so a refused eval_js opens no prompt and sends no command (spec 17.5, Rules for
+// each P1 tool, item 4; AM9).
 async function stop({ call }: CheckContext): Promise<Verdict> {
-  return !STOP_FREE.includes(call.tool) && (await isStopped()) ? { error: stoppedError() } : null;
+  if (!STOP_FREE.includes(call.tool) && (await isStopped())) return { error: stoppedError() };
+  if (call.tool === "eval_js" && !(await pageScriptsOn())) return { error: scriptOffError() };
+  return null;
 }
 
 async function dialog({ call, tabId, met }: CheckContext): Promise<Verdict> {
@@ -178,10 +188,17 @@ export async function need(call: ToolCall, verdict: Verdict): Promise<void> {
 // lists and for the site where the call landed (spec 17.4, Site permission, item 11 (7), and
 // Policy files and block lists, item 13 (5)). It throws as need does.
 export async function landedPage(call: ToolCall, tabId: number): Promise<PageHeader> {
+  return (await landedTop(call, tabId)).page;
+}
+
+// landedPage with the site key of the URL that its rules checked, from the same read of the tab,
+// so a navigation after the read cannot give a site that no rule of the call saw (network_read
+// lists only the entries of that site, #414).
+export async function landedTop(call: ToolCall, tabId: number): Promise<{ page: PageHeader; top: string | null }> {
   const tab = await ownedTab(call.client, tabId);
   refuseLanded(call, tab.url);
   await need(call, await landedSite(call, tab.url));
-  return pageHeader(tab);
+  return { page: pageHeader(tab), top: siteKey(tab.url ?? "") };
 }
 
 // The steps `block` and `site` on a URL that a handler finds, as the history entry of navigate

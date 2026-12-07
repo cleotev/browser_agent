@@ -159,6 +159,17 @@ func TestMaskArgsEachTool(t *testing.T) {
 		{"screenshot", `{"max_width":800,"tab_id":12}`, `{"max_width":800,"tab_id":12}`},
 		{"wait_for", `{"tab_id":12,"timeout_ms":500,"until":"text","value":"Saved"}`, `{"tab_id":12,"timeout_ms":500,"until":"text","value":"***"}`},
 		{"wait_for", `{"tab_id":12,"until":"user_done"}`, `{"tab_id":12,"until":"user_done"}`},
+		{"form_fill", `{"fields":[{"ref":"e3","value":"Ada"},{"option":"Blue","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`,
+			`{"fields":[{"ref":"e3","value":"***"},{"option":"***","ref":"e4"},{"ref":"e5","secret":"Password"}],"tab_id":12}`},
+		{"form_fill", `{"fields":[],"tab_id":12}`, `{"fields":"***","tab_id":12}`},
+		{"record_gif", `{"op":"stop","tab_id":12}`, `{"op":"stop","tab_id":12}`},
+		{"clipboard", `{"op":"write","tab_id":12,"text":"lba-clip-test"}`, `{"op":"write","tab_id":12,"text":"***"}`},
+		{"clipboard", `{"op":"read","tab_id":12}`, `{"op":"read","tab_id":12}`},
+		{"downloads_list", `{"max":5}`, `{"max":5}`},
+		{"network_read", `{"id":"1000.12","max":5,"tab_id":12}`, `{"id":"***","max":5,"tab_id":12}`},
+		{"console_read", `{"level":"error","max":20,"tab_id":12}`, `{"level":"error","max":20,"tab_id":12}`},
+		{"eval_js", `{"script":"document.title","tab_id":12}`, `{"script":"***","tab_id":12}`},
+		{"file_upload", `{"path":"~/docs/note.txt","ref":"e7","tab_id":12}`, `{"path":"~/docs/note.txt","ref":"e7","tab_id":12}`},
 	} {
 		if got := maskArgs(tools[tt.tool], json.RawMessage(tt.args)); string(got) != tt.want {
 			t.Errorf("%s %s: got %s, want %s", tt.tool, tt.args, got, tt.want)
@@ -251,9 +262,11 @@ func TestLogAllowList(t *testing.T) {
 		rows = append(rows, fmt.Sprintf("%s:%v", def.name, allowed))
 	}
 	slices.Sort(rows)
-	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] " +
-		"find:[tab_id max_results] hand_over:[tab_id] navigate:[tab_id url] page_text:[tab_id max_chars] read_page:[tab_id filter max_items] " +
-		"screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] tab_open:[url] wait_for:[tab_id until timeout_ms]"
+	const want = "act:[tab_id action ref point key modifiers dx dy to_ref to_point accept field quiet_ms] browser_launch:[] browser_status:[] clipboard:[tab_id op] " +
+		"console_read:[tab_id level max] downloads_list:[max] eval_js:[tab_id] file_upload:[tab_id ref path] find:[tab_id max_results] " +
+		"form_fill:[tab_id fields] hand_over:[tab_id] navigate:[tab_id url] network_read:[tab_id max] page_text:[tab_id max_chars] " +
+		"read_page:[tab_id filter max_items] record_gif:[tab_id op] screenshot:[tab_id max_width] tab_add:[] tab_close:[tab_id] tab_list:[] " +
+		"tab_open:[url] wait_for:[tab_id until timeout_ms]"
 	if got := strings.Join(rows, " "); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -342,6 +355,7 @@ func TestLoopKeyReadsRawArgs(t *testing.T) {
 		{"bad tab id", "navigate", `{"tab_id":"a","url":"http://a/"}`, `{"tab_id":"b","url":"http://a/"}`},
 		{"unknown tool", "no_such_tool", `{"x":"a"}`, `{"x":"b"}`},
 		{"act text", "act", `{"action":"type","ref":"e1","tab_id":1,"text":"a"}`, `{"action":"type","ref":"e1","tab_id":1,"text":"b"}`},
+		{"form_fill value", "form_fill", `{"fields":[{"ref":"e1","value":"a"}],"tab_id":1}`, `{"fields":[{"ref":"e1","value":"b"}],"tab_id":1}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := bareDaemon(t, Config{})
@@ -415,6 +429,15 @@ var (
 	key41 = `"` + strings.Repeat("k", 41) + `"`
 )
 
+// formItems21 is a value of fields of form_fill with one item past maxFormFields.
+var formItems21 = "[" + strings.TrimSuffix(strings.Repeat(`{"ref":"e1","value":"x"},`, maxFormFields+1), ",") + "]"
+
+// path1024 and path1025 are paths of file_upload at the bound of maxUploadPath and past it.
+var (
+	path1024 = `"/` + strings.Repeat("p", maxUploadPath-1) + `"`
+	path1025 = `"/` + strings.Repeat("p", maxUploadPath) + `"`
+)
+
 // TestAuditFormsKeepOnlyTheirForm checks each name of spec 17.3 (Audit), on the row
 // of a real tool, with a value of its form and with values that are not. A kept
 // value is canonical.
@@ -448,6 +471,16 @@ func TestAuditFormsKeepOnlyTheirForm(t *testing.T) {
 		{"find", "max_results", map[string]string{`20`: `20`}, []string{`21`}},
 		{"screenshot", "max_width", map[string]string{`320`: `320`, `2560`: `2560`}, []string{`319`, `2561`}},
 		{"wait_for", "timeout_ms", map[string]string{`100`: `100`, `20000`: `20000`}, []string{`99`, `20001`}},
+		{"form_fill", "fields", map[string]string{
+			`[{"ref":"e3","value":"Ada"},{"ref":"e4","option":"Blue"},{"ref":"e5","secret":"Password"}]`: `[{"ref":"e3","value":"***"},{"option":"***","ref":"e4"},{"ref":"e5","secret":"Password"}]`,
+			` [ { "secret" : "Pin" , "ref" : "e1" } ] `:                                                  `[{"ref":"e1","secret":"Pin"}]`,
+			`[{"ref":"e1","secret":` + key40 + `}]`:                                                      `[{"ref":"e1","secret":` + key40 + `}]`,
+		}, []string{`[]`, formItems21, `[{"ref":"e1","value":"a","secret":"Password"}]`, `[1]`, `"x"`, `null`,
+			`[{"ref":"e1","secret":` + key41 + `}]`, `[{"ref":"e1"}]`, `[{"ref":"e0","value":"a"}]`, `{"ref":"e1","value":"a"}`}},
+		{"file_upload", "path", map[string]string{
+			`"/Users/u/Documents/note.txt"`: `"/Users/u/Documents/note.txt"`, `"~/Documents/note.txt"`: `"~/Documents/note.txt"`,
+			path1024: path1024, `"/a"`: `"/a"`,
+		}, []string{`""`, path1025, `"/a\u0000b"`, `5`, `null`, `["/a"]`}},
 	} {
 		def := tools[tt.tool]
 		line := func(value string) string { return `{"` + tt.key + `":` + value + `}` }
@@ -474,6 +507,8 @@ var auditSamples = []string{
 	`"Password"`, `"My key_2-x"`, `"a/b"`, `" "`, `"a\tb"`, key40, key41,
 	`true`, `false`, `"true"`, `null`, `[]`, `["Alt","Shift"]`, `["Alt","Alt"]`, `["Cmd"]`, `[1]`, `[1,2]`,
 	`{}`, `{"x":1,"y":2}`, `{"x":1.5,"y":2.5}`, `{"x":100001,"y":2}`, `{"x":-1,"y":2}`, `{"x":1}`, `{"x":1,"y":2,"z":3}`, `{"x":"1","y":2}`,
+	`[{"ref":"e1","value":"a"}]`, `[{"ref":"e1"}]`, `[{"ref":"e1","value":"a","secret":"Password"}]`, `[{"ref":"e1","value":""}]`,
+	`"/a"`, `"~/a"`, `"/a\u0000b"`, path1024, path1025,
 }
 
 // TestAuditFormEqualsCheck: for each field on the allow list, the log keeps a value

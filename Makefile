@@ -6,7 +6,8 @@ EXT_STAMP := extension/node_modules/.stamp
 .PHONY: build test vet gate-tools gate-awake gate-preflight gate-lba gate-run-tools \
 	acceptance-chrome acceptance-lifecycle investigate-tool investigate investigate-m2 toolsize \
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
-	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c
+	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c \
+	investigate-m4 acceptance-m4 acceptance-m4-lifecycle
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -232,6 +233,22 @@ acceptance-m3-c: gate-awake build gate-lba
 	go build -o "$(GATE_BIN)/" ./test/probe ./test/server
 	go build -tags lbatest -o "$(GATE_BIN)/clientrun" ./test/gate/clientrun
 	"$(GATE_BIN)/clientrun" grid --test T8 --real-profile --runs 1 $(foreach t,$(M3C_TASKS),--task $(t)) --bin "$(GATE_BIN)" $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# The M4 investigation (#400): the rows J1 to J11 of test/investigate/m4, on scratch
+# Chromes. It is not part of test. test/investigate/m4/README.md has the rows. It reads
+# GATE_DRY_RUN as investigate does, so a dry preflight never leads to a real run.
+investigate-m4: gate-awake gate-preflight gate-run-tools
+	M1_BIN="$(GATE_BIN)" test/investigate/m4/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G1 of M4 (#399): gaterun runs the rows of step g1 of test/acceptance/m4/rows. It starts
+# scratch Chromes, so it is not part of test. The preflight comes first after the hold.
+acceptance-m4: gate-awake gate-preflight gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m4/rows --step g1 --bin "$(GATE_BIN)" --record M4.md --evidence m4 $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G2 of M4, after G1: the rows of step g2 of the same folder. It starts scratch Chromes,
+# so it is not part of test.
+acceptance-m4-lifecycle: gate-awake gate-run-tools
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m4/rows --step g2 --bin "$(GATE_BIN)" --record M4.md --evidence m4 $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba

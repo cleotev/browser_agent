@@ -3,10 +3,12 @@
 // are stand-ins that the tests write.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { callHash } from "../dist/prompts.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
-import { CLIENT, flush, responseTo, tick } from "./fake_chrome.ts";
+import { CLIENT, commands, flush, responseTo, sayLists, tick } from "./fake_chrome.ts";
 import {
   actType,
   answer,
@@ -30,6 +32,7 @@ import {
   TAB,
   TAB_GRANT,
 } from "./prompt_kit.ts";
+import { EXT_DIR } from "./support.ts";
 
 const OTHER_PAGE_TAB = 31; // Of CLIENT, on a page that is not on a loopback host.
 const ORDER = ["owner", "stop", "state", "dialog", "block", "site", "protected"];
@@ -258,6 +261,74 @@ test("secret_site and act type_secret with one tab_id and ref have one hash, wit
   assert.equal(await typed("PIN", "two"), site);
   assert.notEqual(await callHash({ tool: "secret_site", args: { tab_id: TAB, ref: "e5" } }), site);
   assert.notEqual(await callHash({ tool: "act", args: { tab_id: TAB, action: "type", ref: "e4" } }), site);
+});
+
+test("AM41 a secret_site with form_fill and a form_fill request with index, field, secret, quiet_ms, and one field left out have one hash, and another text value gives another hash", async () => {
+  const formFill = [{ ref: "e2", value: "Ada" }, { ref: "e3", option: "Blue" }, { ref: "e5" }];
+  const step = await callHash({ tool: "secret_site", args: { tab_id: TAB, ref: "e5", form_fill: formFill } });
+  const fields = (secret: string, name = "Ada") => [
+    { index: 0, ref: "e2", value: name },
+    { index: 1, ref: "e3", option: "Blue" },
+    { index: 2, ref: "e5", field: "Password", secret: { site: SITE, value: secret } },
+  ];
+  const fill = (args: object) => callHash({ tool: "form_fill", args: { tab_id: TAB, form_fill: formFill, ...args } });
+
+  assert.match(step, /^[0-9a-f]{64}$/);
+  assert.equal(await fill({ quiet_ms: 1500, fields: fields("one") }), step);
+  assert.equal(await fill({ quiet_ms: 1500, fields: fields("two") }), step, "only the value of the secret differs");
+  assert.equal(await fill({ fields: fields("one").slice(1) }), step, "one field left out, and no quiet_ms");
+  assert.equal(await fill({ fields: [] }), step, "a request with 0 fields (AM23)");
+  const bob = [{ ref: "e2", value: "Bob" }, ...formFill.slice(1)];
+  assert.notEqual(await fill({ form_fill: bob, fields: fields("one", "Bob") }), step, "another text value");
+  const bare = await callHash({ tool: "secret_site", args: { tab_id: TAB, ref: "e5" } });
+  assert.notEqual(bare, step);
+  assert.equal(bare, await callHash({ tool: "act", args: { tab_id: TAB, action: "type_secret", ref: "e5" } }), "a secret_site with no form_fill keeps the hash of act type_secret");
+});
+
+// The tools of D12 with AM1. Each one that worker.ts registers must be in TOP_TOOLS.
+const P1_TOOLS = ["form_fill", "file_upload", "console_read", "network_read", "eval_js", "clipboard", "record_gif"];
+// The args of a call that passes the argument checks of its tool; each other tool takes none.
+const TOP_ARGS: Record<string, object> = {
+  act: { action: "click", ref: "e1" },
+  secret_site: { ref: "e1" },
+  find: { query: "a" },
+  wait_for: { until: "text", value: "a" },
+  record_gif: { op: "start" }, // D12: a stop is not gated.
+  eval_js: { script: "document.title" },
+};
+
+// UC12 in the extension: a tool issue that adds its name to TOP_TOOLS gets this case with no
+// new test.
+test("AM55 each tool of TOP_TOOLS on a tab whose top site is in the block list of the user gives site_blocked with the source user and no CDP command, and each P1 tool with a handler is in TOP_TOOLS", async (t) => {
+  const env = await bootPrompts(t);
+  await sayLists(env, { block: [{ host: "blocked.example", source: "user" }] });
+  await own(env, CLIENT, TAB, "https://www.blocked.example/x");
+  const { TOP_TOOLS } = env.mods.site;
+  const handled: any[] = [];
+  const sent = commands(env.chrome).length;
+  // UC12 needs Page scripts on, because script_off comes in the step stop, before the step block (#406).
+  env.chrome.storage.session.data.page_scripts = true;
+
+  for (const tool of TOP_TOOLS) {
+    // Also in place of the handler of a P1 tool that worker.ts registers.
+    env.mods.dispatch.registerTool(tool, (call: any) => {
+      handled.push(call);
+      return Promise.resolve({ result: {} });
+    });
+    const { ok, error } = await send(env, tool, { tab_id: TAB, ...TOP_ARGS[tool] });
+    assert.equal(ok, false, tool);
+    assert.equal(error?.code, "site_blocked", tool);
+    assert.equal(error?.source, "user", tool);
+  }
+  assert.deepEqual(handled, [], "no handler ran");
+  assert.deepEqual(commands(env.chrome).slice(sent), [], "no CDP command went out");
+
+  const worker = readFileSync(join(EXT_DIR, "src", "worker.ts"), "utf8");
+  const registered = [...worker.matchAll(/registerTool\("([a-z_]+)"/g)].map((match) => match[1]);
+  assert.ok(registered.length > 0, "the scan found the handlers of worker.ts");
+  for (const tool of P1_TOOLS.filter((name) => registered.includes(name))) {
+    assert.ok(TOP_TOOLS.includes(tool), `${tool} has a handler, so it is in TOP_TOOLS`);
+  }
 });
 
 test("the hash is the same for any key order and differs for another value", async () => {

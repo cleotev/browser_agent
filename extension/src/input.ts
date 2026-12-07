@@ -1,8 +1,9 @@
 // The mouse of each tab (spec 17.3, Click, item 4, D12): the last pointer point and
 // the buttons that are down, in worker memory. All mouse input goes to the top session
 // in page coordinates (spec 17.3, Frames). resetTab drops the state of a tab through
-// the hook in worker.ts (spec 17.3, Reset), and Stop (#138) releases them with
-// `releaseAll`. Every input command goes out through `sendInput`, which races the
+// the hook in worker.ts (spec 17.3, Reset), Stop (#138) releases them with `releaseAll`,
+// and a cancel of the client releases those of its tab with `releaseTab` (spec 17.5,
+// Cancel of a call). Every input command goes out through `sendInput`, which races the
 // dialog of the tab (spec 17.3, Dialogs, item 3), and the key events and insertText of
 // #133 and the drag and wheel steps of #134 use it too.
 
@@ -59,8 +60,9 @@ export function buttonsDown(tabId: number): MouseButton[] {
   return [...(pointers.get(tabId)?.down ?? [])];
 }
 
-// The drag state: dragTo sets it from its press to its end, so that Stop also cancels
-// the drag (spec 17.3, Stop, item 2, D16). A reset clears it.
+// The drag state: dragTo sets it from its press to its end, so that Stop and a cancel of
+// the client also cancel the drag (spec 17.3, Stop, item 2, D16; spec 17.5, Cancel of a
+// call). A reset clears it.
 function setDragging(tabId: number, dragging: boolean): void {
   const pointer = dragging ? pointerOf(tabId) : pointers.get(tabId);
   if (pointer !== undefined) pointer.dragging = dragging;
@@ -150,24 +152,30 @@ export function mouseEvent(session: CdpSession, tabId: number, params: object): 
   return sendInput(session, tabId, MOUSE_METHOD, params);
 }
 
-// The release of Stop (spec 17.3, Stop, item 2, D16): on each tab with a button down,
-// one mouseReleased for each such button at the last point, then Input.cancelDragging
-// during a drag. The buttons count as up from this turn, and the abort that follows
-// ends the call, so a handler that runs on sends no second release. No call owns these
-// sends, so they do not go through mouseEvent.
-export function releaseAll(send: RawSend): Promise<void>[] {
+// The release of one tab (spec 17.3, Stop, item 2, D16): one mouseReleased for each
+// button that is down, at the last point, then Input.cancelDragging during a drag. The
+// buttons count as up from this turn, and the abort of Stop or the end of the cancel that
+// follows ends the call, so a handler that runs on sends no second release. No call owns
+// these sends, so they do not go through mouseEvent.
+export function releaseTab(tabId: number, send: RawSend): Promise<void>[] {
+  const pointer = pointers.get(tabId);
+  if (pointer === undefined) return [];
   const sent: Promise<void>[] = [];
-  for (const [tabId, pointer] of pointers) {
-    for (const button of [...pointer.down]) {
-      pointer.down.delete(button);
-      const params = { type: "mouseReleased", ...pointer.at, modifiers: 0, button, buttons: buttonMask(tabId), clickCount: 1 };
-      sent.push(send(tabId, MOUSE_METHOD, params));
-    }
-    if (!pointer.dragging) continue;
+  for (const button of [...pointer.down]) {
+    pointer.down.delete(button);
+    const params = { type: "mouseReleased", ...pointer.at, modifiers: 0, button, buttons: buttonMask(tabId), clickCount: 1 };
+    sent.push(send(tabId, MOUSE_METHOD, params));
+  }
+  if (pointer.dragging) {
     pointer.dragging = false;
     sent.push(send(tabId, CANCEL_DRAG_METHOD));
   }
   return sent;
+}
+
+// The release of Stop: each tab with a button down or a drag, before the abort.
+export function releaseAll(send: RawSend): Promise<void>[] {
+  return [...pointers.keys()].flatMap((tabId) => releaseTab(tabId, send));
 }
 
 // `steps` moves on a straight line from the last point, MOVE_MS / MOVE_STEPS apart,
@@ -273,8 +281,8 @@ export async function clickAt(
 
 // A drag (spec 17.3, Drag, D15, and the I7 record): the path to `from`, a press of the
 // left button, DRAG_STEPS moves to `to` with the button down, and the release there.
-// The drag state is on from the turn of the press, so a Stop during the drag sends
-// Input.cancelDragging after its release (Stop, item 2, D16), and it goes off at the
+// The drag state is on from the turn of the press, so a Stop or a cancel during the drag
+// sends Input.cancelDragging after its release (Stop, item 2, D16), and it goes off at the
 // end of the drag on every way out.
 export async function dragTo(session: CdpSession, tabId: number, from: Point, to: Point): Promise<void> {
   await moveTo(session, tabId, from);

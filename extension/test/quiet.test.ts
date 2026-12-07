@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
-import { buttons, node, PAGE_URL, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
+import { buttons, node, PAGE_URL, prop, root, rootAt, type SessionTree, type Shape, setTrees, TREE } from "./ax_trees.ts";
 import {
   bootWorker,
   CLIENT,
@@ -108,6 +108,25 @@ test("quietWait returns at the limit when the count changes on each read", async
   assert.equal(reads(env), 5, "no read starts at the limit");
   assert.deepEqual((await wait.run).result, { pageChanged: true, generation: 1 });
   assert.equal(table(env).rows.length, 5, "the last read is the stored tree");
+});
+
+test("quietWait returns at the limit when a name changes on each read with the same count", async (t) => {
+  let count = 0;
+  const env = await bootQuiet(t, { top: () => root(node("button", { name: `B${++count}`, backend: 11 })) });
+
+  const wait = startWait(env, LIMIT);
+  await flush();
+  for (const at of [300, 600, 900, 1_200]) {
+    await tick(env, PAUSE);
+    assert.equal(wait.done, false, `no answer at ${at} ms`);
+  }
+  assert.equal(reads(env), 5, "reads at 0, 300, 600, 900, and 1200 ms");
+  await tick(env, PAUSE);
+
+  assert.equal(wait.done, true, "an answer at 1500 ms");
+  assert.equal(reads(env), 5, "no read starts at the limit");
+  assert.deepEqual((await wait.run).result, { pageChanged: true, generation: 1 });
+  assert.equal(env.mods.tree.resolveRef(TAB, "e1").name, "B5", "the last read is the stored tree");
 });
 
 test("quiet_ms 0 gives one read", async (t) => {
@@ -271,6 +290,47 @@ for (const [name, change, generation] of CHANGES) {
 
     assert.deepEqual(result, { pageChanged: true, generation });
     if (generation === 2) assert.equal(env.mods.tree.resolveRef(TAB, "e3").name, "A");
+  });
+}
+
+// The same nodes in each read (spec 17.3, Quiet wait, decision of 2026-12-04): a button, a text
+// field, and an ignored node, by fixed backend ids. The focus is on the button unless `focus`
+// moves it to the field.
+type Same = { name: string; value: string; disabled: boolean; focus: "button" | "field"; hidden: string };
+const SAME: Same = { name: "A", value: "x", disabled: false, focus: "button", hidden: "H" };
+
+function sameNodes({ name, value, disabled, focus, hidden }: Same): Shape {
+  return root(
+    node("button", { name, backend: 11, props: [prop("focused", focus === "button"), prop("disabled", disabled)] }),
+    node("textbox", { name: "Name", value, backend: 12, props: [prop("focused", focus === "field")] }),
+    node("generic", { name: hidden, backend: 13, ignored: true }),
+  );
+}
+
+const SAME_NODES: [string, Partial<Same>, boolean][] = [
+  ["a new name", { name: "B" }, true],
+  ["a new value", { value: "y" }, true],
+  ["a new state disabled", { disabled: true }, true],
+  ["only the focus moved", { focus: "field" }, false],
+  ["a new name of an ignored node", { hidden: "I" }, false],
+];
+
+for (const [name, after, changed] of SAME_NODES) {
+  test(`the same nodes with ${name} give page_changed ${changed} and the same generation`, async (t) => {
+    const want = { ...SAME, ...after };
+    const trees: Record<string, SessionTree> = { top: sameNodes(SAME) };
+    const env = await bootQuiet(t, trees);
+    await quietWait(env);
+    const mark = env.mods.quiet.quietMark(TAB);
+    trees.top = sameNodes(want);
+
+    const result = await quietWait(env, LIMIT, mark);
+
+    assert.deepEqual(result, { pageChanged: changed, generation: 1 });
+    const button = env.mods.tree.resolveRef(TAB, "e1");
+    assert.equal(button.name, want.name, "the old ref gives the name of the last read");
+    assert.equal(button.state.includes("disabled"), want.disabled);
+    assert.equal(table(env).byRef.get("e2").value, want.value);
   });
 }
 

@@ -5,6 +5,8 @@ import {
   detachAccepted,
   detachedError,
   groupGone,
+  isEvaluateInternal,
+  isNotByValue,
   isNotVisible,
   mapFailure,
   tabFailure,
@@ -292,4 +294,37 @@ test("isNotVisible takes the not-visible failure only, not the act error that na
   assert.equal(isNotVisible(mapFailure(chromeFailure("Could not compute box model.", "json"), TAB, "DOM.getBoxModel") as any), true);
   assert.equal(isNotVisible({ ...NOT_VISIBLE, message: "e1 is not visible." } as any), false);
   assert.equal(isNotVisible(STALE_REF as any), false);
+});
+
+// The method rows of #406 and #527: "Internal error" is the generic JSON-RPC text, so it, and the
+// two by-value texts, map to a named message only for Runtime.evaluate, with the code, fix, and
+// source of each other refusal.
+const EVALUATE_INTERNAL = "Chrome refused Runtime.evaluate with an internal error.";
+const NOT_BY_VALUE = "Chrome refused Runtime.evaluate, because its value cannot go by value.";
+const METHOD_TEXTS: [string, unknown, string][] = [
+  ["Internal error", new Error(JSON.stringify({ code: -32603, message: "Internal error" })), EVALUATE_INTERNAL],
+  ["Internal error", chromeFailure("Internal error", "plain"), EVALUATE_INTERNAL],
+  ["Object reference chain is too long", chromeFailure("Object reference chain is too long", "json"), NOT_BY_VALUE],
+  ["Object reference chain is too long", chromeFailure("Object reference chain is too long", "plain"), NOT_BY_VALUE],
+  ["Object couldn't be returned by value", chromeFailure("Object couldn't be returned by value", "json"), NOT_BY_VALUE],
+  ["Object couldn't be returned by value", chromeFailure("Object couldn't be returned by value", "plain"), NOT_BY_VALUE],
+];
+
+test("the rows of Runtime.evaluate hold only for that method", () => {
+  for (const [text, thrown, message] of METHOD_TEXTS) {
+    const failure = mapFailure(thrown, TAB, "Runtime.evaluate") as any;
+    assert.deepEqual(failure, { ...refused("Runtime.evaluate"), message }, text);
+    assert.equal(isEvaluateInternal(failure), message === EVALUATE_INTERNAL, text);
+    assert.equal(isNotByValue(failure), message === NOT_BY_VALUE, text);
+    for (const label of ["Page.navigate", "attach"]) {
+      const other = mapFailure(thrown, TAB, label) as any;
+      assert.deepEqual(other, refused(label), `${text} for ${label}`);
+      assert.equal(isEvaluateInternal(other), false, `${text} for ${label}`);
+      assert.equal(isNotByValue(other), false, `${text} for ${label}`);
+    }
+  }
+  const plain = mapFailure(chromeFailure("Some other refusal", "json"), TAB, "Runtime.evaluate") as any;
+  assert.deepEqual(plain, refused("Runtime.evaluate"));
+  assert.equal(isEvaluateInternal(plain), false);
+  assert.equal(isNotByValue(plain), false);
 });

@@ -4,6 +4,7 @@
 import type {
   ActAction,
   Category,
+  DownloadEntry,
   ErrorSource,
   EventHelloDaemon,
   Profile,
@@ -46,6 +47,15 @@ export const STORAGE_KEYS = {
   secretAttempts: "secret_attempts",
   heldDownloads: "held_downloads",
   categoryState: "category_state",
+  // M4 (spec 17.5, AM7, AM10): all in chrome.storage.session. page_scripts has pageScriptsOn and
+  // setPageScripts here, and its readers and writers are in the header of page_scripts.ts (#406).
+  // #407 writes download_log (downloads.ts, and addGone here) and reads it
+  // (tools/downloadsList.ts). #414 writes network_tabs (network.ts), and the panel reads it. #415
+  // writes recording_tabs (recording.ts), and the panel reads it.
+  downloadLog: "download_log",
+  pageScripts: "page_scripts",
+  networkTabs: "network_tabs",
+  recordingTabs: "recording_tabs",
 } as const;
 
 // What the badge reads, and so the keys whose change repaints it. The other keys
@@ -75,6 +85,9 @@ export const PANEL_KEYS = [
   STORAGE_KEYS.siteSession, // The block "Sites" (#252), with site_always of the local area.
   STORAGE_KEYS.tabSafety, // The alerts of a handover (#254) and of an injection mode (#262).
   STORAGE_KEYS.categoryState, // The block "Categories" (#262).
+  STORAGE_KEYS.recordingTabs, // The rows "Recording" of the client block (#415, AM43).
+  STORAGE_KEYS.networkTabs, // The rows "Network" of the client block (#414, AM43).
+  STORAGE_KEYS.pageScripts, // The block "Page scripts" (#406, W1, W2).
 ] as const;
 
 // The panel names its window in the port name, because a side-panel context has
@@ -160,17 +173,26 @@ export function labelOk(label: string): boolean {
   return length >= 1 && length <= LABEL_MAX;
 }
 
-// `action` is only on an act (spec 17.3, UI state C1). `field` is the key name of a
-// `type_secret` and never its value (plan 6.2, V). An entry still holds no args. A call
-// that ended with `prompt` is `waiting` until its prompt ends, and `prompt` holds the
-// prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row waiting").
+// The action of an act (spec 17.3, UI state C1), or the op of a record_gif or a clipboard, for the
+// tool cells "record_gif start" and "clipboard read" (plan 8.2, C2; #415, #416, AM17).
+export type CallAction = ActAction | "start" | "stop" | "read" | "write";
+
+// `action` is only on an act, a record_gif, and a clipboard (spec 17.3, UI state C1; plan 8.2,
+// C2). `field` is the key name of a `type_secret` and never its value (plan 6.2, V), or the key
+// names of the secret fields of a `form_fill`, joined with ", " (plan 8.2, C2; AM3). An entry
+// still holds no args. A call that ended with `prompt` is `waiting` until its prompt ends, and
+// `prompt` holds the prompt id while it waits (spec 17.4, Teardown and failure, the row "Log row
+// waiting").
 export interface CallEntry {
   id: string;
   client: string;
   client_name: string;
   tool: string;
-  action?: ActAction;
+  action?: CallAction;
   field?: string;
+  // file_upload only: the file name, 80 characters at most, for the site cell (plan 8.2, C2;
+  // AM25). #404 writes it.
+  file?: string;
   site: string;
   started_at: number;
   ended_at: number | null;
@@ -213,9 +235,13 @@ export interface NodeKey {
 
 // A masked node (#259): its key, and `password` when the node was an <input type="password"> at a
 // type_secret into it (#309). A record with no `password`, as an older worker wrote it, is of a
-// node that was no password field.
+// node that was no password field. `field` is the kind of the node at the type_secret (#419,
+// AM45). An INPUT or a TEXTAREA holds its value apart from the document text. The text of an
+// `other` node, as a contenteditable node, is document text, which a select-all can take. A record
+// with no `field`, as a worker before #419 wrote it, counts as `other`.
 export interface MaskedNode extends NodeKey {
   password?: true;
+  field?: "input" | "textarea" | "other";
 }
 
 // The three surface fields are the surface of the injection alert, as in Handover.
@@ -251,7 +277,8 @@ export interface TabSafety {
   cleared?: boolean;
   secret_typed?: boolean; // The tab got a type_secret.
   history_move?: boolean; // The last top navigation was a history move.
-  captcha_done?: boolean; // Done ended a CAPTCHA handover of the document (#257, captcha.ts).
+  captcha_done?: boolean; // Done ended a CAPTCHA handover, or a hand_over over a sign (#257, #468).
+  secret_in_page?: boolean; // The document got a type_secret: eval_js refuses until the next top-frame commit (#544, AM80).
 }
 
 // The surface fields of an alert: a Handover record, or a TabMode with the reason injection
@@ -316,13 +343,14 @@ export function isDefaultSafety(entry: TabSafety): boolean {
 
 // The tab_safety entries as the surfaces read them: each with the default for an absent field
 // and with no sticky ids, no masked nodes, and no flag of a type_secret, and none that is then
-// the default. No surface reads these: the sticky ids (#255), and the masked nodes,
-// `secret_typed`, and `history_move` of the read-back mask (#259).
+// the default. No surface reads these: the sticky ids (#255), the masked nodes,
+// `secret_typed`, and `history_move` of the read-back mask (#259), and `secret_in_page` of the
+// eval_js check (#544).
 function shownSafety(value: unknown): string {
   const shown: Record<string, TabSafety> = {};
   if (typeof value === "object" && value !== null) {
     for (const [tabId, entry] of Object.entries(value as Record<string, Partial<TabSafety>>)) {
-      const { secret_typed: _typed, history_move: _moved, ...rest } = safetyWithDefaults(entry);
+      const { secret_typed: _typed, history_move: _moved, secret_in_page: _inPage, ...rest } = safetyWithDefaults(entry);
       const kept = { ...rest, sticky: [], masked: [] };
       if (!isDefaultSafety(kept)) shown[tabId] = kept;
     }
@@ -359,6 +387,28 @@ export interface HeldDownload {
   event?: true;
 }
 export type HeldDownloads = Record<string, HeldDownload>; // By download id.
+// The value types of the M4 keys (spec 17.5, AM7, AM10). recording_tabs (#415), download_log
+// (#407), network_tabs (#414), and page_scripts (#406) have a reader and a writer.
+// tab_id (the tab of the source signal) and at (Date.now() at the hold) stay in the store only:
+// no reader takes them out, and no tab end drops an entry (spec 17.5, downloads_list, item 2:
+// the ends are 50 newer entries of the client id, client_gone, droppedExits of its id, a Chrome
+// quit, and an extension reload). The page entry (DownloadEntry) has neither.
+export interface DownloadLogEntry extends DownloadEntry {
+  tab_id: number;
+  at: number;
+}
+// download_log: one list for each client id (the client tag of the host, the daemon pid),
+// newest first, 50 at most (D29, AM49).
+export type DownloadLog = Record<string, DownloadLogEntry[]>;
+export type PageScripts = boolean; // page_scripts: true while the person has Page scripts on (D17).
+export type NetworkTabs = Record<string, string>; // network_tabs: by tab id, the client that started the list (D20).
+export interface RecordingTab {
+  client: string;
+  frames: number;
+  skipped: number;
+}
+// recording_tabs: by tab id (D26). The frames stay in memory.
+export type RecordingTabs = Record<string, RecordingTab>;
 export type CategoryStateValue = "ask" | "allowed" | "blocked_user" | "blocked_organization";
 export type CategoryState = Record<string, CategoryStateValue>; // By category id.
 
@@ -391,6 +441,10 @@ interface SessionItems {
   [STORAGE_KEYS.heldDownloads]: HeldDownloads; // downloads.ts (#260).
   [STORAGE_KEYS.categoryState]: CategoryState; // categories.ts writes it, the panel reads it (#262).
   [STORAGE_KEYS.secretAttempts]: SecretAttempts; // secrets.ts (#259).
+  [STORAGE_KEYS.recordingTabs]: RecordingTabs; // recording.ts writes it, the panel reads it (#415).
+  [STORAGE_KEYS.downloadLog]: DownloadLog; // downloads.ts writes it, tools/downloadsList.ts reads it (#407).
+  [STORAGE_KEYS.networkTabs]: NetworkTabs; // network.ts writes it, the panel reads it (#414).
+  [STORAGE_KEYS.pageScripts]: PageScripts; // Its readers and writers: page_scripts.ts (#406).
 }
 
 // The keys of chrome.storage.local that a step of changeLocal reads and writes. browser_id
@@ -602,6 +656,24 @@ export function addTab(
     }
     if (Object.keys(items).length > 0) await chrome.storage.session.set(items);
     return true;
+  });
+}
+
+// The step of changeSession for a client that is not gone: a gone client writes nothing. The
+// gone check and the write share one step, as addTab, so a client_gone cannot land between them
+// (spec 17.1, Tabs and groups, item 7). download_log uses it (#407).
+export function changeLiveSession<K extends keyof SessionItems>(
+  client: string,
+  key: K,
+  change: (current: SessionItems[K] | undefined) => SessionItems[K] | undefined,
+): Promise<void> {
+  return enqueue(async () => {
+    const { gone = [], [key]: current } = await readItems(STORAGE_KEYS.gone, key);
+    if (gone.includes(client)) return;
+    const next = change(current);
+    if (next === current) return;
+    if (next === undefined) await chrome.storage.session.remove(key);
+    else await chrome.storage.session.set({ [key]: next });
   });
 }
 
@@ -927,15 +999,25 @@ function droppedExits(clients: Clients, gone: string[]): string[] {
 // keeps each id, because an id on it stops a late write of a handler (spec 17.1, Tabs and
 // groups, item 7). The step writes clients only when a record goes, so a client_gone with
 // no drop costs no onChanged of clients.
+// AM62: the download_log list of each id whose record goes leaves in the same write, so a
+// daemon that exited during a port loss, which never gets client_gone, loses its list when its
+// record goes. The step writes download_log only when such a list goes.
 function addGone(ids: (clients: Clients) => string[]): Promise<void> {
   return enqueue(async () => {
-    const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
+    const {
+      clients = {},
+      gone = [],
+      download_log: log = {},
+    } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone, STORAGE_KEYS.downloadLog);
     const next = [...new Set([...gone, ...ids(clients)])];
     const dropped = droppedExits(clients, next);
     for (const id of dropped) delete clients[id];
+    const lists = dropped.filter((id) => log[id] !== undefined);
+    for (const id of lists) delete log[id];
     await chrome.storage.session.set({
       [STORAGE_KEYS.gone]: next,
       ...(dropped.length === 0 ? {} : { [STORAGE_KEYS.clients]: clients }),
+      ...(lists.length === 0 ? {} : { [STORAGE_KEYS.downloadLog]: log }),
     });
   });
 }
@@ -974,6 +1056,18 @@ export function setStopped(at: number): Promise<void> {
 
 export function clearStopped(): Promise<void> {
   return enqueue(() => chrome.storage.session.remove(STORAGE_KEYS.stopped));
+}
+
+// page_scripts (D17, #406): true while the person has Page scripts on; absent and false are off. On
+// the store chain, so a read after the write of a press or of a Stop sees it.
+export function pageScriptsOn(): Promise<boolean> {
+  return enqueue(async () => (await readSession<PageScripts>(STORAGE_KEYS.pageScripts)) === true);
+}
+
+// A change step, so a press that gives the stored value writes nothing. Off writes false, so the
+// stored value after a Stop is false (#406).
+export async function setPageScripts(on: boolean): Promise<void> {
+  await changeSession(STORAGE_KEYS.pageScripts, () => on);
 }
 
 export function setShortcut(shortcut: string): Promise<void> {

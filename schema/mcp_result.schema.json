@@ -87,7 +87,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["events", "browser", "result"],
-      "dependentRequired": { "page": ["tab_id"] },
       "properties": {
         "events": { "$ref": "#/$defs/events" },
         "browser": { "$ref": "#/$defs/browser" },
@@ -111,9 +110,24 @@
             { "$ref": "#/$defs/screenshot_result" },
             { "$ref": "messages.schema.json#/$defs/fields_wait_for" },
             { "$ref": "messages.schema.json#/$defs/fields_hand_over" },
-            { "$ref": "messages.schema.json#/$defs/fields_tab_add" }
+            { "$ref": "messages.schema.json#/$defs/fields_tab_add" },
+            { "$ref": "messages.schema.json#/$defs/fields_form_fill" },
+            { "$ref": "messages.schema.json#/$defs/fields_file_upload" },
+            { "$ref": "messages.schema.json#/$defs/fields_downloads_list" },
+            { "$ref": "messages.schema.json#/$defs/fields_clipboard" },
+            { "$ref": "messages.schema.json#/$defs/fields_console_read" },
+            { "$ref": "messages.schema.json#/$defs/fields_network_read" },
+            { "$ref": "#/$defs/fields_record_gif_mcp" },
+            { "$ref": "messages.schema.json#/$defs/fields_eval_js" }
           ]
         }
+      },
+      "if": { "type": "object", "properties": { "page": { "type": "object", "properties": { "downloads": true }, "required": ["downloads"] } }, "required": ["page"] },
+      "else": {
+        "description": "Spec 17.5 (AM6, AM29): a page needs tab_id. Only the page of downloads_list, the page with downloads, has no tab.",
+        "type": "object",
+        "properties": { "page": true, "tab_id": true },
+        "dependentRequired": { "page": ["tab_id"] }
       }
     },
     "screenshot_result": {
@@ -125,6 +139,29 @@
         "width": { "$ref": "messages.schema.json#/$defs/pixels" },
         "height": { "$ref": "messages.schema.json#/$defs/pixels" }
       }
+    },
+    "fields_record_gif_mcp": {
+      "description": "Spec 17.5 (D27, plan 7.1): the MCP result of record_gif. MCP only: for stop, the daemon gives the count of the frames and the path of the GIF file, not the images. A stop with 0 frames has no path.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["recording"],
+          "properties": {
+            "recording": { "const": true }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["frames", "skipped"],
+          "properties": {
+            "frames": { "$ref": "messages.schema.json#/$defs/count" },
+            "skipped": { "$ref": "messages.schema.json#/$defs/count" },
+            "path": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
     },
     "failure": {
       "type": "object",

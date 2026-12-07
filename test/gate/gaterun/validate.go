@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -147,6 +148,17 @@ func validateRow(r *Row) error {
 			return stepError(i, &r.Steps[i], err)
 		}
 	}
+	// The cleanup sees each source of the steps. A value that a step did not give, as
+	// the steps stopped first, is a NOTE of the live run.
+	for i := range r.Cleanup {
+		s := &r.Cleanup[i]
+		if s.Kind != kindCmd && s.Kind != kindCall && s.Kind != kindUI {
+			return cleanupError(i, s, errors.New("a cleanup step is cmd, call, or ui"))
+		}
+		if err := v.step(s); err != nil {
+			return cleanupError(i, s, err)
+		}
+	}
 	return nil
 }
 
@@ -192,9 +204,15 @@ func (v *rowCheck) file(f *FileSpec) error {
 		return errors.New("the path has a .. part")
 	}
 	if f.Mode != "" {
-		if n, err := strconv.ParseUint(f.Mode, 8, 32); err != nil || n > 0o777 {
-			return fmt.Errorf("the mode %q is no octal file mode", f.Mode)
-		}
+		return octalMode(f.Mode)
+	}
+	return nil
+}
+
+// octalMode checks the octal text of a file mode, such as "0600".
+func octalMode(text string) error {
+	if n, err := strconv.ParseUint(text, 8, 32); err != nil || n > 0o777 {
+		return fmt.Errorf("the mode %q is no octal file mode", text)
 	}
 	return nil
 }
@@ -253,6 +271,8 @@ func (v *rowCheck) newName(name string) error {
 		return fmt.Errorf("the name %q has a character that is no letter, digit, or _", name)
 	case slices.Contains(builtinNames, name):
 		return fmt.Errorf("the name %q is a built-in name", name)
+	case strings.HasPrefix(name, clientPrefix):
+		return fmt.Errorf("the name %q starts with %s, the prefix of the client ids", name, clientPrefix)
 	}
 	v.sources[name], v.saved[name] = true, true
 	return nil
@@ -307,16 +327,20 @@ func (v *rowCheck) call(c *CallStep) error {
 			return errors.New("progress needs a token, and a min that is not negative")
 		}
 		e := c.Expect
-		results := e.Has != nil || e.Lacks != nil
+		results := e.Has != nil || e.Lacks != nil || e.Contains != nil
 		switch {
 		case e.Code != "" && results:
-			return errors.New("expect has code, or has and lacks, and never both")
+			return errors.New("expect has code, or has, lacks, and contains, and never both")
 		case e.Code == "" && e.Source != "":
 			return errors.New("expect has a source with no code")
 		case e.Code == "" && !results:
 			return errors.New("expect is empty")
 		case e.Has != nil && !isObject(e.Has):
 			return errors.New("expect: has is a JSON object")
+		case e.Contains != nil:
+			if err := containsForm(e.Contains); err != nil {
+				return err
+			}
 		}
 		if c.As != "" {
 			if err := v.newAs(c.As); err != nil {
@@ -324,6 +348,7 @@ func (v *rowCheck) call(c *CallStep) error {
 			}
 			v.calls[c.As] = c
 		}
+		v.clientSource(c.Client)
 	case doCancel:
 		switch {
 		case !bare || c.Client != "":
@@ -337,9 +362,41 @@ func (v *rowCheck) call(c *CallStep) error {
 		if !bare || c.As != "" {
 			return fmt.Errorf("do %s takes only client", c.Do)
 		}
-		return v.client(c.Client)
+		if err := v.client(c.Client); err != nil {
+			return err
+		}
+		v.clientSource(c.Client)
 	default:
 		return fmt.Errorf("unknown do value %q", c.Do)
+	}
+	return nil
+}
+
+// clientSource gives $client_<key> a source: the steps after the first call step that
+// names the client (AM49). The runner sets its value when the daemon starts, but a
+// files entry or an earlier step can not name it.
+func (v *rowCheck) clientSource(key string) { v.sources[clientRef(key)] = true }
+
+// containsForm checks the expect form contains: a JSON object from a path of the
+// result to a list of one item or more. An empty list would pass on any result.
+func containsForm(raw json.RawMessage) error {
+	var paths map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &paths); err != nil || paths == nil {
+		return errors.New("expect: contains is a JSON object of lists")
+	}
+	if len(paths) == 0 {
+		return errors.New("expect: contains is empty")
+	}
+	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		var items []json.RawMessage
+		switch {
+		case path == "":
+			return errors.New("expect: contains has an empty path")
+		case !strings.HasPrefix(strings.TrimSpace(string(paths[path])), "["), json.Unmarshal(paths[path], &items) != nil:
+			return fmt.Errorf("expect: contains of %q is no JSON list", path)
+		case len(items) == 0:
+			return fmt.Errorf("expect: contains of %q is an empty list", path)
+		}
 	}
 	return nil
 }
@@ -377,6 +434,7 @@ var uiRules = map[string]fieldRule{
 	"chrome_quit":  {},
 	"chrome_start": {},
 	"ungroup":      {need: []string{"name"}},
+	"host_term":    {},
 }
 
 func (v *rowCheck) ui(u *UIStep) error {
@@ -525,7 +583,15 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if k.Path == "" {
 			return errors.New("no path")
 		}
-		return oneOf("state", k.State, "present", "absent")
+		if err := oneOf("state", k.State, "present", "absent"); err != nil {
+			return err
+		}
+		if k.Mode != "" {
+			if k.State != "present" {
+				return errors.New("mode goes only with state present")
+			}
+			return octalMode(k.Mode)
+		}
 	case ckStored:
 		k := c.Stored
 		if err := v.needTap("the check stored"); err != nil {
@@ -559,8 +625,20 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if err := oneOf("in", k.In, axScopes...); err != nil {
 			return err
 		}
-		if (k.Contains == "") == (k.Lacks == "") {
-			return errors.New("ax needs contains or lacks, and not both")
+		forms := 0
+		for _, set := range []bool{k.Contains != "", k.Lacks != "", k.Absent, len(k.Whole) > 0} {
+			if set {
+				forms++
+			}
+		}
+		switch {
+		case forms != 1:
+			return errors.New("ax needs one of contains, lacks, whole, and absent: true, and only one")
+		case k.Absent && k.In == "chrome":
+			// The first row of each read, the application, is in the scope chrome.
+			return errors.New("ax absent: true takes no in: chrome, which each read has")
+		case slices.Contains(k.Whole, ""):
+			return errors.New("whole has an empty name")
 		}
 	case ckNoText:
 		k := c.NoText
@@ -623,11 +701,48 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if len(k.Lists) == 0 {
 			return errors.New("no lists")
 		}
-		for _, key := range k.Cover {
-			if _, ok := k.Lists[key]; !ok {
-				return fmt.Errorf("cover has %q, which has no list", key)
+		// No rule ties a command of require to lists: a require that the tool can not
+		// meet must reach the live run and fail there.
+		for _, part := range []struct {
+			name string
+			keys []string
+		}{
+			{"cover", k.Cover},
+			{"enables", slices.Sorted(maps.Keys(k.Enables))},
+			{"paired", k.Paired},
+			{"require", slices.Sorted(maps.Keys(k.Require))},
+		} {
+			for _, key := range part.keys {
+				if _, ok := k.Lists[key]; !ok {
+					return fmt.Errorf("%s has %q, which has no list", part.name, key)
+				}
 			}
 		}
+		for _, key := range slices.Sorted(maps.Keys(k.Enables)) {
+			for _, cmd := range k.Enables[key] {
+				if !strings.HasSuffix(cmd, ".enable") {
+					return fmt.Errorf("enables of %q has %q, which is no .enable command", key, cmd)
+				}
+			}
+		}
+		// An empty require list would ask for nothing.
+		for _, key := range slices.Sorted(maps.Keys(k.Require)) {
+			if len(k.Require[key]) == 0 {
+				return fmt.Errorf("require of %q is an empty list", key)
+			}
+		}
+	case ckWindows:
+		k := c.Windows
+		switch {
+		case off:
+			return errors.New("a row with chrome: false has no windows check")
+		case k.Count == nil:
+			return errors.New("windows needs count")
+		}
+		if err := oneOf("in", k.In, "chrome"); err != nil {
+			return err
+		}
+		return notNegative("count", k.Count)
 	case ckImage:
 		k := c.Image
 		switch {
@@ -643,6 +758,8 @@ func (v *rowCheck) check(c *CheckStep) error {
 			return errors.New("the question has a | or a line break")
 		case strings.Contains(k.Question, "PASS") || strings.Contains(k.Question, "FAIL"):
 			return errors.New("the question has a result word")
+		case k.In != "" && k.In != "window" && k.In != "chrome":
+			return fmt.Errorf("image takes no in, or in: \"window\" or \"chrome\", not %q", k.In)
 		}
 		v.images[k.Name] = true
 	}

@@ -1,0 +1,1 @@
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "script_off", "message": "Page scripts are off.", "fix": "The person can turn on Page scripts in the LBA side panel.", "source": "user"}}

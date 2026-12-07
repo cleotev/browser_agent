@@ -252,6 +252,114 @@ test("R21 Enter with no target, Enter with a ref, key a with a point, and a type
   }
 });
 
+// #419: the paste chord asks in its handler after the aim, with ask_each and clipboard_read in one
+// ask, so the pipeline asks nothing for it (hasHandlerStep).
+test("R21 a paste chord on a tab in the mode asks one time in its handler with ask_each and clipboard_read, the part <tab>:paste, and the name of its ref, before any DOM.focus or key event, and after the allow it sends the key with no second prompt", async (t) => {
+  const env = await bootMode(t);
+  await setTabMode(env);
+  const paste = { action: "key", key: "v", modifiers: ["Meta"], ref: "e3" };
+
+  const prompt = askEach(await act(env, paste), ["ask_each", "clipboard_read"]);
+
+  assert.deepEqual(records(env).map(({ key, show }) => ({ key, show })), [
+    { key: `protected:${TAB}:paste`, show: { action: "key", key: "Meta+V", name: "Email", ask_each_reason: "injection" } },
+  ]);
+  assert.deepEqual(sentOf(env, "DOM.focus"), [], "no focus before the answer");
+  assert.deepEqual(sentOf(env, KEY), [], "no key event before the answer");
+
+  await answer(env, prompt.id, "allow");
+  const ran = await act(env, paste);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error ?? ran.prompt));
+  assert.deepEqual(ran.grant, { ...ASK_EACH, rules: ["ask_each", "clipboard_read"] });
+  assert.deepEqual(sentOf(env, KEY).map(({ params }: any) => params.type), ["keyDown", "keyUp"], "one key press");
+  assert.deepEqual(records(env), [], "no second prompt");
+});
+
+// --- form_fill (#403; spec 17.5, Rules for each P1 tool, item 2; AM22, AM41): the step
+// `protected` asks ask_each one time for the whole fill, before its first field, with no name.
+
+// A form_fill as the daemon sends it: `fields` with the index of each field, and `form_fill`, the
+// input of the client with no secret.
+function fillArgs(fields: { ref: string; value?: string; field?: string; secret?: object }[]) {
+  return {
+    tab_id: TAB,
+    quiet_ms: 0,
+    fields: fields.map((field, index) => ({ index, ...field })),
+    form_fill: fields.map(({ ref, value }) => ({ ref, ...(value === undefined ? {} : { value }) })),
+  };
+}
+
+const formFill = (env: Env, fields: Parameters<typeof fillArgs>[0]) => call(env, `fill-${++sent}`, "form_fill", fillArgs(fields));
+
+test("AM22 a form_fill on a tab in the mode asks one time with ask_each before any Input command; after Allow the field is filled with no second prompt; after Decline it returns protected_action_declined and no Input command goes out", async (t) => {
+  const env = await bootMode(t);
+  await setTabMode(env);
+  const fields = [{ ref: "e3", value: "ada@example.com" }];
+  const commands = commandCount(env);
+
+  const prompt = askEach(await formFill(env, fields));
+  assert.equal(commandCount(env), commands, "the ask comes before any CDP command");
+  assert.equal(records(env).length, 1);
+  assert.deepEqual(records(env)[0].show, { action: "form_fill", ask_each_reason: "injection" });
+  const window = await openPromptPage(env);
+  assert.ok(textsOf(window.doc.body).includes(`hermes wants to form_fill on ${HOST}.`), "the prompt names the action and no field");
+
+  const typed = inputs(env);
+  await answer(env, prompt.id, "allow");
+  const ran = await formFill(env, fields);
+  assert.equal(ran.ok, true, JSON.stringify(ran.error ?? ran.prompt));
+  assert.deepEqual(ran.result.result.fields, [{ index: 0, ref: "e3", ok: true }]);
+  assert.deepEqual(ran.grant, ASK_EACH);
+  assert.deepEqual(records(env), [], "no second prompt");
+  assert.ok(inputs(env) > typed, "the keys went out after the allow");
+  assert.ok(sentOf(env, "DOM.focus").some(({ params }: any) => params.backendNodeId === 14), "the field Email got the focus");
+
+  const before = inputs(env);
+  const again = askEach(await formFill(env, fields));
+  await answer(env, again.id, "decline");
+  assert.deepEqual((await formFill(env, fields)).error, PROTECTED_DECLINED);
+  assert.equal(inputs(env), before, "no Input command after the decline");
+});
+
+test("AM22 a form_fill on a tab with no mode opens no protected prompt", async (t) => {
+  const env = await bootMode(t);
+
+  const ran = await formFill(env, [{ ref: "e3", value: "ada@example.com" }]);
+
+  assert.equal(ran.ok, true, JSON.stringify(ran.error ?? ran.prompt));
+  assert.deepEqual(ran.result.result.fields, [{ index: 0, ref: "e3", ok: true }]);
+  assert.equal("grant" in ran, false);
+  assert.deepEqual(records(env), []);
+});
+
+test("AM22 AM41 the secret_site step of a form_fill asks ask_each once with the action form_fill and no name, and the form_fill request runs on its grant", async (t) => {
+  const env = await bootMode(t);
+  await setTabMode(env);
+  const args = fillArgs([{ ref: "e3", field: "Username", secret: { site: HOST, value: "LBA-USER-7" } }]);
+  const step = async () => {
+    const id = `step-${++sent}`;
+    env.port.deliver(request(id, "secret_site", { tab_id: TAB, ref: "e3", form_fill: args.form_fill }, { client: CLIENT, inner: true }));
+    await flush();
+    return answerOf(env, id);
+  };
+
+  const prompt = askEach(await step());
+  assert.deepEqual(records(env)[0].show, { action: "form_fill", ask_each_reason: "injection" }, "no name, also with the ref of the step");
+  const typed = inputs(env);
+  await answer(env, prompt.id, "allow");
+
+  const read = await step();
+  assert.equal(read.ok, true, JSON.stringify(read.error ?? read.prompt));
+  assert.equal("grant" in read, false, "secret_site reads the grant and does not use it");
+  const filled = await call(env, `fill-${++sent}`, "form_fill", args);
+  assert.equal(filled.ok, true, JSON.stringify(filled.error ?? filled.prompt));
+  assert.deepEqual(filled.result.result.fields, [{ index: 0, ref: "e3", ok: true }]);
+  assert.deepEqual(filled.grant, ASK_EACH);
+  assert.deepEqual(records(env), [], "one prompt for the steps and the request");
+  assert.ok(inputs(env) > typed, "the secret went out after the allow");
+});
+
 test("a click on a tab on a site of a category asks ask_each in the protected step of the click, with the source of the list item and the reason of the category, and with no stored mode and no alert", async (t) => {
   const env = await bootMode(t);
   await sayLists(env, { category_sites: [{ category: "financial", site: HOST, source: "organization" }] });

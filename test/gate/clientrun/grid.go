@@ -75,6 +75,8 @@ type listFile struct {
 	Faults  []fault     `json:"faults"`
 	// RealProfile marks a grid of --real-profile (#368), so a resume takes the same kind.
 	RealProfile bool `json:"real_profile,omitempty"`
+	// DevTools marks a grid of --dev-tools (#423), so a resume lists the tools as the grid did.
+	DevTools bool `json:"dev_tools,omitempty"`
 }
 
 // runner is one call of clientrun.
@@ -395,6 +397,10 @@ func (r *runner) readResume() int {
 		r.printf("FAIL resume: %s has real_profile %v, and the call has --real-profile %v", path, list.RealProfile, r.o.real)
 		return exitUsage
 	}
+	if list.DevTools != r.o.devTools {
+		r.printf("FAIL resume: %s has dev_tools %v, and the call has --dev-tools %v", path, list.DevTools, r.o.devTools)
+		return exitUsage
+	}
 	r.o.out, r.o.test = out, list.Test
 	r.o.cell, r.o.task, r.o.mode, r.o.runs = list.Filter.Cell, list.Filter.Task, list.Filter.Mode, list.Filter.Runs
 	r.list, r.listPath = list, path
@@ -464,8 +470,8 @@ func (r *runner) live(plan []*planned) int {
 	m3 := filepath.Join(outFolder(r.o), "m3")
 	if r.o.verb == "grid" && r.list == nil {
 		r.list = &listFile{Test: r.o.test, Started: stamp(time.Now()), Commit: gitHead(r.repo), RealProfile: r.o.real,
-			Filter: listFilter{Cell: r.o.cell, Task: r.o.task, Mode: r.o.mode, Runs: r.o.runs},
-			Rows:   []rowResult{}, Faults: []fault{}}
+			DevTools: r.o.devTools, Filter: listFilter{Cell: r.o.cell, Task: r.o.task, Mode: r.o.mode, Runs: r.o.runs},
+			Rows: []rowResult{}, Faults: []fault{}}
 		for _, p := range plan {
 			r.list.Runs = append(r.list.Runs, p.entry)
 		}
