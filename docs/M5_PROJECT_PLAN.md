@@ -2,9 +2,9 @@
 
 Status: Approved (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The person approved the sign-off page v1 (https://claude.ai/artifact/Q668tjgfsp8A5i6EnGs1TF) with the merge policy `auto` and the recommendations of its questions Q1 to Q5, and the approval comment is on #516. M4 is not done, so the board starts only after gate step START.
 
-Amended on 2026-12-06: the person waived the store submittal (ruling P9) and approved the amendments AM65 to AM76 of section 14. The sign-off page v1 does not cover the amended plan, so the board starts only after the person approves the sign-off page v2.
+Amended on 2026-12-06: the person waived the store submittal (ruling P9) and approved the amendments AM65 to AM76 of section 14. The sign-off page v1 does not cover the amended plan. The person approved the sign-off page v2 (https://claude.ai/artifact/5Sg7Q8yPiefDHfSCaXd4i1) on 2026-12-07, with the merge policy `auto` and the recommendations of its questions Q1 to Q5 (the rulings W1 to W10 of section 14.6 stay as they are), and the second approval comment is on #516. M4 is not in `main`, so the board starts only after gate step START.
 
-PLAN_STAGE: 7 (correction of 2026-12-06, section 14: the person approved the amendments; the issues and the epic change, Checks 6, 7, and 11 run, and the sign-off page v2 goes to the person; then gate step START and `/project-orc 15 --merge-rollup` with the base `m5`)
+PLAN_STAGE: done (the correction of 2026-12-06, section 14, is filed, checked, and approved with the sign-off page v2 on 2026-12-07; the next steps are gate step START and then `/project-orc 15 --merge-rollup` with the base `m5`)
 
 Board: [P15: LBA M5 packaging (#15)](https://github.com/users/cleotev/projects/15), made on 2026-11-30. Slug: `P15-lba-m5`.
 
@@ -711,7 +711,7 @@ The epic is #516. The board P15 has the epic and the 37 issues, each a sub-issue
 
 ## 14. The store waiver (2026-12-06)
 
-Status of this section: approved on 2026-12-06. The person gave the ruling P9 and then answered "yes" to the amendments AM65 to AM76 as drafted, with the four choices of the planner that the question named: the texts of AM68, the rows of AM71, UC19 as in AM69, and the license line of AM74. The same "yes" lets the planner change the filed issues and the epic. Checks 6, 7, and 11 then run on the changed filed state, and the sign-off page v2 goes to the person.
+Status of this section: approved on 2026-12-06. The person gave the ruling P9 and then answered "yes" to the amendments AM65 to AM76 as drafted, with the four choices of the planner that the question named: the texts of AM68, the rows of AM71, UC19 as in AM69, and the license line of AM74. The same "yes" lets the planner change the filed issues and the epic. Checks 6, 7, and 11 then run on the changed filed state, and the sign-off page v2 goes to the person. The person approved the sign-off page v2 on 2026-12-07 with the answer "yes" to the recommendations of its questions Q1 to Q5.
 
 The first text of each decision, of each amendment, and of each table of sections 2 to 13 stays as it is. Read each one with this section. Where this section and an earlier text differ, this section holds.
 
