@@ -699,23 +699,19 @@ func PeekHello(raw []byte) (HelloVersions, bool) {
 // integer number.
 func PeekV(raw []byte) (int, bool) {
 	var p struct {
-		V json.RawMessage `json:"v"`
+		V *int `json:"v"`
 	}
-	if err := json.Unmarshal(raw, &p); err != nil {
+	if json.Unmarshal(raw, &p) != nil || p.V == nil {
 		return 0, false
 	}
-	var v *int
-	if err := json.Unmarshal(p.V, &v); err != nil || v == nil {
-		return 0, false
-	}
-	return *v, true
+	return *p.V, true
 }
 
 // peek decodes one raw value by itself. An absent value, a null, or a value of
 // another JSON type gives the zero value.
 func peek[T any](raw json.RawMessage) T {
 	var v T
-	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
+	if json.Unmarshal(raw, &v) != nil {
 		var zero T
 		return zero
 	}

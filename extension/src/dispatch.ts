@@ -205,9 +205,7 @@ const helloHooks: HelloHook[] = [];
 const updateHooks: ClientUpdateHook[] = [];
 const observers: CallObserver[] = [];
 
-// A hello version belongs to a link, and the daemon sends hello on every link. The
-// release is the lba_version of the hello, "" for a build of protocol 4 or less
-// (spec 17.6, S3 and E9).
+// A hello version belongs to a link, and the daemon sends hello on every link.
 const helloVersions = new Map<string, { protocol: number; release: string }>();
 const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
@@ -441,8 +439,8 @@ function daemonVersion(frame: Record<string, unknown>, client: string): number {
   return v === PROTOCOL_VERSION ? (helloVersions.get(client)?.protocol ?? v) : v;
 }
 
-// The release version that the daemon of this client sent in its hello, "" when it
-// sent none (spec 17.6, S3).
+// The lba_version of the last daemon hello of this client: "" with no hello, or with
+// none or no string in it, as from a build of protocol 4 or less (spec 17.6, S3 and E9).
 export function daemonRelease(client: string): string {
   return helloVersions.get(client)?.release ?? "";
 }

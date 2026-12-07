@@ -11,14 +11,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/transport"
 )
 
-// readLoop handles messages until the link ends. A line that does not decode is
-// skipped, because the next line can still be good. It never logs a line, because
-// a line can hold page text.
+// readLoop handles messages until the link ends. A line that does not decode does
+// not end the link, because the next line can still be good. It never logs a line,
+// because a line can hold page text.
 //
-// The forward rule (spec 17.6, S3; AM13, AM40): the versions of a hello are read
-// before the full decode. A hello of another version that does not decode still
-// marks and greets the link. Another line that does not decode marks the link when
-// its v is another version, and it is a bad line otherwise.
+// The forward rule (spec 17.6, S3; AM13, AM40): a later build can add a field or
+// change its type, and its line must still give protocol_mismatch, not a bad line.
+// So the versions of a hello are read before the full decode, and v of another line
+// that does not decode is read after it.
 func (d *Daemon) readLoop(l *link) {
 	defer d.closeLink(l)
 	for {
@@ -40,7 +40,7 @@ func (d *Daemon) readLoop(l *link) {
 		case err == nil:
 			d.inbound(l, e)
 		case skew:
-			d.onUnreadHello(l, h)
+			d.inbound(l, versionsOnly(h))
 		default:
 			if v, ok := proto.PeekV(raw); ok && v != proto.ProtocolVersion {
 				d.markMismatch(l, *versionError(proto.FromExtension, v))
@@ -163,19 +163,16 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	d.spawn(func() { d.greet(l) })
 }
 
-// onUnreadHello is onHostHello or onExtensionHello for a hello of another version
-// that did not decode. readLoop put the mark already, from the versions of h. The
-// browser_id is not read, so the table learns the browser from the inner status.
-func (d *Daemon) onUnreadHello(l *link, h proto.HelloVersions) {
-	d.mu.Lock()
-	switch {
-	case h.From == proto.FromHost:
-		l.hostHello = true
-	case h.From == proto.FromExtension && h.Extension != "":
-		l.extVersion = h.Extension
+// versionsOnly is the hello of h for the hello handlers, for a hello of another
+// version that did not decode. It holds only what PeekHello read. The browser_id is
+// not read, so the table learns the browser from the inner status.
+func versionsOnly(h proto.HelloVersions) proto.Envelope {
+	e := proto.Envelope{V: h.Protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: h.From, ProtocolVersion: h.Protocol, LBAVersion: h.LBA}
+	if h.Extension != "" {
+		e.ExtensionVersion = &h.Extension
 	}
-	d.mu.Unlock()
-	d.spawn(func() { d.greet(l) })
+	return e
 }
 
 // checkVersion marks l if the hello e has another version.

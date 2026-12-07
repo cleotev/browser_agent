@@ -179,15 +179,15 @@ func TestPingResponseMismatchMarks(t *testing.T) {
 }
 
 // TestForwardRule is the forward rule (spec 17.6, S3; AM13, AM40): a hello of
-// another version that does not decode still marks and greets the link, and so
-// does another line of another version, with no bad line in the log.
+// another version that does not decode still marks and greets the link, another
+// line of another version still marks it, and neither is a bad line in the log.
 func TestForwardRule(t *testing.T) {
 	write := func(t *testing.T, f *fakeHost, line string) {
 		t.Helper()
 		if _, err := proto.Decode([]byte(line)); err == nil {
 			t.Fatalf("the line decodes, so it does not test the rule: %s", line)
 		}
-		if _, err := f.c.Write([]byte(line + "\n")); err != nil {
+		if err := proto.WriteLine(f.c, []byte(line)); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 	}

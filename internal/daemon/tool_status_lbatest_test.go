@@ -47,18 +47,19 @@ func TestBrowserStatusFields(t *testing.T) {
 	block := callStatus(t, cs, f, id)
 	wantHeader(t, block)
 	result := block["result"].(map[string]any)
-	for _, key := range slices.Concat([]string{"paired", "protocol_version", "extension_version", "lba_version", "host_version", "group", "permissions"}, policyKeys) {
+	keys := slices.Concat([]string{"paired", "protocol_version", "extension_version", "lba_version", "host_version", "group", "permissions"}, policyKeys)
+	for _, key := range keys {
 		if _, ok := result[key]; !ok {
 			t.Errorf("result has no %s: %v", key, result)
 		}
 	}
-	if len(result) != 13 {
-		t.Errorf("result = %v, want thirteen keys", result)
+	if len(result) != len(keys) {
+		t.Errorf("result = %v, want only the keys %v", result, keys)
 	}
 	if result["lba_version"] != version.Release {
 		t.Errorf("lba_version = %v, want %s", result["lba_version"], version.Release)
 	}
-	if got, ok := result["host_version"]; !ok || got != nil {
+	if got := result["host_version"]; got != nil {
 		t.Errorf("host_version = %v, want null", got)
 	}
 	if got := policyOf(t, block); got != noPolicy {

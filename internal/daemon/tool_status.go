@@ -14,8 +14,7 @@ import (
 )
 
 // permissionsSite is the only value of the permissions key: the site permission
-// check of the extension decides each page call (D76, spec 17.4). The value has no
-// milestone name (spec 17.6, S4).
+// check of the extension decides each page call (D76; spec 17.4 and 17.6, S4).
 const permissionsSite = "site permissions"
 
 // groupItem is the agent tabs of a client in one window.
