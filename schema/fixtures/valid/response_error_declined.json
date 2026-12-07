@@ -1,1 +1,1 @@
-{"v": 3, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "declined", "message": "The user picked no tab.", "fix": "Ask the user before you call `tab_add` again.", "source": "user"}}
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "declined", "message": "The user picked no tab.", "fix": "Ask the user before you call `tab_add` again.", "source": "user"}}

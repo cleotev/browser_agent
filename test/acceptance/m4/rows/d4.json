@@ -1,0 +1,30 @@
+[
+  {"id": "D4-late", "step": "g1", "uc": ["UC34"], "proves": [], "tags": [],
+   "title": "A sign that renders 4 s after the load gets no event at the tab_open and captcha_detected in the next read_page, with the alert in the open panel and user_has_control on a click; a second read gives no event, and after Done user_done, no event on the same sign, and the click lands (#468)",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m4/captcha-late.html"}, "as": "open", "events": [], "expect": {"has": {"page": {"url": "$base/m4/captcha-late.html", "title": "LBA m4 captcha-late"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "check", "what": "report", "match": {"page": "captcha-late", "ev": "widget"}, "count": 0},
+     {"kind": "wait", "for": "report", "match": {"page": "captcha-late", "ev": "widget"}, "timeout": "15s"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_late", "events": ["captcha_detected"], "expect": {"has": {"page": {"title": "LBA m4 captcha-late", "items": [{"role": "button", "name": "Add one"}, {"role": "checkbox", "name": "I'm not a robot"}]}}}},
+     {"kind": "save", "name": "add", "from": "read_late", "path": "page.items.0.ref"},
+     {"kind": "wait", "for": "text", "in": "panel", "contains": "A CAPTCHA appeared on 127.0.0.1:$port. Solve it in the tab, then click Done.", "timeout": "10s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "A CAPTCHA appeared on 127.0.0.1:$port. Solve it in the tab, then click Done."},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_user", "events": [], "expect": {"has": {"page": {"title": "LBA m4 captcha-late"}}}},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$add"}, "as": "click", "expect": {"code": "user_has_control", "source": "builtin"}},
+     {"kind": "wait", "for": "ms", "ms": 1000},
+     {"kind": "check", "what": "report", "match": {"page": "captcha-late", "ev": "click"}, "count": 0},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Done"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Done", "gone": true, "timeout": "10s"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_back", "events": ["user_done"], "expect": {"has": {"page": {"title": "LBA m4 captcha-late", "items": [{"role": "button", "name": "Add one"}, {"role": "checkbox", "name": "I'm not a robot"}]}}}},
+     {"kind": "save", "name": "add_back", "from": "read_back", "path": "page.items.0.ref"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_again", "events": [], "expect": {"has": {"page": {"title": "LBA m4 captcha-late"}}}},
+     {"kind": "call", "client": "a", "tool": "act", "args": {"tab_id": "$tab_id", "action": "click", "ref": "$add_back"}, "as": "click_back", "events": [], "expect": {"has": {"result": {"ok": true}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "captcha-late", "ev": "click", "id": "add"}, "timeout": "10s"},
+     {"kind": "check", "what": "report", "match": {"page": "captcha-late", "ev": "click", "id": "add", "v": "1", "trusted": "true"}, "count": 1},
+     {"kind": "check", "what": "report", "match": {"page": "captcha-late", "ev": "click"}, "count": 1}
+   ]}
+]

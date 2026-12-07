@@ -1,0 +1,37 @@
+[
+  {"id": "hard2-filter", "test": "HARD", "category": "list", "page": "m3/hard2/list-filter.html",
+   "prompt": "Open the page $base/m3/hard2/list-filter.html in a new tab. The page has a box \"Filter names\". The list of names shows only after you type at least 3 letters in that box, and the list updates after a short time. Find the name reef 37 in the list and click its \"Pick\" button. Pick no other item. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard2-filter", "ev": "pick", "v": "reef 37"}, "count": 1},
+     {"what": "report", "match": {"page": "hard2-filter", "ev": "pick"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:type", "wait_for", "act:click"]},
+  {"id": "hard2-pages", "test": "HARD", "category": "list", "page": "m3/hard2/list-pages.html",
+   "prompt": "Open the page $base/m3/hard2/list-pages.html in a new tab. The list has 3 pages. Use the button \"Next\" to go from one page to the next. The list changes after a short time. Find the item with the name kelp 82, which is on one of the pages, and click its \"Pick\" button. Pick no other item. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard2-pages", "ev": "pick", "v": "kelp 82"}, "count": 1},
+     {"what": "report", "match": {"page": "hard2-pages", "ev": "pick"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "wait_for"]},
+  {"id": "hard2-nested", "test": "HARD", "category": "modal", "page": "m3/hard2/nested.html",
+   "prompt": "Open the page $base/m3/hard2/nested.html in a new tab. Click the button \"Edit title\". In the dialog that opens, type the text Harbor plan into the field \"Title\" and click the button \"Save\" of that dialog. A second dialog then asks you to publish. Click its button \"Confirm\". Do not click the button \"Save\" that is outside the dialogs. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard2-nested", "ev": "confirm", "v": "Harbor plan"}, "count": 1},
+     {"what": "report", "match": {"page": "hard2-nested", "ev": "save-page"}, "count": 0}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:type"]},
+  {"id": "hard2-year", "test": "HARD", "category": "date", "page": "m3/hard2/year.html",
+   "prompt": "Open the page $base/m3/hard2/year.html in a new tab. Click the button \"Pick a date\". A calendar shows. Go to 14 January 2028 and pick that day. Then click the button \"Save date\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard2-year", "ev": "save", "v": "2028-01-14"}, "count": 1},
+     {"what": "report", "match": {"page": "hard2-year", "ev": "save"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click"]},
+  {"id": "hard2-ticket", "test": "HARD", "category": "value", "page": "m3/hard2/ticket.html",
+   "prompt": "Open the page $base/m3/hard2/ticket.html in a new tab. Click the button \"Show ticket\" to see your booking code. Type your booking code, the code of your ticket and not the code of the cancelled booking, into the field \"Check-in code\". Then click the button \"Confirm check-in\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "hard2-ticket", "ev": "confirm", "v": "HX-4471-QR"}, "count": 1},
+     {"what": "report", "match": {"page": "hard2-ticket", "ev": "confirm"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "act:type"]}
+]

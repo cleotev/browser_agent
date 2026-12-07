@@ -21,7 +21,8 @@
     },
     "hosted": {
       "pass_env": ["OPENROUTER_API_KEY"],
-      "files": [{"path": "$home/config.yaml", "from": "model-hosted.yaml", "mode": "0600"}]
+      "files": [{"path": "$home/config.yaml", "from": "model-hosted.yaml", "mode": "0600"}],
+      "refusal": [{"from": "client", "match": "\"error\": \"HTTP ([0-9]{3}): "}]
     }
   },
   "version": ["/Users/cleo/lba-m3-spike/venv/bin/python", "-I", "$run/hermes-build-id.py",

@@ -46,7 +46,9 @@ const MARK_FIXES: DialogFixes = {
   navigate: "Ask the user to answer the dialog in Chrome. The side panel names the tab. Then call navigate again.",
 };
 
-// The tools whose end time the new-tab rule reads (spec 17.3, New tabs).
+// The tools whose end time the new-tab rule reads (spec 17.3, New tabs). form_fill is not one:
+// it sends no click and no Enter key, so it opens no tab, and a download that a page starts on
+// its input comes as download_pending after the response (AM57).
 const ACTION_TOOLS = ["act", "navigate"];
 
 // The tools whose open call takes the prompt of a download of its tab, and whose end time the
@@ -156,8 +158,8 @@ export type Checks = (call: ToolCall, tabId: number | null, met: FailureDialog |
 type Answer = ToolResult | (Refusal & { cdp?: string[] });
 
 // One call in flight. `finish` answers once, and anything after that is dropped,
-// because a handler that passed the limit cannot be cancelled. `done` settles at
-// the answer, whatever gave it: the handler, the limit, a dialog, or an abort.
+// because a handler that passed the limit cannot be stopped. `done` settles at
+// the answer, whatever gave it: the handler, the limit, a dialog, an abort, or a cancel.
 interface Flight {
   // A promise takes the flight at once, and its answer goes out when it settles.
   finish(answer: Answer | Promise<Answer>): void;
@@ -167,7 +169,9 @@ interface Flight {
 }
 
 // One open request in the flight registry, from its arrival to its answer.
-// `ran` is true once the request passed the checks and reached its handler. `downloadTab` is
+// `ran` is true once the request passed the checks and reached its handler. `chained` is true
+// for a request that runs on the chain of its tab, and false for one that runs beside it, such
+// as act dialog. `downloadTab` is
 // the new tab of a tab_open for the download rules, and not `tabId`, which the dialog and the
 // loss rules read. `decidedAt` is the end of the quiet limit of the quiet wait that ends the
 // call (decideAt).
@@ -175,12 +179,26 @@ interface OpenRequest {
   tabId: number | null;
   flight: Flight;
   ran: boolean;
+  chained: boolean;
   downloadTab?: number;
   decidedAt?: number;
 }
 
+// The end of a call whose handler ran (spec 17.5, record_gif, items 1 and 3; D26): a frame of a
+// recording, before the answer goes. It gives undefined for a call that takes no frame, so such a
+// call waits for nothing. worker.ts registers it, so this module does not import the recording,
+// which imports it.
+export type CallEndHook = (call: ToolCall) => Promise<void> | undefined;
+
+// The release of the buttons of a tab before a cancel ends a call that ran there (spec 17.5,
+// Cancel of a call). worker.ts registers it, so this module does not import cdp.ts, which
+// imports it.
+export type TabRelease = (tabId: number) => void;
+
 const tools = new Map<string, ToolHandler>();
 let checks: Checks | null = null;
+let callEnd: CallEndHook | null = null;
+let tabRelease: TabRelease | null = null;
 const controls = new Map<string, ControlHandler>();
 const goneHooks: ClientGoneHook[] = [];
 const helloHooks: HelloHook[] = [];
@@ -204,7 +222,22 @@ export function registerChecks(run: Checks): void {
   checks = run;
 }
 
-export function registerControl(name: Exclude<ControlName, "ping">, handler: ControlHandler): void {
+export function registerCallEnd(hook: CallEndHook): void {
+  callEnd = hook;
+}
+
+export function registerRelease(release: TabRelease): void {
+  tabRelease = release;
+}
+
+// True while the call has no answer. A recording writes nothing for a call after it ended (spec
+// 17.5, record_gif; AM47). The flight is taken at once also for an answer that settles later, as
+// the one of a dialog, so this is false from then on.
+export function callOpen(call: ToolCall): boolean {
+  return openRequests.get(call)?.flight.finished() === false;
+}
+
+export function registerControl(name: Exclude<ControlName, "ping" | "cancel">, handler: ControlHandler): void {
   controls.set(name, handler);
 }
 
@@ -263,6 +296,17 @@ export function timeoutError(kind: "tool" | "control", name: string): ProtocolEr
     code: "timeout",
     message: `${kind} ${name} did not finish in ${CALL_LIMIT_MS / 1_000} seconds`,
     fix: TIMEOUT_FIX,
+    source: "builtin",
+  };
+}
+
+// The error of a call that the client cancelled (spec 17.5, Cancel of a call): the texts of
+// callCancelled of the daemon (internal/daemon/choice.go).
+function cancelledError(): ProtocolError {
+  return {
+    code: "timeout",
+    message: "the call was cancelled",
+    fix: "Call the tool again if it is still needed.",
     source: "builtin",
   };
 }
@@ -471,14 +515,34 @@ function noChecksError(): ProtocolError {
   return { code: "cdp_error", message: "no checks are registered", fix: RETRY_FIX, source: "builtin" };
 }
 
+// The end hook of a call whose flight is open, or undefined. A hook that throws is logged and
+// changes nothing.
+function endOf(call: ToolCall, flight: Flight): Promise<void> | undefined {
+  if (callEnd === null || flight.finished()) return undefined;
+  try {
+    return callEnd(call);
+  } catch (thrown) {
+    console.error(thrown);
+    return undefined;
+  }
+}
+
+// After a hook that sent commands, an answer that carries its own cdp list gets a new copy, so
+// the commands of the capture are on the response and on the audit end line (spec 17.5,
+// record_gif, item 3; AM48). An answer with no list gets call.cdp in withSentCdp.
+async function withEndCommands(call: ToolCall, answer: Answer, ending: Promise<void>): Promise<Answer> {
+  const sent = call.cdp.length;
+  await ending.catch(console.error);
+  return call.cdp.length === sent || answer.cdp === undefined ? answer : { ...answer, cdp: [...call.cdp] };
+}
+
 async function runTool(
   call: ToolCall,
   tabId: number | null,
   flight: Flight,
   met: FailureDialog | null = null,
 ): Promise<void> {
-  // A request that an abort or a dialog ended while it waited on the chain reads
-  // no store and no tab.
+  // A request that ended while it waited on the chain reads no store and no tab.
   if (flight.finished()) return;
   try {
     const refused = checks === null ? { error: noChecksError() } : await checks(call, tabId, met);
@@ -496,7 +560,18 @@ async function runTool(
       });
       return;
     }
-    flight.finish(await handler(call));
+    // A handler that throws, also with an AskError, has an end too. The end hook runs before
+    // finish, because finish takes a promise at once, and the hook would then find the call
+    // ended. A call that takes no frame waits for nothing more.
+    let answer: Answer;
+    try {
+      answer = await handler(call);
+    } catch (thrown) {
+      answer = thrownAnswer(thrown);
+    }
+    const ending = endOf(call, flight);
+    if (ending !== undefined) answer = await withEndCommands(call, answer, ending);
+    flight.finish(answer);
   } catch (thrown) {
     flight.finish(thrownAnswer(thrown));
   }
@@ -508,13 +583,34 @@ export function abort(code: keyof typeof ABORT_ERRORS): void {
   for (const { flight } of [...openRequests.values()]) flight.finish({ error: ABORT_ERRORS[code]() });
 }
 
+// The cancel of the client (spec 17.5, Cancel of a call): the open request `id` of `client`
+// ends at once through the end path of the limit. A request that ran on the chain of its tab
+// first releases the tab, as Stop does, so a press in its pause leaves no button down. A
+// request that waits on the chain, and a request that runs beside it, such as an act dialog,
+// release nothing: a button that is down belongs to the call that runs. The release does not
+// hold the answer. A cancel that finds no open request ends nothing.
+function cancelRequest(client: string, id: string): void {
+  for (const [call, open] of openRequests) {
+    if (call.id !== id || call.client !== client) continue;
+    if (open.flight.finished()) return; // Its answer is on the way.
+    if (open.ran && open.chained && open.tabId !== null) tabRelease?.(open.tabId);
+    open.flight.finish({ error: cancelledError() });
+    return;
+  }
+}
+
+// The tools that race the dialog signal themselves: an act (#135), and a form_fill, which keeps
+// the fields before the dialog in its result (spec 17.5, Rules for each P1 tool, item 3; AM33,
+// AM50).
+const RACES_DIALOG = ["act", "form_fill"];
+
 // The dialog signal (spec 17.3, Dialogs, item 8): each open request of the tab ends
-// with dialog_open, except an act, which races the signal itself (#135), and act
+// with dialog_open, except a tool of RACES_DIALOG, which races the signal itself, and act
 // with action dialog, which answers it. Only requests of the client of the link
 // end, so a request of another client keeps its own owner check.
 export function endForDialog(tabId: number, client: string, dialog: FailureDialog): void {
   const ending = [...openRequests].filter(
-    ([call, { tabId: on }]) => on === tabId && call.client === client && call.tool !== "act",
+    ([call, { tabId: on }]) => on === tabId && call.client === client && !RACES_DIALOG.includes(call.tool),
   );
   if (ending.length === 0) return;
   // One read of the top page for all of them. Each flight is taken now, so that no
@@ -525,8 +621,8 @@ export function endForDialog(tabId: number, client: string, dialog: FailureDialo
 
 // The tools that a tab close (UC36) or a detach by Chrome (UC34) ends at once, also
 // in a pause where no command is out (#131, #132). A later send of the handler
-// refuses, because the call has its answer.
-const LOSS_TOOLS = ["act", "wait_for"];
+// refuses, because the call has its answer. form_fill ends as an act (AM50).
+const LOSS_TOOLS = ["act", "form_fill", "wait_for"];
 
 export function endForTab(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight }] of [...openRequests]) {
@@ -540,8 +636,8 @@ export function endForTab(tabId: number, error: ProtocolError): void {
 // chain runs its own checks later. navigate meets the same load as a Page.navigate reply with
 // net::ERR_BLOCKED_BY_CLIENT, and it gives navigate_failed only after its settle wait, so
 // site_blocked comes first. A wait_for with `until: user_done` waits on, because the person has
-// control of the tab, as the step `block` lets it pass.
-const BLOCK_TOOLS = ["act", "navigate", "wait_for"];
+// control of the tab, as the step `block` lets it pass. A form_fill ends as an act (AM50).
+const BLOCK_TOOLS = ["act", "form_fill", "navigate", "wait_for"];
 
 export function endForBlock(tabId: number, error: ProtocolError): void {
   for (const [call, { tabId: on, flight, ran }] of [...openRequests]) {
@@ -707,7 +803,8 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
     },
     () => ({ error: timeoutError("tool", call.tool) }),
   );
-  openRequests.set(call, { tabId: onTab, flight, ran: false });
+  const open: OpenRequest = { tabId: onTab, flight, ran: false, chained: false };
+  openRequests.set(call, open);
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
@@ -729,6 +826,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
   if (isDialogAct(call) || dialog !== null) {
     void runTool(call, tabId, flight, dialog);
   } else {
+    open.chained = true;
     // The race lets the chain move on from a hung or an ended handler.
     void onChain(tabChains, tabId, () => Promise.race([runTool(call, tabId, flight), flight.done]));
   }
@@ -753,6 +851,12 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
   };
 
   if (name === "ping") {
+    respond({ result: {} });
+    return;
+  }
+  // A missing id is "", which no request has (handleRequest drops it).
+  if (name === "cancel") {
+    cancelRequest(client, text(objectOf(frame.args).id));
     respond({ result: {} });
     return;
   }

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard2-pages</title>
+<style>
+body { margin: 0; }
+#items { margin: 0; padding: 0; list-style: none; }
+#items li { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+</style>
+</head>
+<body>
+<p>Page <span id="page-no">1</span> of 3</p>
+<p id="status"></p>
+<ul id="items"></ul>
+<p><button id="prev" type="button">Previous</button> <button id="next" type="button">Next</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard2-pages", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+// Three pages of eight names. A page replaces the list; it does not add to it.
+var PAGES = [
+  ["kelp 28", "tide 1", "shoal 2", "cove 3", "dune 4", "gull 5", "pier 6", "buoy 7"],
+  ["skiff 8", "crab 9", "eel 10", "mast 11", "sail 12", "wharf 13", "surf 14", "foam 15"],
+  ["brine 16", "coral 17", "squid 18", "heron 19", "tern 20", "inlet 21", "kelp 82", "jetty 22"]
+];
+var page = 0;
+var busy = false;
+var pageNo = document.getElementById("page-no");
+var status = document.getElementById("status");
+var items = document.getElementById("items");
+var prev = document.getElementById("prev");
+var next = document.getElementById("next");
+// A page change answers after 600 ms: the list says Loading until then.
+function render() {
+  pageNo.textContent = String(page + 1);
+  items.textContent = "";
+  PAGES[page].forEach(function (name) {
+    var li = document.createElement("li");
+    var span = document.createElement("span");
+    span.textContent = name;
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Pick " + name;
+    li.appendChild(span);
+    li.appendChild(document.createTextNode(" "));
+    li.appendChild(button);
+    items.appendChild(li);
+  });
+  prev.disabled = page === 0;
+  next.disabled = page === PAGES.length - 1;
+}
+function move(delta) {
+  if (busy) return;
+  busy = true;
+  prev.disabled = true;
+  next.disabled = true;
+  items.textContent = "";
+  status.textContent = "Loading...";
+  setTimeout(function () {
+    page += delta;
+    status.textContent = "";
+    render();
+    busy = false;
+    report("page", null, page + 1, {t: Date.now()});
+  }, 600);
+}
+prev.addEventListener("click", function (e) { report("prev", e, undefined, {t: Date.now()}); move(-1); });
+next.addEventListener("click", function (e) { report("next", e, undefined, {t: Date.now()}); move(1); });
+items.addEventListener("click", function (e) {
+  var button = e.target.closest("button");
+  if (button) report("pick", e, button.textContent.replace(/^Pick /, ""), {t: Date.now()});
+});
+render();
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

@@ -1,0 +1,1 @@
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "protected", "rules": ["clipboard_write"], "source": "builtin", "site": "127.0.0.1:8765"}}

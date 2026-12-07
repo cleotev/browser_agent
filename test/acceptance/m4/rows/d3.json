@@ -1,0 +1,22 @@
+[
+  {"id": "D3-cancel-frees-tab", "step": "g1", "uc": ["UC33"], "proves": [], "tags": [],
+   "title": "A wait_for with until user_done in state user that the client cancels at 2 s ends in the extension at once, so the next read_page of the tab ends within 2 s, and the end line of the wait_for has timeout (#467)",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open", "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "hand_over", "args": {"tab_id": "$tab_id", "reason": "Pick a seat"}, "as": "hand", "expect": {"has": {"tab_id": "$tab_id", "page": {"title": "LBA m22 counter"}, "result": {"state": "user"}}}},
+     {"kind": "call", "client": "a", "tool": "wait_for", "args": {"tab_id": "$tab_id", "until": "user_done"}, "as": "wf", "no_wait": true, "expect": {"code": "timeout", "source": "builtin"}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "call", "do": "cancel", "as": "wf"},
+     {"kind": "wait", "for": "call", "as": "wf"},
+     {"kind": "wait", "for": "ms", "ms": 300},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_after", "timeout": "5s", "expect": {"has": {"tab_id": "$tab_id", "page": {"title": "LBA m22 counter"}}}},
+     {"kind": "save", "name": "read_start", "from": "audit", "path": "ts", "match": {"event": "start", "tool": "read_page", "client": "gate-alpha"}},
+     {"kind": "save", "name": "read_end", "from": "audit", "path": "ts", "match": {"event": "end", "tool": "read_page", "client": "gate-alpha"}},
+     {"kind": "check", "what": "within_ms", "from": "read_start", "to": "read_end", "ms": 2000},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "wait_for", "client": "gate-alpha", "code": "timeout"}}
+   ]}
+]

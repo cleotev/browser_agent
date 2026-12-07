@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
@@ -26,7 +27,10 @@ import (
 // uidrive does not tie a pid to the scratch run, so a wrong pid could reach the real
 // Chrome. The pid of a ui comes only from takePid, and takePid gets only the output
 // of scratch start, or the --pid of the verb seed. The runner sends no signal to a
-// Chrome: a Chrome ends through scratch stop, or through its own Quit item.
+// Chrome: a Chrome ends through scratch stop, or through its own Quit item. The one
+// signal to a process that the runner did not start is the TERM of the ui step
+// host_term: to the one child of the scratch Chrome pid whose program is the lba of
+// --bin, after that proof, and to no other pid.
 
 const (
 	uiLimit      = 60 * time.Second       // The limit of one uidrive call.
@@ -36,6 +40,7 @@ const (
 	buttonWait   = 15 * time.Second       // CC1_BUTTON_WAIT: the wait for the toolbar button.
 	effectWait   = 10 * time.Second       // The wait for the proof of a route.
 	quitWait     = 15 * time.Second       // The wait for the end of the pid after Quit.
+	hostTermWait = 5 * time.Second        // The wait for the end of the host after host_term.
 	darkRows     = 2                      // A list of this many rows or less read no window.
 	panelTitle   = axtree.PanelTitle      // The title of extension/panel.html.
 	promptTitle  = axtree.PromptTitle     // The window title of the extension window.
@@ -495,29 +500,67 @@ func (u *ui) panelClose() error {
 	return nil
 }
 
-// windowCount returns the count of the windows of the pid that are on the screen.
-func (u *ui) windowCount() (int, error) {
+// shownWindows returns the lines of uidrive windows of the windows of the pid that are
+// on the screen at layer 0, front window first.
+func (u *ui) shownWindows() ([]string, error) {
 	out, err := u.must("windows")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return strings.Count(out, "layer=0 onscreen=true"), nil
+	var shown []string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "layer=0 onscreen=true") {
+			shown = append(shown, line)
+		}
+	}
+	return shown, nil
+}
+
+// windowCount returns the count of the windows of the pid that are on the screen.
+func (u *ui) windowCount() (int, error) {
+	shown, err := u.shownWindows()
+	return len(shown), err
 }
 
 // frontWindow returns the id of the front window, which uidrive windows lists first,
 // or "".
 func (u *ui) frontWindow() (string, error) {
-	out, err := u.must("windows")
+	shown, err := u.shownWindows()
+	if err != nil || len(shown) == 0 {
+		return "", err
+	}
+	id, _, _ := strings.Cut(shown[0], " ")
+	return id, nil
+}
+
+// windowID returns the id of the window on the screen of the first AXWindow of the
+// scope (#579): window for the extension window, chrome for a browser window. An
+// AXWindow that is not on the screen, such as a minimized one, is passed over.
+func (u *ui) windowID(in string) (string, error) {
+	rows, _, err := u.dump()
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "layer=0 onscreen=true") {
-			id, _, _ := strings.Cut(line, " ")
+	var frames []string
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWindow" && rows[i].Frame != "" {
+			frames = append(frames, rows[i].Frame)
+		}
+	}
+	if len(frames) == 0 {
+		return "", fmt.Errorf("the read has no %s window", in)
+	}
+	shown, err := u.shownWindows()
+	if err != nil {
+		return "", err
+	}
+	list := strings.Join(shown, "\n")
+	for _, frame := range frames {
+		if id := axtree.WindowOf(frame, list); id != "" {
 			return id, nil
 		}
 	}
-	return "", nil
+	return "", fmt.Errorf("the %s window at %s is not on the screen", in, strings.Join(frames, " or "))
 }
 
 // windowClose closes the extension window, or with front the Chrome window in front,
@@ -839,6 +882,76 @@ func (u *ui) chromeEnd() error {
 	}
 	u.dropPid()
 	return nil
+}
+
+// hostTerm is the ui step host_term (AM58), the TERM of cc7_term in
+// test/acceptance/m2/cc7.sh: the host is the one child of the scratch Chrome pid whose
+// program is the same file as the lba of --bin. With no such child, or more than one,
+// no signal goes out. The proof is that the pid is gone, or a zombie, within
+// hostTermWait.
+func (u *ui) hostTerm() error {
+	if u.pid <= 0 {
+		return errors.New("host_term with no pid of a scratch Chrome")
+	}
+	lba, err := os.Stat(filepath.Join(u.bin, "lba"))
+	if err != nil {
+		return fmt.Errorf("host_term: %w", err)
+	}
+	table, err := exec.Command("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=").Output()
+	if err != nil {
+		return fmt.Errorf("host_term: the process table: %w", err)
+	}
+	parent := strconv.Itoa(u.pid)
+	var hosts []int
+	for _, line := range strings.Split(string(table), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[1] != parent {
+			continue
+		}
+		child, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue
+		}
+		// One read for each child: the path of the program can have spaces.
+		comm, err := exec.Command("/bin/ps", "-o", "comm=", "-p", f[0]).Output()
+		if err != nil {
+			continue // The child ended.
+		}
+		if info, err := os.Stat(strings.TrimSpace(string(comm))); err == nil && os.SameFile(info, lba) {
+			hosts = append(hosts, child)
+		}
+	}
+	if len(hosts) != 1 {
+		return fmt.Errorf("%d children of the scratch Chrome %d are the lba of --bin, want 1, so no signal went out", len(hosts), u.pid)
+	}
+	host := hosts[0]
+	if u.log != nil {
+		fmt.Fprintf(u.log, "host_term: TERM to the host %d, the one lba child of the scratch Chrome %d\n", host, u.pid)
+	}
+	p, err := os.FindProcess(host)
+	if err == nil {
+		err = p.Signal(syscall.SIGTERM)
+	}
+	if err != nil {
+		return fmt.Errorf("the TERM to the host %d: %w", host, err)
+	}
+	if ok, _ := until(hostTermWait, func() (bool, error) { return ended(host), nil }); !ok {
+		return fmt.Errorf("the host %d still runs %s after the TERM", host, Duration(hostTermWait))
+	}
+	return nil
+}
+
+// ended reports whether a pid is gone, or a zombie that its parent did not reap yet.
+// It reads the process table and sends no signal. Only the exit 1 of ps with no line,
+// no such pid, means gone: another failure of ps proves nothing.
+func ended(pid int) bool {
+	out, err := exec.Command("/bin/ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	stat := strings.TrimSpace(string(out))
+	var exit *exec.ExitError
+	if err != nil {
+		return errors.As(err, &exit) && exit.ExitCode() == 1 && stat == ""
+	}
+	return strings.HasPrefix(stat, "Z")
 }
 
 // ungroup takes the tabs out of the tab group whose title has name: AXShowMenu on the

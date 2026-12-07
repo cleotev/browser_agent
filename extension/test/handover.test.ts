@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, PAGE_URL, root, setTrees, TREE } from "./ax_trees.ts";
 import {
   bindRecord,
@@ -76,7 +77,7 @@ function handoverEvents(env: Env) {
   );
 }
 
-const event = (name: string, tabId = TAB, client = CLIENT) => ({ v: 3, type: "event", name, client, tab_id: tabId });
+const event = (name: string, tabId = TAB, client = CLIENT) => ({ v: PROTOCOL_VERSION, type: "event", name, client, tab_id: tabId });
 
 async function done(env: Env, tabId: number | unknown = TAB) {
   await env.chrome.runtime.sendMessage({ type: "handover_done", tab_id: tabId });

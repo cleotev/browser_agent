@@ -154,9 +154,10 @@ func TestBindOutlivesCancelledCall(t *testing.T) {
 	w := h.AwaitBind("b1")
 	ctx, cancel := context.WithCancel(t.Context())
 	ch := callAsync(ctx, h.Daemon, "browser_launch", nil)
-	f.next(t, "the request")
+	req := f.next(t, "the request")
 	cancel()
 	wantCode(t, reply(t, ch), proto.CodeTimeout)
+	f.nextCancel(t, req.ID)
 	h.wantNoLines(t, f) // The read loop and the writer still run.
 	wantBindOpen(t, w)
 

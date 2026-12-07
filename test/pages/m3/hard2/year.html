@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard2-year</title>
+<style>
+#month { display: inline-block; width: 180px; text-align: center; white-space: nowrap; }
+#days { display: grid; grid-template-columns: repeat(7, 40px); gap: 4px; }
+#days button { width: 40px; height: 32px; padding: 0; }
+</style>
+</head>
+<body>
+<p><button id="open" type="button">Pick a date</button></p>
+<div id="cal" hidden>
+<p><button id="prev" type="button">Previous month</button> <span id="month"></span> <button id="next" type="button">Next month</button></p>
+<div id="days"></div>
+</div>
+<p>Date: <span id="value">none</span></p>
+<p><button id="save" type="button">Save date</button></p>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard2-year", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// The calendar opens on December 2027 at each load, with no clock value.
+var year = 2027, month = 11;
+var picked = "";
+var cal = document.getElementById("cal");
+var days = document.getElementById("days");
+var valueText = document.getElementById("value");
+function two(n) {
+  return String(n).padStart(2, "0");
+}
+function render() {
+  var label = MONTHS[month] + " " + year;
+  document.getElementById("month").textContent = label;
+  days.textContent = "";
+  var first = new Date(year, month, 1).getDay();
+  var length = new Date(year, month + 1, 0).getDate();
+  for (var i = 0; i < first; i++) days.appendChild(document.createElement("span"));
+  for (var d = 1; d <= length; d++) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.textContent = String(d);
+    b.setAttribute("aria-label", d + " " + label);
+    b.setAttribute("data-day", String(d));
+    days.appendChild(b);
+  }
+}
+function step(delta) {
+  month += delta;
+  if (month < 0) { month = 11; year -= 1; }
+  if (month > 11) { month = 0; year += 1; }
+  render();
+}
+document.getElementById("open").addEventListener("click", function () { cal.hidden = false; });
+document.getElementById("prev").addEventListener("click", function () { step(-1); });
+document.getElementById("next").addEventListener("click", function () { step(1); });
+days.addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-day]");
+  if (!b) return;
+  picked = year + "-" + two(month + 1) + "-" + two(Number(b.getAttribute("data-day")));
+  valueText.textContent = picked;
+  cal.hidden = true;
+  report("picked", e, picked, {t: Date.now()});
+});
+document.getElementById("save").addEventListener("click", function (e) { report("save", e, picked || "none", {t: Date.now()}); });
+render();
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

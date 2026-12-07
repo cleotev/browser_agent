@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { isOffscreenRead } from "../dist/clipboard_read.js";
 import { RETRY_FIX, unknownTabError } from "../dist/dispatch.js";
 import { LOST_BATCH_MS } from "../dist/group_lost.js";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
@@ -51,6 +52,17 @@ export const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, fl
 
 // Chrome's text for a message to a gone frame session (devtools_session.cc).
 export const SESSION_GONE_TEXT = "Session with given id not found.";
+
+// An answer of Page.getLayoutMetrics, hand-written from the CDP docs (spec 17.3, Screenshots):
+// `cssVisualViewport` in CSS pixels and the deprecated `visualViewport` in device pixels, so the
+// ratio of the two widths is the dpr. screenshot.test.ts and record_gif.test.ts use it.
+export function metrics(width: number, height: number, dpr: number, pageX = 0, pageY = 0) {
+  const zoom = { offsetX: 0, offsetY: 0, scale: 1, zoom: 1 };
+  return {
+    cssVisualViewport: { ...zoom, pageX, pageY, clientWidth: width, clientHeight: height },
+    visualViewport: { ...zoom, pageX, pageY, clientWidth: width * dpr, clientHeight: height * dpr },
+  };
+}
 
 // A refusal of chrome.tabs.group in a window (D20). The text is from general knowledge;
 // I10 saw no refusal.
@@ -286,7 +298,8 @@ function fakeDebugger() {
   };
 
   const methodFailures = callFailures<string>();
-  // The enables of each session since the last attach of its tab, by "tab/session".
+  // The domains that are on in each session since the last attach of its tab, by
+  // "tab/session": an enable adds, a disable deletes.
   const enabled = new Map<string, Set<string>>();
   const sessionKey = (tabId: number, sessionId?: string) => `${tabId}/${sessionId ?? ""}`;
 
@@ -347,11 +360,15 @@ function fakeDebugger() {
       const target = sessionId === undefined ? { tabId } : { tabId, sessionId };
       debug.log.push({ op: "sendCommand", ...target, method, params });
       if (FORBIDDEN_METHODS.includes(method)) debug.forbidden.push(method);
-      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach.
+      // Spec 18.1, rule 3: no domain is turned on twice in one session of an attach. A
+      // disable turns it off, so the enable after it is not a second one.
+      const key = sessionKey(tabId, sessionId);
       if (method.endsWith(".enable")) {
-        const on = enabled.get(sessionKey(tabId, sessionId)) ?? new Set<string>();
+        const on = enabled.get(key) ?? new Set<string>();
         if (on.has(method)) debug.forbidden.push(`a second ${method}`);
-        enabled.set(sessionKey(tabId, sessionId), on.add(method));
+        enabled.set(key, on.add(method));
+      } else if (method.endsWith(".disable")) {
+        enabled.get(key)?.delete(`${method.slice(0, -".disable".length)}.enable`);
       }
       if (debug.holdCommands || debug.holdMethods.has(method)) {
         await new Promise<void>((_, reject) => inFlight.push({ tabId, reject }));
@@ -524,6 +541,49 @@ function callFailures<Op extends string>() {
   };
 }
 
+type OffscreenOp = "createDocument" | "closeDocument";
+
+// The offscreen document of a clipboard read (#416; clipboard_read.ts and offscreen.ts): one at
+// most, as in Chrome. `log` holds each step in order: "create <url> <reasons>", "read", or
+// "close", with a create or a close also when it fails. `reply` is the answer of the document to
+// a read: a value, or a function that gives it or throws; each answer is a copy. Chrome rejects
+// a create while a document is open and a close with none (both texts from general knowledge,
+// not verified). The reason for this fake (spec 10.1, rule 7): the read handler and
+// clipboard_read.ts need chrome.offscreen and a reply of the document, and no other fake has
+// them.
+function fakeOffscreen() {
+  const failures = callFailures<OffscreenOp>();
+  const offscreen = {
+    Reason: { CLIPBOARD: "CLIPBOARD" },
+    open: false,
+    log: [] as string[],
+    justification: undefined as string | undefined, // Of the last create.
+    reply: { ok: true, text: "" } as unknown,
+    failNext: failures.failNext,
+    async createDocument({ url, reasons, justification }: { url: string; reasons: string[]; justification: string }) {
+      offscreen.log.push(`create ${url} ${reasons.join(",")}`);
+      await failures.enter("createDocument");
+      if (offscreen.open) throw new Error("Only a single offscreen document may be created.");
+      offscreen.open = true;
+      offscreen.justification = justification;
+    },
+    async closeDocument() {
+      offscreen.log.push("close");
+      await failures.enter("closeDocument");
+      if (!offscreen.open) throw new Error("No current offscreen document.");
+      offscreen.open = false;
+    },
+    // A read message of runtime.sendMessage: with no document, no receiver.
+    read(): unknown {
+      if (!offscreen.open) throw new Error(NO_RECEIVER);
+      offscreen.log.push("read");
+      const { reply } = offscreen;
+      return structuredClone(typeof reply === "function" ? reply() : reply);
+    },
+  };
+  return offscreen;
+}
+
 type FakeTab = {
   groupId: number;
   windowId: number;
@@ -532,6 +592,7 @@ type FakeTab = {
   status?: string;
   pendingUrl?: string;
   pinned?: boolean; // Absent is false.
+  active?: boolean; // Absent: tabs.get gives no `active` (#554).
 };
 // A window has bounds and a state only when a test seeds them (addPopup, for the fit of
 // #332) or an update sets them.
@@ -1113,9 +1174,12 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return page;
       },
 
+      // The read message of the worker goes to the offscreen document only: Chrome does not
+      // give a message to its sender. Each other message goes to the worker.
       async sendMessage(message: unknown) {
         const copy = structuredClone(message);
         await flush(1);
+        if (isOffscreenRead(copy)) return chrome.offscreen.read();
         if (chrome.runtime.onMessage.listeners.length === 0) throw new Error(NO_RECEIVER);
         chrome.runtime.onMessage.fire(copy, {}, () => {});
       },
@@ -1130,6 +1194,7 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
         return port;
       },
     },
+    offscreen: fakeOffscreen(),
     storage: {
       local: new FakeArea(options.storage?.local, noteStorage),
       session: new FakeArea(options.storage?.session, noteStorage),
@@ -1328,6 +1393,7 @@ export type Modules = {
   captcha: any;
   categories: any;
   cdp: any;
+  clipboardRead: any; // clipboard_read.js (#416)
   dialog: any;
   dispatch: any;
   downloads: any;
@@ -1339,12 +1405,14 @@ export type Modules = {
   keys: any;
   lists: any;
   native: any;
+  network: any; // network.js (#414)
   permStore: any;
   pipeline: any;
   protect: any; // checks/protected.js
   promptRouter: any;
   prompts: any;
   quiet: any;
+  recording: any; // recording.js (#415)
   replace: any;
   ring: any;
   rules: any;
@@ -1404,9 +1472,9 @@ let generation = 0;
 async function startGeneration(env: Env, { before, after, settle = true }: BootOptions = {}) {
   const gen = ++generation;
   const load = (name: string) => import(`${DIST_URL}${name}.js?gen=${gen}`);
-  const names = ["block_rules", "captcha", "categories", "cdp", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
-  const [blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
-  env.mods = { blockRules, captcha, categories, cdp, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, permStore, pipeline, protect, promptRouter, prompts, quiet, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
+  const names = ["block_rules", "captcha", "categories", "cdp", "clipboard_read", "dialog", "dispatch", "downloads", "grants", "group", "group_lost", "handover", "input", "keys", "lists", "native", "network", "perm_store", "checks/pipeline", "checks/protected", "prompt_router", "prompts", "quiet", "recording", "replace", "ring", "rules", "secrets", "checks/site", "stop", "store", "tab_mode", "tab_safety", "tab_state", "target", "tree"];
+  const [blockRules, captcha, categories, cdp, clipboardRead, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, network, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree] = await Promise.all(names.map(load));
+  env.mods = { blockRules, captcha, categories, cdp, clipboardRead, dialog, dispatch, downloads, grants, group, groupLost, handover, input, keys, lists, native, network, permStore, pipeline, protect, promptRouter, prompts, quiet, recording, replace, ring, rules, secrets, site, stop, store, tabMode, tabSafety, tabState, target, tree };
   await before?.(env.mods);
   await load("worker");
   await after?.(env.mods);
@@ -1556,6 +1624,15 @@ export const ASK_CATEGORIES = [
   "Pirated content · asks before each action",
   "Allow",
 ];
+
+// The help of the block Page scripts in both states (plan 8.2).
+const PAGE_SCRIPTS_HELP =
+  "When this is on, a client with eval_js can run scripts in the pages of its tabs. It turns off at Stop and when Chrome quits.";
+
+// The block Page scripts in state W1, off, and W2, on (plan 8.2; #406). It comes after the block
+// Categories in every state.
+export const PAGE_SCRIPTS_OFF = ["Page scripts", "Page scripts · off", "Turn on", PAGE_SCRIPTS_HELP];
+export const PAGE_SCRIPTS_ON = ["Page scripts", "Page scripts · on", "Turn off", PAGE_SCRIPTS_HELP];
 
 // The block "This browser" comes first in the status: B2 with a live client and no
 // record, B5 with no live client (spec 17.3, Profile pick).
@@ -1749,6 +1826,11 @@ export function responseTo(port: FakePort, id: string) {
 
 export function answered(env: Env, id: string) {
   return responses(env.port).some((frame) => frame.id === id);
+}
+
+// What went out after `from` in the debugger log: the method of a command, or the op.
+export function stepsAfter(env: Env, from: number) {
+  return env.chrome.debugger.log.slice(from).map((entry) => (entry.op === "sendCommand" ? entry.method : entry.op));
 }
 
 // A port is closed: pass the 1-second retry, and the new port has no response.

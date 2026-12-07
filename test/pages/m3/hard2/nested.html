@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard2-nested</title>
+<style>
+.dialog { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); display: flex; align-items: center; justify-content: center; }
+.dialog[hidden] { display: none; }
+#dialog-a { z-index: 10; }
+#dialog-b { z-index: 20; }
+.box { background: #fff; padding: 16px 24px; }
+</style>
+</head>
+<body>
+<h1 id="shown">Harbor notes</h1>
+<p><button id="edit" type="button">Edit title</button> <button id="save-page" type="button">Save</button></p>
+<p id="done"></p>
+<div id="dialog-a" class="dialog" role="dialog" aria-label="Edit title" hidden>
+<div class="box">
+<p><label for="title">Title</label> <input id="title" type="text"></p>
+<p><button id="save-a" type="button">Save</button> <button id="cancel-a" type="button">Cancel</button></p>
+</div>
+</div>
+<div id="dialog-b" class="dialog" role="dialog" aria-label="Publish" hidden>
+<div class="box">
+<p>Publish the title "<span id="pending"></span>" now?</p>
+<p><button id="confirm" type="button">Confirm</button> <button id="back" type="button">Back</button></p>
+</div>
+</div>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard2-nested", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var dialogA = document.getElementById("dialog-a");
+var dialogB = document.getElementById("dialog-b");
+var title = document.getElementById("title");
+var pending = document.getElementById("pending");
+var shown = document.getElementById("shown");
+// The second dialog opens over the first one; the first one stays open under it.
+document.getElementById("edit").addEventListener("click", function () { dialogA.hidden = false; });
+document.getElementById("cancel-a").addEventListener("click", function (e) {
+  dialogA.hidden = true;
+  report("cancel-a", e, undefined, {t: Date.now()});
+});
+document.getElementById("save-a").addEventListener("click", function (e) {
+  report("save-a", e, title.value, {t: Date.now()});
+  pending.textContent = title.value;
+  dialogB.hidden = false;
+});
+document.getElementById("back").addEventListener("click", function (e) {
+  dialogB.hidden = true;
+  report("back", e, undefined, {t: Date.now()});
+});
+document.getElementById("confirm").addEventListener("click", function (e) {
+  report("confirm", e, pending.textContent, {t: Date.now()});
+  shown.textContent = pending.textContent;
+  dialogB.hidden = true;
+  dialogA.hidden = true;
+  document.getElementById("done").textContent = "Published.";
+});
+document.getElementById("save-page").addEventListener("click", function (e) {
+  report("save-page", e, shown.textContent, {t: Date.now()});
+});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

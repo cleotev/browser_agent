@@ -1,7 +1,8 @@
 // The key events of act type and key (spec 17.3, Type and key, items 4 and 5, D12 and
 // D14). One keyDown with `key`, `code`, `windowsVirtualKeyCode`, and `text`, then one
 // keyUp, from a US layout table. Every key event and insertText goes out on the top
-// session through `sendInput` (spec 17.3, Frames, and Dialogs, record item 10).
+// session through `sendInput` (spec 17.3, Frames, and Dialogs, record item 10). A secret
+// goes in as one insertText of the whole value, with no key event (insertWhole, #546).
 //
 // The layout rows come from the code rows of Puppeteer's USKeyboardLayout.ts
 // (packages/puppeteer-core/src/common/USKeyboardLayout.ts, main at e82d6560, fetched
@@ -10,8 +11,7 @@
 // numeric keypad, and this table gives the main keys. The macOS map is
 // macEditingCommands.ts of Playwright (packages/playwright-core/src/server/, main at
 // cb59312a, fetched 2026-11-17; Copyright 2017 Google Inc., modifications copyright
-// Microsoft Corporation, Apache-2.0), used as crInput.ts uses it, without its
-// clipboard rows (D14). See NOTICE.
+// Microsoft Corporation, Apache-2.0), used as crInput.ts uses it. See NOTICE.
 
 import type { CdpSession } from "./cdp.js";
 import { sendInput } from "./input.js";
@@ -91,10 +91,9 @@ for (const [code, keyCode, key, shifted] of [...LETTERS, ...DIGITS, ...PUNCTUATI
 }
 
 // The macOS editing commands of Playwright, by chord: the modifiers in the order Shift,
-// Control, Alt, Meta, then the code. Its rows Meta+KeyC (copy), Meta+KeyX (cut), and
-// Meta+KeyV (paste) are left out, because M2.1 has no clipboard (D14). The other rows
-// are as Playwright has them, also those of keys that act key does not take.
-const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
+// Control, Alt, Meta, then the code. The rows are as Playwright has them, also those of
+// keys that act key does not take.
+export const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
   Backspace: "deleteBackward:",
   Enter: "insertNewline:",
   NumpadEnter: "insertNewline:",
@@ -204,6 +203,9 @@ const MAC_COMMANDS: Readonly<Record<string, string | readonly string[]>> = {
   "Shift+Meta+ArrowLeft": "moveToLeftEndOfLineAndModifySelection:",
   "Shift+Meta+ArrowRight": "moveToRightEndOfLineAndModifySelection:",
   "Meta+KeyA": "selectAll:",
+  "Meta+KeyC": "copy:",
+  "Meta+KeyX": "cut:",
+  "Meta+KeyV": "paste:",
   "Meta+KeyZ": "undo:",
   "Shift+Meta+KeyZ": "redo:",
 };
@@ -231,6 +233,18 @@ export function commandsOf(code: string, modifiers: number): string[] {
   return (typeof found === "string" ? [found] : found)
     .filter((command) => !command.startsWith("insert"))
     .map((command) => command.slice(0, -1));
+}
+
+export type ClipboardOp = "copy" | "cut" | "paste";
+
+// The clipboard command of a chord of act key (#419; spec 17.5, clipboard and the chords, item
+// 4): copy, cut, or paste for Meta alone with c, x, or v in any case, else null, so a chord
+// with another modifier beside Meta is none, as the map has no row for it. It reads the map on
+// every platform, because the copy check and the paste prompt hold also where the keyDown
+// carries no command.
+export function clipboardOp(key: unknown, modifiers: number): ClipboardOp | null {
+  const [command] = commandsOf(keyOf(typeof key === "string" ? key : "").code, modifiers);
+  return command === "copy" || command === "cut" || command === "paste" ? command : null;
 }
 
 // macOS, as the worker sees it. status.ts reads the same source for `os`.
@@ -297,13 +311,40 @@ export async function pressText(session: CdpSession, tabId: number, value: strin
 
 // The text of act type into the focused node: one key press for each character of the
 // table, with Shift for an upper-case letter or a shifted symbol, and Input.insertText
-// for each other character. Text over LONG_TEXT code points goes in one insertText.
-export async function typeText(session: CdpSession, tabId: number, value: string): Promise<void> {
-  const chars = [...value];
-  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text: value });
+// for each other character. Text over LONG_TEXT code points goes in one insertText. With
+// `insertNewlines` (form_fill), "\n" and "\r" go in through Input.insertText too, so no Enter
+// key goes out and nothing submits (spec 17.5, form_fill, item 5; AM24). A "\r\n" pair is one
+// line break there, as the value of a textarea holds it, so it goes in as one "\n" and not as
+// two inserts. act type keeps Enter.
+export async function typeText(
+  session: CdpSession,
+  tabId: number,
+  value: string,
+  { insertNewlines = false }: { insertNewlines?: boolean } = {},
+): Promise<void> {
+  const text = insertNewlines ? value.replaceAll("\r\n", "\n") : value;
+  const chars = [...text];
+  if (chars.length > LONG_TEXT) return sendInput(session, tabId, INSERT_METHOD, { text });
   for (const char of chars) {
-    const found = CHARS.get(char);
+    const found = insertNewlines && (char === "\n" || char === "\r") ? undefined : CHARS.get(char);
     if (found === undefined) await sendInput(session, tabId, INSERT_METHOD, { text: char });
     else await pressKey(session, tabId, found.def, found.shift ? SHIFT : 0);
   }
+}
+
+// A whole text in one Input.insertText on the top session (#546, AM81): the page gets one input
+// event and no key event, so it never holds a part of the text. It is no key press, so it sets no
+// time of the type-ahead pause (spec 17.3, Select, the record of #199, item 1). An empty text sends
+// nothing, as for typeText.
+export async function insertWhole(session: CdpSession, tabId: number, text: string): Promise<void> {
+  if (text !== "") await sendInput(session, tabId, INSERT_METHOD, { text });
+}
+
+// The select-all of a form_fill field before its text, so the field ends with only its value
+// (spec 17.5, form_fill, item 5): one press of a with Meta, with the editing command of the chord
+// on macOS (selectAll), and with none elsewhere, as act key sends Meta+a. The press has no text,
+// so it sets no time of the type-ahead pause.
+export async function selectAll(session: CdpSession, tabId: number): Promise<void> {
+  const key = keyOf("a");
+  await pressKey(session, tabId, key, META, onMac() ? commandsOf(key.code, META) : []);
 }

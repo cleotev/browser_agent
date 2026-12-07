@@ -306,6 +306,12 @@ test("the prompt core adds no storage key and no line to the tabs.onRemoved list
     "secret_attempts",
     "held_downloads",
     "category_state",
+    // The four session keys of spec 17.5 (AM7, AM10; #398). #406 reads and writes page_scripts,
+    // #407 download_log, #414 network_tabs, and #415 recording_tabs.
+    "download_log",
+    "page_scripts",
+    "network_tabs",
+    "recording_tabs",
   ]);
   const worker = readFileSync(join(EXT_DIR, "src", "worker.ts"), "utf8");
   const listener = /chrome\.tabs\.onRemoved\.addListener\(\(tabId\) => \{\n([\s\S]*?)\n\}\);/.exec(worker);

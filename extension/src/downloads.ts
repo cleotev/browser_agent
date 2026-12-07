@@ -7,7 +7,10 @@
 // ended, or the tab joined its set, within FALLBACK_MS (ruling R16). It reads the sets only
 // after the follow decisions of the origin of the item that run, so the new tab of a
 // target=_blank download counts while it still joins its set (#334). A download with no
-// signal is the person's: no chrome.downloads method, no prompt, and no event.
+// signal is the person's: no chrome.downloads method, no prompt, and no event. So is an item
+// that is not in progress at onCreated or that started before this worker (WORKER_START), as
+// each old item of the history that Chrome sends at its start (#462; the record: part D5 of
+// test/acceptance/M4.md).
 //
 // A held download is paused in onCreated and asked about with a `download` prompt that openFor
 // opens. The prompt names the file by the name of the event, else by the local path, which
@@ -22,13 +25,20 @@
 // source tab, a worker start, and a port loss. The memory of the signals does not outlive a
 // worker stop, and an extension reload empties held_downloads while Chrome keeps the item
 // paused (Recorded limits; R18): no code here ends such an item.
+//
+// download_log (#407; spec 17.5, downloads_list): each hold writes an entry in the list of its
+// client id, newest first, LOG_MAX at most, before any outward sign of the hold. One search after
+// the pause gives its state and its local path, an answer and Stop write the end state through
+// endItem, and onChanged writes state and filename, each state by the rules of nextState.
+// client_gone drops the list (dropClientLog); a worker start and a port loss keep it.
 
+import { capText, capUrl } from "./caps.js";
 import type { WillBegin } from "./cdp.js";
 import { isLinked, withinLimit } from "./cdp.js";
 import type { DownloadClaim, ToolCall } from "./dispatch.js";
 import { ToolError, callTimeLeft, downloadCalls, isDecided, lastDownloadEnd, onChain, responseSent } from "./dispatch.js";
 import { sendEvent } from "./native.js";
-import type { Prompt } from "./proto.js";
+import type { DownloadState, Prompt } from "./proto.js";
 import { openFor, routerStep } from "./prompt_router.js";
 import { sameUrl } from "./nav_method.js";
 import type { Ask, KindRules, PromptOutcome, PromptRecord } from "./prompts.js";
@@ -36,10 +46,11 @@ import { promptKey, ruleFields } from "./prompts.js";
 import type { TabReplace } from "./replace.js";
 import { promptSite, siteKey } from "./site_key.js";
 import { pageHeader, readTab } from "./tab_read.js";
-import type { HeldDownload, HeldDownloads } from "./store.js";
+import type { DownloadLogEntry, HeldDownload, HeldDownloads } from "./store.js";
 import {
   STORAGE_KEYS,
   UNKNOWN_CLIENT,
+  changeLiveSession,
   changeSession,
   getClients,
   getPrompts,
@@ -65,6 +76,9 @@ export const CLAIM_LIMIT_MS = 5_000;
 // cancelled and erased as at a decline, with no prompt and no event, so the person meets no
 // flood of prompts and the event queue of the daemon gets 2 events at most for each held item.
 export const HELD_MAX = 10;
+// The time that this worker loaded. A download of an agent tab starts after it: a call reaches
+// its tab only through the native port of the running worker (#462).
+export const WORKER_START = Date.now();
 
 type DoneAnswer = "allowed" | "declined";
 type Item = chrome.downloads.DownloadItem;
@@ -102,8 +116,8 @@ interface Deciding {
 }
 const deciding = new Map<number, Deciding>();
 // The local path that onChanged gave each item, by download id, for a prompt that opens after
-// it (#321). An entry stays FALLBACK_MS, more than an item waits for its event (JOIN_MS) and
-// for its hold before the prompt opens.
+// it (#321) and for the download_log entry of its hold (#407). An entry stays FALLBACK_MS, more
+// than an item waits for its event (JOIN_MS) and for its hold before the prompt opens.
 const paths = new Map<number, { path: string; at: number }>();
 
 // One chain for the steps that read and write the held entries with an event, so the events
@@ -320,6 +334,108 @@ function heldEntries(): Promise<HeldDownloads> {
   return changeSession(STORAGE_KEYS.heldDownloads, (current) => current).then((held) => held ?? {});
 }
 
+// --- download_log
+
+// The entries of one client id at most (spec 17.5, downloads_list, item 1).
+export const LOG_MAX = 50;
+
+// `search` marks a state that a chrome.downloads.search read (nextState).
+type LogChange = Partial<Pick<DownloadLogEntry, "state" | "name" | "path">> & { search?: true };
+
+// The three states of Chrome, from the string of a delta. Another word is no state.
+function chromeState(value: string | undefined): DownloadState | undefined {
+  return value === "in_progress" || value === "interrupted" || value === "complete" ? value : undefined;
+}
+
+// The state of an entry after a change (spec 17.5, downloads_list, item 1; #407). A search (the
+// read at the hold, the read after an allow) changes only a held entry: Chrome sends onChanged
+// for each change of the state, so a state that onChanged wrote is at least as new as a search,
+// whose snapshot can be older (a resume that is interrupted at once). Else declined never
+// changes, and complete changes only to declined: Chrome's complete is the end state of an item,
+// and an onChanged of an earlier change can come after the search at the hold read complete.
+function nextState(from: DownloadState, to: DownloadState, search = false): DownloadState {
+  if (search) return from === "held" ? to : from;
+  if (from === "declined") return from;
+  return from === "complete" && to !== "declined" ? from : to;
+}
+
+// A local path: its base name from the whole path, then the path cut to the cap.
+function pathFields(path: string): { name: string; path: string } {
+  return { name: baseName(path), path: capText(path) };
+}
+
+// The entry at the hold: the name that the prompt opens with (the name of the event, else the
+// base name of a local path that onChanged gave before or that onCreated had, else the last part
+// of the url), the cut url, the source tab, and the time.
+function logged(item: Item, source: Source, state: "held" | "declined"): DownloadLogEntry {
+  const path = paths.get(item.id)?.path || item.filename || "";
+  return {
+    id: item.id,
+    name: fileNameOf({ ...item, filename: path }, source.file),
+    ...(path === "" ? {} : { path: capText(path) }),
+    url: capUrl(item.finalUrl || item.url),
+    state,
+    tab_id: source.tabId,
+    at: Date.now(),
+  };
+}
+
+// The change of the read at the hold: complete or interrupted (a file that landed before the
+// pause, J1; AM49), and the local path when Chrome has one. in_progress keeps held: the item is
+// paused.
+function fromRead(read: Item | undefined): LogChange {
+  if (read === undefined) return {};
+  const state = read.state === "in_progress" ? undefined : read.state;
+  return { ...(state === undefined ? {} : { state, search: true }), ...(read.filename ? pathFields(read.filename) : {}) };
+}
+
+// The entry goes to the front of the list of its client id, and the oldest past LOG_MAX go. A
+// gone id gets no list, so a hold that ends after the client_gone of its client writes none
+// (spec 17.5, downloads_list, item 2). A port loss marks each client gone until its next hello,
+// so a hold that was past its owner check at the loss writes none either.
+function logEntry(client: string, entry: DownloadLogEntry): Promise<void> {
+  return changeLiveSession(client, STORAGE_KEYS.downloadLog, (log) => ({
+    ...log,
+    [client]: [entry, ...(log?.[client] ?? [])].slice(0, LOG_MAX),
+  }));
+}
+
+// The change of the entry of the id. A download id has one entry in one list: one hold for each
+// onCreated item. A change with no state and no field (the read at the hold can give {}) takes no
+// store step, and no entry (a download of the person, a list that went) or no field that changes
+// writes nothing.
+async function logChange(id: number, { state, search, ...fields }: LogChange): Promise<void> {
+  if (state === undefined && Object.keys(fields).length === 0) return;
+  await changeSession(STORAGE_KEYS.downloadLog, (log) => {
+    for (const [client, list] of Object.entries(log ?? {})) {
+      const at = list.findIndex((entry) => entry.id === id);
+      if (at === -1) continue;
+      const entry = list[at];
+      const next = state === undefined ? entry.state : nextState(entry.state, state, search);
+      const after = { ...entry, ...fields, state: next };
+      if (after.state === entry.state && after.name === entry.name && after.path === entry.path) return log;
+      return { ...log, [client]: list.with(at, after) };
+    }
+    return log;
+  });
+}
+
+// The list of the client id, newest first, for downloads_list.
+export async function logOf(client: string): Promise<DownloadLogEntry[]> {
+  return (await changeSession(STORAGE_KEYS.downloadLog, (log) => log))?.[client] ?? [];
+}
+
+// client_gone (spec 17.5, downloads_list, item 2): the list of the client id goes. After
+// withdrawClient and downloadsGone, on the store chain after markGone, so no later add writes it
+// again (logEntry).
+export async function dropClientLog(client: string): Promise<void> {
+  await changeSession(STORAGE_KEYS.downloadLog, (log) => {
+    if (log?.[client] === undefined) return log;
+    const { [client]: _gone, ...rest } = log;
+    return Object.keys(rest).length > 0 ? rest : undefined;
+  });
+}
+
 // --- The item
 
 // A failure of an item that is gone is no error (spec 17.4, Teardown and failure, the row
@@ -332,13 +448,19 @@ async function quiet(step: () => Promise<unknown>): Promise<void> {
   }
 }
 
-// An allow resumes the item. A decline cancels it, and a file that landed before the pause
-// goes from the folder and from the list (D38, the J1 record).
+// An allow resumes the item, and one search gives its state in download_log (a file that is
+// complete already reads complete; AM49). A decline writes declined first (spec 17.5,
+// downloads_list, item 1), so no reader sees the interrupted of the cancel of a declined
+// download, then cancels the item, and a file that landed before the pause goes from the folder
+// and from the list (D38, the J1 record).
 async function endItem(id: number, allow: boolean): Promise<void> {
   if (allow) {
     await quiet(() => chrome.downloads.resume(id));
+    const state = (await itemNow(id))?.state;
+    if (state !== undefined) await logChange(id, { state, search: true });
     return;
   }
+  await logChange(id, { state: "declined" });
   await quiet(() => chrome.downloads.cancel(id));
   if ((await itemNow(id))?.state !== "complete") return;
   await quiet(() => chrome.downloads.removeFile(id));
@@ -413,12 +535,12 @@ export function fileNameOf(item: Pick<Item, "filename" | "finalUrl" | "url">, su
 }
 
 // The file name of the prompt (spec 17.4, Downloads, item 10; #321). The fallback signal has
-// no event, and the local path is empty at onCreated, so then the item is read again after
-// the pause, when Chrome often has the path. A name from the url gives way to the path when
-// onChanged brings it (rename).
-async function nameOf(item: Item, source: Source): Promise<string> {
-  const filename = localName(item, source.file) === "" ? (await itemNow(item.id))?.filename : item.filename;
-  return fileNameOf({ ...item, filename: filename ?? "" }, source.file);
+// no event, and the local path is empty at onCreated, so then the name comes from `read`, the
+// one search of the hold after the pause (AM49), when Chrome often has the path. A name from the
+// url gives way to the path when onChanged brings it (rename).
+function nameOf(item: Item, source: Source, read: Item | undefined): string {
+  const filename = localName(item, source.file) === "" ? (read?.filename ?? "") : item.filename;
+  return fileNameOf({ ...item, filename }, source.file);
 }
 
 // The change of `show` of each download record that `matches`, on the router chain, with no
@@ -447,15 +569,22 @@ function rename(id: number, path: string): Promise<void> {
 }
 
 // The listener of chrome.downloads.onChanged, in the first turn of the worker: the local path
-// that Chrome gives the item after onCreated. It calls no chrome.downloads method, so a
-// download of the person stays untouched. The path also stays for a prompt that is not open
-// yet (paths, openPrompt).
-export function handleDownloadChanged({ id, filename }: chrome.downloads.DownloadDelta): void {
-  if (!filename?.current) return;
-  const now = Date.now();
-  prune(now);
-  paths.set(id, { path: filename.current, at: now });
-  rename(id, filename.current).catch(console.error);
+// that Chrome gives the item after onCreated, and the state of the item. It calls no
+// chrome.downloads method, so a download of the person stays untouched. The path also stays
+// for a prompt that is not open yet (paths, openPrompt). The state and the path go into the
+// download_log entry of the item, and an item with no entry writes nothing (#407). The store
+// step starts in the turn of the event, so the events of one item change its entry in their
+// order.
+export function handleDownloadChanged({ id, filename, state }: chrome.downloads.DownloadDelta): void {
+  const path = filename?.current ?? "";
+  const next = chromeState(state?.current);
+  if (path !== "") {
+    const now = Date.now();
+    prune(now);
+    paths.set(id, { path, at: now });
+    rename(id, path).catch(console.error);
+  }
+  logChange(id, { ...(next === undefined ? {} : { state: next }), ...(path === "" ? {} : pathFields(path)) }).catch(console.error);
 }
 
 // The ask of the prompt (#250, DownloadView): the client name, which the view needs after a
@@ -498,10 +627,11 @@ async function holdRefused(item: Item, source: Source, claim: Claim | undefined)
   });
 }
 
-// The prompt of a hold, or null when it cannot open (holdRefused).
-async function openPrompt(item: Item, source: Source, claim: Claim | undefined): Promise<Prompt | null> {
+// The prompt of a hold, or null when it cannot open (holdRefused). `read` is the search of the
+// hold after the pause.
+async function openPrompt(item: Item, source: Source, claim: Claim | undefined, read: Item | undefined): Promise<Prompt | null> {
   try {
-    const file_name = await nameOf(item, source);
+    const file_name = nameOf(item, source, read);
     const ask = await askOf(item, source, file_name);
     const prompt = { id: await openFor(source.client, ask), ...ruleFields(ask) } as Prompt;
     // An onChanged that came while the prompt opened found no record in rename.
@@ -516,9 +646,13 @@ async function openPrompt(item: Item, source: Source, claim: Claim | undefined):
   }
 }
 
-// The hold (D38): the owner check of the default signal, the pause, the entry, the prompt,
-// and then the claim decides, or download_pending goes out. A pause of an item that is complete
-// gives no error (J1), and the decline removes the file then.
+// The hold (D38): the owner check of the default signal, the pause, the entry, the
+// download_log entry, the one search, the prompt, and then the claim decides, or
+// download_pending goes out. A pause of an item that is complete gives no error (J1), and the
+// decline removes the file then. The download_log entry comes before any outward sign of the
+// hold, so a client that reads the list after the response or after download_pending finds it,
+// and the search comes after the entry, so an onChanged before the search changes the entry and
+// the search catches what came before it (#407).
 async function hold(item: Item, source: Source, claim: Claim | undefined): Promise<void> {
   const { id } = item;
   if (!source.owned && (await ownerOf(source.tabId)) !== source.client) {
@@ -536,13 +670,17 @@ async function hold(item: Item, source: Source, claim: Claim | undefined): Promi
   try {
     if (!(await addEntry(id, entry))) {
       claim?.drop();
+      await logEntry(source.client, logged(item, source, "declined"));
       await endItem(id, false);
       await quiet(() => chrome.downloads.erase({ id })); // Past HELD_MAX: cancelled and erased.
       return;
     }
+    await logEntry(source.client, logged(item, source, "held"));
     claim?.markHeld();
     if (event) await inOrder(() => sendPending(source.tabId, source.client));
-    const prompt = await openPrompt(item, source, claim);
+    const read = await itemNow(id);
+    await logChange(id, fromRead(read));
+    const prompt = await openPrompt(item, source, claim, read);
     if (prompt === null) return;
     await changeEntry(id, (held) => ({ ...held, prompt: prompt.id }));
     // A claim that its limit settled first sent its response with no prompt.
@@ -686,9 +824,20 @@ async function decide(item: Item, now: number): Promise<void> {
   else unjoined.push({ item, at: now }); // An event can still come within JOIN_MS.
 }
 
+// A new download (spec 17.4, Downloads, item 1; #462): in progress, and not started before the
+// worker. Chrome sends onCreated for each old item of its history at its start, complete and
+// with its old startTime (part D5 of test/acceptance/M4.md). A startTime that is absent or does
+// not parse counts as new, so a doubt asks. It reads the snapshot of onCreated, so a small file
+// that lands before the pause is still in progress here.
+function isNew(item: Item): boolean {
+  return item.state === "in_progress" && !(Date.parse(item.startTime) < WORKER_START);
+}
+
 // The listener of chrome.downloads.onCreated, in the first turn of the worker. The join of a
 // single event and the claim of the call happen in this turn, so the call cannot answer first.
+// An item that is not new is the person's, so an event of its url stays for the next item.
 export function handleDownloadCreated(item: Item): void {
+  if (!isNew(item)) return;
   const now = Date.now();
   prune(now);
   decide(item, now).catch(console.error);

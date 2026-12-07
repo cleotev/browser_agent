@@ -1,15 +1,17 @@
 //go:build lbatest
 
 // Package axtree reads the window tree that uidrive list prints: the rows, the scope
-// of each row, and the match of a control by its role and name. It has no state and
-// runs no program, so both gate runners use it: gaterun for the steps of a row, and
-// clientrun for the answers of a person (#360). The code came from
-// test/gate/gaterun/ui.go with no change of behavior.
+// of each row, and the match of a control by its role and name. It also matches an
+// AXWindow to a line of uidrive windows (WindowOf). It has no state and runs no
+// program, so both gate runners use it: gaterun for the steps of a row, and clientrun
+// for the answers of a person (#360). The code came from test/gate/gaterun/ui.go with
+// no change of behavior, and WindowOf from test/gate/clientrun/answers.go (#579).
 package axtree
 
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,6 +29,13 @@ type Row struct {
 	Texts []string // AXTitle, AXDescription, AXValue, and AXHelp, those that the node has.
 	Frame string   // "x,y,w,h", or "".
 	Raw   string   // The line after its number.
+}
+
+// Box returns the frame of the row as x, y, w, h in screen points. ok is false for a row
+// with no frame.
+func (r Row) Box() (box [4]int, ok bool) {
+	n, _ := fmt.Sscanf(r.Frame, "%d,%d,%d,%d", &box[0], &box[1], &box[2], &box[3])
+	return box, n == 4
 }
 
 var (
@@ -173,4 +182,31 @@ func Find(rows []Row, in, role, name string) (index int, row Row, err error) {
 		return index, row, nil
 	}
 	return 0, Row{}, fmt.Errorf("%d controls %s %q in %s", found, role, name, in)
+}
+
+// windowLine is one line of uidrive windows.
+var windowLine = regexp.MustCompile(`^id=(\d+) x=(-?[\d.]+) y=(-?[\d.]+) w=(-?[\d.]+) h=(-?[\d.]+) `)
+
+// WindowOf returns the id of the window of a uidrive windows list whose bounds are the
+// frame "x,y,w,h" of an AXWindow, within 1 point, or "" with none.
+func WindowOf(frame, list string) string {
+	var want [4]float64
+	if n, _ := fmt.Sscanf(frame, "%g,%g,%g,%g", &want[0], &want[1], &want[2], &want[3]); n != 4 {
+		return ""
+	}
+	for _, line := range strings.Split(list, "\n") {
+		m := windowLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		same := true
+		for k := range want {
+			v, _ := strconv.ParseFloat(m[k+2], 64)
+			same = same && math.Abs(v-want[k]) <= 1
+		}
+		if same {
+			return m[1]
+		}
+	}
+	return ""
 }

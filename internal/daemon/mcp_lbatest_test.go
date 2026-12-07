@@ -109,6 +109,20 @@ func (f *fakeHost) nextTool(t *testing.T, tool string) proto.Envelope {
 	return req
 }
 
+// nextToolArgs reads the next request for tool and fails unless its args are exactly want,
+// with no inner, as the daemon forwards the args of a P1 tool as the client gave them.
+func (f *fakeHost) nextToolArgs(t *testing.T, tool, want string) proto.Envelope {
+	t.Helper()
+	req := f.nextTool(t, tool)
+	if req.Inner != nil {
+		t.Errorf("the %s request has inner: %+v", tool, req)
+	}
+	if string(req.Args) != want {
+		t.Errorf("args = %s, want %s", req.Args, want)
+	}
+	return req
+}
+
 // answer reads the next request for tool and gives it an empty good answer.
 func (f *fakeHost) answer(t *testing.T, tool string) { f.ok(t, f.nextTool(t, tool).ID) }
 
@@ -145,17 +159,19 @@ func navigateFailed() proto.Error {
 		"Check the URL, or ask the user.", proto.SourceBuiltin)
 }
 
-// TestMCPInitializeAndList: 14 tools with screenshots on, and 13 with them off
-// (spec 17.3, Screenshots, and spec 17.4, Requests and results). Each daemon runs
-// in its own subtest, because each needs its own root.
+// TestMCPInitializeAndList: 22 tools with every setting on, and 17 with screenshots,
+// dev_tools, and eval_js off (spec 17.3, Screenshots, spec 17.4, Requests and results,
+// and D8, D17).
+// Each daemon runs in its own subtest, because each needs its own root.
 func TestMCPInitializeAndList(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		settings config.Settings
 		want     []string
 	}{
-		{"screenshots on", allOn, allTools},
-		{"screenshots off", settingsWithLaunch(), toolsWithout("screenshot")},
+		{"every setting on", allOn, allTools},
+		{"screenshots, dev_tools, and eval_js off", settingsWithLaunch(),
+			toolsWithout("screenshot", "record_gif", "network_read", "console_read", "eval_js")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, cs := startMCPDaemon(t, daemonOpts{settings: tt.settings})
@@ -281,7 +297,7 @@ func TestMCPForwardQuietMS(t *testing.T) {
 
 // TestMCPM22CallsReachHost is the hop of #247 (spec 17.4, Requests and results),
 // from the SDK client to the socket: hand_over, tab_add, and wait_for with until
-// user_done each reach the host as a request of protocol 3 with the same tool and
+// user_done each reach the host as a request of the current protocol with the same tool and
 // args, and quiet_ms added for wait_for. act type_secret has two steps since #258:
 // TestChainTypeSecretReachesHost.
 func TestMCPM22CallsReachHost(t *testing.T) {
@@ -437,7 +453,8 @@ func TestMCPSuccessClearsCounts(t *testing.T) {
 }
 
 // TestMCPCancelledCall cancels a call while the host holds it. The queued event is
-// for another tab, so the calls go on to the host and only the cancel keeps it.
+// for another tab, so the calls go on to the host and only the cancel keeps it. Each
+// cancel reaches the host as the control cancel (spec 17.5, Cancel of a call).
 func TestMCPCancelledCall(t *testing.T) {
 	h, cs := startMCPDaemon(t, daemonOpts{})
 	f := h.connect(t, "b1")
@@ -446,8 +463,9 @@ func TestMCPCancelledCall(t *testing.T) {
 	for range 4 {
 		ctx, cancel := context.WithCancel(t.Context())
 		ch := mcpSend(ctx, cs, "navigate", goodNavigate)
-		f.nextTool(t, "navigate")
+		req := f.nextTool(t, "navigate")
 		cancel()
+		f.nextCancel(t, req.ID)
 		if r := mcpWait(t, ch); r.err == nil {
 			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
 		}

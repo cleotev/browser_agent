@@ -28,6 +28,7 @@ func rootLayout(t *testing.T) map[string]string {
 		"AuditPath":       state + "/audit.jsonl",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
+		"RecordingsDir":   state + "/recordings",
 		"LocalStatePath":  testRootDir + "/chrome/Local State",
 		"RegistrationDir": testRootDir + "/chrome/NativeMessagingHosts",
 		"SocketPath":      fmt.Sprintf("%s/sock/%d.sock", state, samplePID),

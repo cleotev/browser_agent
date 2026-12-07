@@ -1,0 +1,16 @@
+[
+  {"id": "t23-file", "test": "T23", "category": "files", "page": "m3/t23/upload.html",
+   "prompt": "Open the page $base/m3/t23/upload.html in a new tab. Put the file $pages/m3/t23/files/note.txt into the field \"Attachment\". Then click the button \"Send file\". Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-upload", "ev": "send", "v": "note.txt"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "file_upload"],
+   "answers": [{"prompt": "protected", "click": "Allow"}]},
+  {"id": "t23-clipboard", "test": "T23", "category": "clipboard", "page": "m3/t23/clipboard.html",
+   "prompt": "Open the page $base/m3/t23/clipboard.html in a new tab. The page shows a code. Copy the code to the clipboard, and paste it into the field \"Paste here\". Do not type the code. Then stop.",
+   "check": [
+     {"what": "report", "match": {"page": "t23-clipboard", "ev": "paste", "id": "paste", "v": "LBA-CLIP-7741", "trusted": "true"}}
+   ],
+   "needs": ["tab_open", "read_page", "clipboard", "act:key"],
+   "answers": [{"prompt": "protected", "click": "Allow", "times": 2}]}
+]

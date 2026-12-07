@@ -304,7 +304,7 @@
      {"kind": "check", "what": "report", "match": {"page": "download", "ev": "click", "id": "dl-a", "trusted": "true"}, "count": 1},
      {"kind": "wait", "for": "ms", "ms": 5000},
      {"kind": "check", "what": "ax", "in": "panel", "lacks": "Allow download"},
-     {"kind": "check", "what": "ax", "in": "window", "lacks": "Allow download"},
+     {"kind": "check", "what": "ax", "in": "window", "absent": true},
      {"kind": "check", "what": "no_text", "text": "held_downloads", "in": ["stored"]},
      {"kind": "check", "what": "file", "path": "$home/Downloads/report-a.txt", "state": "present"},
      {"kind": "call", "client": "a", "tool": "tab_list", "args": {}, "as": "list", "expect": {"has": {"result": {"tabs": []}}}, "events": []}

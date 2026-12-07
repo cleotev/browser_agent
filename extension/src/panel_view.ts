@@ -4,13 +4,14 @@
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
 import type { CategoryMessage } from "./categories.js";
+import type { PageScriptsMessage } from "./page_scripts.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
 import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
 import { alertPainter, alertRecords, oldestOn, promptPainter } from "./prompt_view.js";
 import { paintOnChange } from "./repaint.js";
 import type { CategoryLine, SavedSite } from "./sites_view.js";
-import { renderCategories, renderSites, siteLines } from "./sites_view.js";
+import { renderCategories, renderPageScripts, renderSites, siteLines } from "./sites_view.js";
 import type { StopView } from "./stop_view.js";
 import { readShortcut, renderStopArea, selectStop } from "./stop_view.js";
 import type { CallEntry, PanelInputs, SiteKeys } from "./store.js";
@@ -32,6 +33,12 @@ interface ClientView {
   dialogs: string[];
   popups: string[]; // The host of each tab with no group (spec 17.3, New tabs, D20).
   leftGroup: number | null; // The last tab that left the group of the client (#227).
+  // One row "Network" for each listening tab of the client, by tab id (board X; spec 17.5, Copy,
+  // item 2; #414).
+  listening: number[];
+  // One row "Recording" for each recording tab of the client, with its frame count (board X;
+  // spec 17.5, Copy, item 2; #415).
+  recordings: { tab: number; frames: number }[];
   exited: boolean;
 }
 
@@ -41,6 +48,7 @@ interface StatusView {
   clients: ClientView[];
   sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
   categories: CategoryLine[]; // The block "Categories" (U1, U2), from category_state (#262).
+  pageScripts: boolean; // The block "Page scripts" (W1, W2), from page_scripts (#406).
 }
 
 interface PanelView extends StatusView {
@@ -77,12 +85,22 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
     site_session: session = [],
     tab_safety: safety = {},
     category_state: categoryState = {},
+    recording_tabs: recordingTabs = {},
+    network_tabs: networkTabs = {},
+    page_scripts: pageScripts,
   } = inputs;
   const tabCount = (id: string): number => sets[id]?.length ?? 0;
   const hostsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in popups ? [popups[tabId]] : []));
   const dialogsOf = (id: string): string[] =>
     (sets[id] ?? []).flatMap((tabId) => (tabId in dialogTabs ? [markTitle(tabId, dialogTabs[tabId])] : []));
+  // An integer key comes in ascending order, so the rows of both go by tab id.
+  const recordingsOf = (id: string): ClientView["recordings"] =>
+    Object.entries(recordingTabs).flatMap(([tab, { client, frames }]) =>
+      client === id ? [{ tab: Number(tab), frames }] : [],
+    );
+  const listeningOf = (id: string): number[] =>
+    Object.entries(networkTabs).flatMap(([tab, client]) => (client === id ? [Number(tab)] : []));
   const live = liveIds(clients, gone);
   const isLive = (id: string): boolean => live.includes(id);
   const hasTrace = (id: string): boolean =>
@@ -104,11 +122,14 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
       dialogs: dialogsOf(id),
       popups: hostsOf(id),
       leftGroup: leftGroup[id] ?? null,
+      listening: listeningOf(id),
+      recordings: recordingsOf(id),
       exited: !isLive(id),
     })),
     sites: siteLines(always, session),
     // renderCategories puts the three lines in their order, with `ask` for one with no state.
     categories: Object.entries(categoryState).map(([id, state]) => ({ id: id as Category, state })),
+    pageScripts: pageScripts === true,
     calls: runningFirst(ring),
   };
 }
@@ -120,6 +141,20 @@ function leftGroupNote(tabId: number): string {
   return `Tab ${tabId} left the group: no agent call opened it.`;
 }
 
+// The value of a row "Recording": the tab and the frame count, with "1 frame" for one (spec 17.5,
+// Copy, item 2). The dot is U+00B7 with a space on each side, as in siteCell.
+function recordingText(tab: number, frames: number): string {
+  return `Tab ${tab} · ${frames} ${frames === 1 ? "frame" : "frames"}`;
+}
+
+// The value of a row "Network": the tab that listens (spec 17.5, Copy, item 2). The dot is U+00B7
+// with a space on each side, as in recordingText.
+function networkText(tab: number): string {
+  return `Tab ${tab} · listening`;
+}
+
+// The rows "Network" and then "Recording" go where spec 17.5, Copy, item 2 (board X) puts them:
+// after the rows "Tabs", "Dialog open", and "Popup", and before the row "Note" (#414, #415).
 function clientBlock(doc: Document, client: ClientView): HTMLElement {
   const block = doc.createElement("dl");
   block.className = "block";
@@ -134,6 +169,8 @@ function clientBlock(doc: Document, client: ClientView): HTMLElement {
     termRow(doc, "Tabs", String(client.tabs)),
     ...client.dialogs.map((title) => termRow(doc, "Dialog open", title)),
     ...client.popups.map((host) => termRow(doc, "Popup", host)),
+    ...client.listening.map((tab) => termRow(doc, "Network", networkText(tab))),
+    ...client.recordings.map(({ tab, frames }) => termRow(doc, "Recording", recordingText(tab, frames))),
     ...(client.leftGroup === null ? [] : [termRow(doc, "Note", leftGroupNote(client.leftGroup))]),
   );
   return block;
@@ -149,14 +186,20 @@ function pathRow(doc: Document, path: string): HTMLElement {
   return termRow(doc, "Path", value);
 }
 
-// The tool cell of an act names the action, as "act click" (UI state C1).
+// The tool cell of an act names the action, as "act click" (UI state C1), and the one of a
+// record_gif or a clipboard its op, as "record_gif start" or "clipboard read" (plan 8.2, C2).
 function toolCell(entry: CallEntry): string {
   return entry.action === undefined ? entry.tool : `${entry.tool} ${entry.action}`;
 }
 
 // The site cell of a `type_secret` row names the key too, as "example.com · Password"
-// (plan section 6, state V2). The row keeps its five cells.
+// (plan section 6, state V2), and the one of a `form_fill` row the key of each secret field, as
+// "127.0.0.1:8371 · Username, Password" (plan 8.2, C2; AM3), and the one of a file_upload row the
+// file name, as "127.0.0.1:8765 · note.txt" (plan 8.2, C2; AM25). A file_upload row that has no
+// site yet, while it waits on its prompt or after a decline, shows the file name alone. The row
+// keeps its five cells.
 function siteCell(entry: CallEntry): string {
+  if (entry.file !== undefined) return [entry.site, entry.file].filter((part) => part !== "").join(" · ");
   return entry.field === undefined || entry.field === "" ? entry.site : `${entry.site} · ${entry.field}`;
 }
 
@@ -211,8 +254,15 @@ const CATEGORY_ON = {
   askAgain: (id: Category) => sendCategory("category_ask", id),
 };
 
-// The blocks "Sites" and "Categories" come after the client blocks in every state, also with
-// no client.
+// A press of Turn on or Turn off asks the worker, which writes page_scripts (#406), and the next
+// paint shows what it did.
+function sendPageScripts(on: boolean): void {
+  const message: PageScriptsMessage = { type: "page_scripts", on };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+// The blocks Sites, Categories, and Page scripts come after the client blocks in every state, also
+// with no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
     ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
@@ -220,6 +270,7 @@ function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
     ...view.clients.map((client) => clientBlock(doc, client)),
     renderSites(doc, view.sites, { remove: sendRemove }),
     renderCategories(doc, view.categories, CATEGORY_ON),
+    renderPageScripts(doc, view.pageScripts, sendPageScripts),
   ];
 }
 
@@ -259,11 +310,11 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, sites, categories, alerts, prompt, browser, calls, stop }) => {
+  return ({ hostError, noClient, clients, sites, categories, pageScripts, alerts, prompt, browser, calls, stop }) => {
     showAlerts(alerts);
     showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients, sites, categories });
+    showStatus({ hostError, noClient, clients, sites, categories, pageScripts });
     showLog(calls);
     showStop(stop);
   };

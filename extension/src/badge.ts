@@ -7,10 +7,16 @@ import { BADGE_KEYS, UNKNOWN_CLIENT, readBadgeInputs, shownChange } from "./stor
 
 // The colors of STOP (spec 17.3, UI state D1). The other states keep the colors of
 // Chrome, as in M1: a color with alpha 0 gives them back (from general knowledge of
-// the Chromium badge, not tested live).
-const STOP_BACKGROUND = "#b3261e";
-const STOP_TEXT = "#ffffff";
-const CHROME_COLOR: [number, number, number, number] = [0, 0, 0, 0];
+// the Chromium badge, not tested live). The colors are arrays, not hex strings: the
+// real Chrome 158 refused the hex strings with "The color specification could not be
+// parsed" on the extensions page (2026-12-06).
+const STOP_BACKGROUND: [number, number, number, number] = [179, 38, 30, 255]; // #b3261e
+const STOP_TEXT: [number, number, number, number] = [255, 255, 255, 255]; // #ffffff
+// The other states give the background back to Chrome with alpha 0 (accepted, verified in the
+// worker console of Chrome 158, 2026-12-06). The text cannot take alpha 0 (refused, verified
+// the same day), so it takes opaque white, the text color that Chrome uses for its badge.
+const CHROME_BACKGROUND: [number, number, number, number] = [0, 0, 0, 0];
+const CHROME_TEXT: [number, number, number, number] = [255, 255, 255, 255];
 
 // Object.keys gives pid keys in number order, so the oldest pid comes first.
 function liveClients({ sets, gone }: BadgeInputs): string[] {
@@ -40,8 +46,8 @@ async function paint(): Promise<void> {
   const inputs = await readBadgeInputs();
   await Promise.all([
     chrome.action.setBadgeText({ text: badgeText(inputs) }),
-    chrome.action.setBadgeBackgroundColor({ color: inputs.stopped ? STOP_BACKGROUND : CHROME_COLOR }),
-    chrome.action.setBadgeTextColor({ color: inputs.stopped ? STOP_TEXT : CHROME_COLOR }),
+    chrome.action.setBadgeBackgroundColor({ color: inputs.stopped ? STOP_BACKGROUND : CHROME_BACKGROUND }),
+    chrome.action.setBadgeTextColor({ color: inputs.stopped ? STOP_TEXT : CHROME_TEXT }),
     chrome.action.setTitle({ title: badgeTitle(inputs, chrome.runtime.getManifest().name) }),
   ]);
 }

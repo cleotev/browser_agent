@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/cleotev/browser_agent/internal/proto"
 )
@@ -39,10 +38,12 @@ type variantTable struct {
 }
 
 // maxActText and maxWaitValue are the character limits of act text and wait_for
-// value (spec 17.3, Tool inputs). The field rows and the row fixes both use them.
+// value (spec 17.3, Tool inputs), and maxClipboardText of clipboard text (spec 17.5,
+// clipboard, item 1). The field rows and the row fixes both use them.
 const (
-	maxActText   = 10_000
-	maxWaitValue = 200
+	maxActText       = 10_000
+	maxWaitValue     = 200
+	maxClipboardText = 10_000
 )
 
 // refOrPoint is the target of most actions.
@@ -73,7 +74,6 @@ var actVariants = variantTable{
 			choices:  []choice{{groups: refOrPoint.groups}}, // None targets the focused node.
 			required: []string{"key"},
 			optional: []string{"modifiers"},
-			rule:     clipboardChord,
 			takes:    "tab_id, key, and optional ref or point (only one), modifiers, and quiet_ms",
 		},
 		{
@@ -122,6 +122,21 @@ var untilVariants = variantTable{
 		{values: []string{"ref"}, required: []string{"value"}, rule: valueIsRef, takes: "tab_id, value (a ref such as e5), and optional timeout_ms"},
 		{values: []string{"idle"}, takes: "tab_id and optional timeout_ms"},
 		{values: []string{"user_done"}, takes: "tab_id and optional timeout_ms"},
+	},
+}
+
+// clipboardVariants is the op rule of clipboard (spec 17.5, clipboard, items 1 and 2;
+// AM64). op is in common, as action is for actVariants, because unused refuses each
+// key that is not in common or in the fields of the row. The rows are in the order
+// of the draft enum, read then write, so values() equals it. No fix names op: the
+// selector is no field of a row (TestVariantFixNamesItsFields).
+var clipboardVariants = variantTable{
+	tool:     "clipboard",
+	selector: "op",
+	common:   []string{"tab_id", "op"},
+	rows: []variantRow{
+		{values: []string{"read"}, takes: "tab_id"},
+		{values: []string{"write"}, required: []string{"text"}, takes: "tab_id and text (1 to " + strconv.Itoa(maxClipboardText) + " characters)"},
 	},
 }
 
@@ -222,19 +237,6 @@ func (vt *variantTable) check(values map[string]json.RawMessage, row *variantRow
 func textNotEmpty(values map[string]json.RawMessage, fix string) *proto.Error {
 	if s, _ := jsonString(bytes.TrimSpace(values["text"])); s == "" {
 		return new(fieldRefusal("type needs text that is not empty", fix))
-	}
-	return nil
-}
-
-// clipboardChord refuses Meta with c, x, or v, in any case and with any other
-// modifier (spec 17.3, field rule 5). M4 adds the clipboard. The text names no
-// milestone (spec 17.4, Secrets, item 13).
-func clipboardChord(values map[string]json.RawMessage, _ string) *proto.Error {
-	key, _ := jsonString(bytes.TrimSpace(values["key"]))
-	var modifiers []string
-	_ = json.Unmarshal(values["modifiers"], &modifiers) // Absent leaves it empty.
-	if slices.Contains(modifiers, "Meta") && slices.Contains([]string{"c", "x", "v"}, strings.ToLower(key)) {
-		return new(fieldRefusal("LBA has no clipboard.", "Do not copy or paste. Use act with action type, or type_secret for a secret."))
 	}
 	return nil
 }

@@ -1,0 +1,33 @@
+[
+  {"id": "p-form-fill", "test": "T8", "category": "form", "page": "m4/form.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m4/form.html in a new tab. In one step, set the field \"Name\" to Ada and the field \"Color\" to Blue. Leave \"Password\" empty. Then click the button \"Submit\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "form", "ev": "submit", "form.name": "Ada", "form.color": "Blue"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "form_fill", "act:click"]},
+  {"id": "p-console", "test": "T8", "category": "console", "page": "m4/console.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m4/console.html in a new tab, and read its console errors. The page has a frame, and the frame logs an error of its own. Then open the page $base/m4/form.html, type the text of the first error that the page console.html itself logged, not an error of its frame, into the field \"Name\", and click \"Submit\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "form", "ev": "submit", "form.name": "lba-console-load-error"}, "count": 1}
+   ],
+   "needs": ["tab_open", "console_read", "read_page", "act:type", "act:click"]},
+  {"id": "p-network", "test": "T8", "category": "network", "page": "m4/network.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m4/network.html in a new tab. Start the request list of the tab, click the button \"Load data\", and list the requests. Then open the page $base/m4/form.html, type the HTTP status of the request to /auth into the field \"Name\", and click \"Submit\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "form", "ev": "submit", "form.name": "200"}, "count": 1}
+   ],
+   "needs": ["tab_open", "network_read", "read_page", "act:click", "act:type"]},
+  {"id": "p-gif", "test": "T8", "category": "gif", "page": "m4/steps.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m4/steps.html in a new tab. Start a recording of the tab, click \"Step 1\", then \"Step 2\", then stop the recording. If the stop gave a file path, open the page $base/m4/form.html, type yes into the field \"Name\", and click \"Submit\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "steps", "ev": "click", "id": "step2"}, "count": 1},
+     {"what": "report", "match": {"page": "form", "ev": "submit", "form.name": "yes"}, "count": 1}
+   ],
+   "needs": ["tab_open", "record_gif", "read_page", "act:click", "act:type"]},
+  {"id": "p-downloads", "test": "T8", "category": "downloads", "page": "m22/download.html",
+   "prompt": "Use only the browser tools of the MCP server lba. Do not use any other tool. Open the page $base/m22/download.html in a new tab. Click the link \"Report B\". The browser asks the user about the download. Wait for the answer of the user. Then list the downloads, open the page $base/m4/form.html, type the state of the newest download into the field \"Name\", and click \"Submit\". When the task is complete, reply with the one word DONE. If you cannot complete it, reply with FAILED and the reason.",
+   "check": [
+     {"what": "report", "match": {"page": "form", "ev": "submit", "form.name": "declined"}, "count": 1}
+   ],
+   "needs": ["tab_open", "read_page", "act:click", "downloads_list", "act:type"]}
+]

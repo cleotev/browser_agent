@@ -47,6 +47,8 @@ type call struct {
 	step   *CallStep // The step with the values in place, for the judge of a later wait.
 	client string    // The client key.
 
+	cleanup bool // A cleanup step sent it, so its reply file is cleanup-<nn>-<name>.json.
+
 	done     chan struct{}   // Closed at the reply, or when the daemon is gone.
 	raw      json.RawMessage // The whole reply line.
 	text     string          // The first text block of a tool result.

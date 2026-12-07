@@ -4,7 +4,18 @@
 import { handleStorageChange, refreshBadge } from "./badge.js";
 import { handleNavigationError, handleSetsChange, syncRules } from "./block_rules.js";
 import { handleCategoryMessage, refreshCategories } from "./categories.js";
-import { detachAll, handleDetach, handleEvent, onDownloadWillBegin, onResetTab, resetTab, stampCall } from "./cdp.js";
+import {
+  detachAll,
+  handleDetach,
+  handleEvent,
+  onDownloadWillBegin,
+  onFrameSession,
+  onNetworkEvent,
+  onResetTab,
+  resetTab,
+  sendRaw,
+  stampCall,
+} from "./cdp.js";
 import { runChecks } from "./checks/pipeline.js";
 import { PROTECTED_KIND } from "./checks/protected.js";
 import { SITE_KIND } from "./checks/site.js";
@@ -17,14 +28,17 @@ import {
   onClientGone,
   onClientUpdate,
   onDaemonHello,
+  registerCallEnd,
   registerChecks,
   registerControl,
+  registerRelease,
   registerTool,
   unknownTabError,
 } from "./dispatch.js";
 import {
   DOWNLOAD_KIND,
   downloadsGone,
+  dropClientLog,
   forgetDownloads,
   handleDownloadChanged,
   handleDownloadCreated,
@@ -40,7 +54,7 @@ import {
   moveHandoverTab,
   teardownHandovers,
 } from "./handover.js";
-import { dropInput } from "./input.js";
+import { dropInput, releaseTab } from "./input.js";
 import { dropKeys } from "./keys.js";
 import { dropAllLists, dropClientLists, onBlocksChange, onListsChange, setClientLists } from "./lists.js";
 import { showMarkRow } from "./mark_row.js";
@@ -52,7 +66,9 @@ import {
   onTeardown,
   startLink,
 } from "./native.js";
+import { dropNetwork, dropNetworkTab, enableInFrame, networkGone, noteNetwork, teardownNetwork } from "./network.js";
 import { handleNavigationTarget, handleTabCreated } from "./new_tab.js";
+import { handlePageScriptsMessage } from "./page_scripts.js";
 import { handleSiteMessage } from "./perm_store.js";
 import {
   closeWindowIfDone,
@@ -68,6 +84,7 @@ import {
   withdrawClient,
 } from "./prompt_router.js";
 import { registerKind } from "./prompts.js";
+import { dropRecording, frameAtEnd, moveRecording, recordingsGone, teardownRecordings } from "./recording.js";
 import { handleReplaced, onTabReplaced } from "./replace.js";
 import { markCallsLost, recordCall } from "./ring.js";
 import { keepSticky } from "./rules.js";
@@ -77,11 +94,19 @@ import { forgetGroup } from "./store.js";
 import { handleModeMessage, handleSetTabMode, teardownModes } from "./tab_mode.js";
 import { dropSafety, handleCommitted, teardownSafety } from "./tab_safety.js";
 import { act } from "./tools/act.js";
+import { clipboard } from "./tools/clipboard.js";
+import { consoleRead } from "./tools/consoleRead.js";
+import { downloadsList } from "./tools/downloadsList.js";
+import { evalJs } from "./tools/evalJs.js";
+import { fileUpload } from "./tools/fileUpload.js";
 import { find } from "./tools/find.js";
+import { formFill } from "./tools/formFill.js";
 import { handOver } from "./tools/handOver.js";
 import { navigate } from "./tools/navigate.js";
+import { networkRead } from "./tools/networkRead.js";
 import { pageText } from "./tools/pageText.js";
 import { readPage } from "./tools/readPage.js";
+import { recordGif } from "./tools/recordGif.js";
 import { screenshot } from "./tools/screenshot.js";
 import { secretSite } from "./tools/secretSite.js";
 import { browserStatus } from "./tools/status.js";
@@ -100,6 +125,14 @@ registerTool("screenshot", screenshot);
 registerTool("read_page", readPage);
 registerTool("find", find);
 registerTool("act", act);
+registerTool("form_fill", formFill);
+registerTool("file_upload", fileUpload);
+registerTool("record_gif", recordGif);
+registerTool("network_read", networkRead);
+registerTool("console_read", consoleRead);
+registerTool("clipboard", clipboard);
+registerTool("downloads_list", downloadsList);
+registerTool("eval_js", evalJs);
 registerTool("wait_for", waitFor);
 registerTool("hand_over", handOver);
 registerTool("tab_add", tabAdd);
@@ -109,6 +142,11 @@ registerControl("bind_prompt", handleBindPrompt);
 // The mode of the injection detector of the daemon (spec 17.4, Injection, modes, categories).
 registerControl("set_tab_mode", handleSetTabMode);
 registerChecks(runChecks);
+// The frame of a recording at the end of each call on its tab (spec 17.5, record_gif; D26).
+registerCallEnd(frameAtEnd);
+// The release of a cancel (spec 17.5, Cancel of a call), as the release of Stop. allSettled takes
+// a refused send.
+registerRelease((tabId) => void Promise.allSettled(releaseTab(tabId, sendRaw)));
 registerKind("site", SITE_KIND);
 registerKind("protected", PROTECTED_KIND);
 registerKind("download", DOWNLOAD_KIND);
@@ -152,6 +190,11 @@ onTeardown(syncRules);
 // The signals of a download name the tabs of the old sets (spec 17.4, Downloads). The held
 // downloads and their prompts stay (A22, A31).
 onTeardown(forgetDownloads);
+// A teardown ends each recording with no file, for both reasons (spec 17.5, record_gif, item 5;
+// AM63).
+onTeardown(teardownRecordings);
+// A teardown ends each network list, for both reasons (spec 17.5, network_read, item 6; AM47).
+onTeardown(teardownNetwork);
 onDaemonHello(({ client, lists }) => setClientLists(client, lists));
 onBlocksChange(syncRules);
 // The block entries of the blocked categories and category_state follow each change of the
@@ -163,23 +206,40 @@ onClientGone(endClientHandovers);
 onClientGone(dropClientLists);
 // After withdrawClient: a download prompt of the client stays for the person, with `exited`.
 onClientGone(downloadsGone);
-// A tab that leaves its set ends its waiters and its handover, and a replaced tab moves
-// them and the notification (plan R17).
+// The download_log list of the client id goes (spec 17.5, downloads_list, item 2). A port loss
+// keeps it, and addGone drops the list of a dropped exit (AM62).
+onClientGone(dropClientLog);
+// After dropClient, which takes the tab set first: the recordings of the client id go, by the id.
+onClientGone(recordingsGone);
+// The network lists of the client id end. Its Network.disable goes out in the turn of the event,
+// before the detach of dropClient, which comes after its store read (AM11, AM32).
+onClientGone(networkGone);
+// A tab that leaves its set ends its waiters, its handover, its recording, and its network list,
+// and a replaced tab moves the first three and the notification (plan R17, AM47).
 onTabDropped(dropTabWaiters);
 onTabDropped(dropTabHandover);
+onTabDropped(dropRecording);
+onTabDropped(dropNetworkTab);
 onTabReplaced(moveWaiters);
 onTabReplaced(moveHandoverTab);
 onTabReplaced(moveDownloads);
+onTabReplaced(moveRecording);
 onClientUpdate(retitleGroups);
 onDialogOpen(endForDialog);
 onMarkChange(showMarkRow);
 onResetTab(dropInput);
 onResetTab(dropKeys);
+// Each unlink ends the network list of the tab, with no command: the detach ends the domain.
+onResetTab(dropNetwork);
 chrome.debugger.onDetach.addListener(handleDetach);
 chrome.debugger.onEvent.addListener(handleEvent);
 // A download of an agent tab is held and asked about, and one of a user tab is not touched
 // (spec 17.4, Downloads). Page.downloadWillBegin of an attached tab is its default signal.
 onDownloadWillBegin(noteWillBegin);
+// The list of network_read takes the Network events of a tab with a list, and turns Network on
+// in each frame session that attaches while the tab has one (spec 17.5, network_read; INV J5).
+onNetworkEvent(noteNetwork);
+onFrameSession(enableInFrame);
 chrome.downloads.onCreated.addListener(handleDownloadCreated);
 // The local path that comes after onCreated names the file in its open prompt (#321).
 chrome.downloads.onChanged.addListener(handleDownloadChanged);
@@ -230,8 +290,9 @@ chrome.windows.onRemoved.addListener((windowId) => {
 });
 chrome.runtime.onConnect.addListener(handlePanelConnect);
 // One listener: a prompt answer, a profile pick, a Remove of a saved site, a Stop or
-// Resume of the panel, a Done or a Clear of an alert, or an Allow or an Ask again of a
-// category. It returns nothing, because a sendMessage waits on a listener that returns true.
+// Resume of the panel, a Done or a Clear of an alert, an Allow or an Ask again of a
+// category, or a Turn on or Turn off of Page scripts. It returns nothing, because a
+// sendMessage waits on a listener that returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
   handleSiteMessage(message);
@@ -239,6 +300,7 @@ chrome.runtime.onMessage.addListener((message: unknown) => {
   handleHandoverMessage(message);
   handleModeMessage(message);
   handleCategoryMessage(message);
+  handlePageScriptsMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);

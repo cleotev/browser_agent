@@ -1,0 +1,1 @@
+{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "downloads_list", "args": {"max": 10}}

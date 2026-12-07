@@ -12,7 +12,7 @@ import (
 )
 
 // allOn are the settings that give every tool.
-var allOn = config.Settings{Launch: true, Screenshots: true}
+var allOn = config.Settings{Launch: true, Screenshots: true, DevTools: true, EvalJS: true}
 
 // toolNamed returns the definition of a tool, with every tool on.
 func toolNamed(t *testing.T, name string) *toolDef {

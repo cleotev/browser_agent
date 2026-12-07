@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m4 upload</title>
+</head>
+<body>
+<form id="form">
+<p><button id="choose" type="button">Choose file</button> <label id="file-label" for="file" hidden>File</label> <input id="file" name="file" type="file" hidden></p>
+<p><button id="send" type="button">Send</button></p>
+</form>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "upload", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+var form = document.getElementById("form");
+var file = document.getElementById("file");
+var choose = document.getElementById("choose");
+var params = new URLSearchParams(location.search);
+var plain = params.get("plain") === "1";
+var two = params.get("two") === "1";
+var dead = params.get("dead") === "1";
+if (plain) {
+  choose.hidden = true;
+  file.hidden = false;
+  document.getElementById("file-label").hidden = false;
+}
+if (two) {
+  var second = document.createElement("input");
+  second.id = "file2";
+  second.name = "file2";
+  second.type = "file";
+  second.hidden = true;
+  form.appendChild(second);
+}
+var mode = (plain ? "plain" : two ? "two" : "button") + (dead ? "-dead" : "");
+window.addEventListener("load", function () { report("load", null, mode); });
+// With dead=1, Choose file opens no file chooser: a control whose click gives no chooser.
+if (!dead) {
+  choose.addEventListener("click", function () { file.click(); });
+}
+document.getElementById("send").addEventListener("click", function () {
+  fetch("/upload?page=upload&ev=submit", {method: "POST", body: new FormData(form)});
+});
+</script>
+</body>
+</html>

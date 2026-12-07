@@ -167,7 +167,7 @@ test("R17 a tab that leaves its agent set and stays open keeps its entry but its
   assert.equal(env.chrome.tabs.closed.has(tab), false);
   assert.equal(env.chrome.debugger.attached.has(tab), false);
   assert.deepEqual(stored(env)[tab], withoutHandover(before));
-  assert.deepEqual(before, { ...FILLED, secret_typed: true });
+  assert.deepEqual(before, { ...FILLED, secret_typed: true, secret_in_page: true });
 });
 
 // --- A worker start and a port loss (A22, A26, A31)
@@ -343,7 +343,7 @@ test("R7 (4) a history move on a tab with no secret_typed writes nothing", async
 });
 
 for (const [name, teardown] of TEARDOWNS) {
-  test(`R7 (4) ${name} keeps secret_typed and history_move with the masked nodes`, async (t) => {
+  test(`R7 (4) ${name} keeps secret_typed, history_move, and secret_in_page with the masked nodes`, async (t) => {
     const env = await bootSafety(t);
     await safety(env).markSecretTyped(TAB);
     env.chrome.fireCommitted(TAB, { qualifiers: ["forward_back"] });
@@ -358,7 +358,7 @@ for (const [name, teardown] of TEARDOWNS) {
 
     assert.deepEqual(stored(env), {
       [TAB]: { ...DEFAULT, masked: [FIELD], secret_typed: true, history_move: true },
-      [OTHER_TAB]: { ...DEFAULT, secret_typed: true },
+      [OTHER_TAB]: { ...DEFAULT, secret_typed: true, secret_in_page: true },
     });
     assert.equal(await safety(env).masksAllText(TAB), true);
   });
@@ -403,6 +403,31 @@ test("maskNode of a password field stores the mark password, a record keeps it a
   assert.deepEqual(stored(env)[OTHER_TAB].masked, [{ node: 3, later: 1 }, { ...FIELD, password: true }], "only that record changes, in its place");
   await s.maskNode(OTHER_TAB, { node: 3 }, true);
   assert.deepEqual(stored(env)[OTHER_TAB].masked[0], { node: 3, later: 1, password: true }, "the other property stays");
+});
+
+// #419 (AM45): the kind `field` of a masked node, which the copy check of a chord reads.
+test("#419 maskNode stores the kind field, a stored record with none or another kind gets it in one write with its mark and its other properties, and a mask of the same kind or with no kind writes nothing", async (t) => {
+  const env = await bootSafety(t);
+  const s = safety(env);
+  await s.maskNode(TAB, { node: 8, extra: 1 }, false, "other");
+  await s.maskNode(TAB, IN_FRAME, true, "input");
+  assert.deepEqual(stored(env)[TAB].masked, [{ node: 8, field: "other" }, { ...IN_FRAME, password: true, field: "input" }]);
+
+  const count = writes(env);
+  await s.maskNode(TAB, { node: 8 }, false, "other");
+  await s.maskNode(TAB, IN_FRAME);
+  await s.maskNode(TAB, IN_FRAME, true, "input");
+  assert.equal(writes(env), count, "a mask of the same kind, or with no kind, writes nothing");
+
+  // A record of a worker before #419 (no field), with a property of a later issue.
+  await env.mods.store.changeSession("tab_safety", () => ({ [OTHER_TAB]: { ...DEFAULT, masked: [{ node: 3, later: 1 }, FIELD] } }));
+  const before = writes(env);
+  await s.maskNode(OTHER_TAB, { node: 3 }, true, "textarea");
+  assert.equal(writes(env), before + 1, "the mark and the kind in one write");
+  assert.deepEqual(stored(env)[OTHER_TAB].masked, [{ node: 3, later: 1, password: true, field: "textarea" }, FIELD], "only that record changes, in its place");
+  await s.maskNode(OTHER_TAB, { node: 3 }, false, "other");
+  assert.equal(writes(env), before + 2, "another kind in one write");
+  assert.deepEqual(stored(env)[OTHER_TAB].masked[0], { node: 3, later: 1, password: true, field: "other" }, "the mark and the other property stay");
 });
 
 test("an entry that returns to the default leaves the key, and the key goes with its last entry", async (t) => {
@@ -489,10 +514,10 @@ test("unmaskWhere removes the masked nodes that its test takes, in one write, an
   await s.unmaskWhere(TAB, (key: any) => (seen.push(key), key.frame === "F1"));
   assert.equal(writes(env), count + 1);
   assert.deepEqual(seen, [FIELD, IN_FRAME], "the test reads each stored key");
-  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, masked: [FIELD], secret_typed: true });
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, masked: [FIELD], secret_typed: true, secret_in_page: true });
 
   await s.unmaskWhere(TAB, () => true);
-  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true }, "secret_typed stays");
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, secret_typed: true, secret_in_page: true }, "secret_typed and secret_in_page stay");
 });
 
 test("isSticky matches the frame and the node", async (t) => {
@@ -551,7 +576,7 @@ test("takeHandover with done on a CAPTCHA record sets captcha_done in the same s
   await safety(env).beginHandover(TAB, HANDOVER);
   const count = writes(env);
 
-  assert.deepEqual(await safety(env).takeHandover(TAB, true), HANDOVER);
+  assert.deepEqual(await safety(env).takeHandover(TAB, { sign: false }), HANDOVER);
   assert.equal(writes(env), count + 1, "one write");
   assert.deepEqual(stored(env)[TAB], { ...DEFAULT, captcha_done: true });
 
@@ -560,10 +585,21 @@ test("takeHandover with done on a CAPTCHA record sets captcha_done in the same s
   assert.equal("tab_safety" in session(env), false, "the default entry goes");
 });
 
-test("takeHandover sets no captcha_done for a request record with done, or for a CAPTCHA record with no done", async (t) => {
+test("takeHandover with done and a sign on a request record sets captcha_done in the same step (#468)", async (t) => {
+  const env = await bootSafety(t);
+  const request = { ...HANDOVER, kind: "request", reason: "Pick a seat" };
+  await safety(env).beginHandover(TAB, request);
+  const count = writes(env);
+
+  assert.deepEqual(await safety(env).takeHandover(TAB, { sign: true }), request);
+  assert.equal(writes(env), count + 1, "one write");
+  assert.deepEqual(stored(env)[TAB], { ...DEFAULT, captcha_done: true });
+});
+
+test("takeHandover sets no captcha_done for a request record with done and no sign, or for a CAPTCHA record with no done", async (t) => {
   const env = await bootSafety(t);
   await safety(env).beginHandover(TAB, { ...HANDOVER, kind: "request", reason: "Pick a seat" });
-  await safety(env).takeHandover(TAB, true);
+  await safety(env).takeHandover(TAB, { sign: false });
   await safety(env).beginHandover(OTHER_TAB, HANDOVER);
   await safety(env).takeHandover(OTHER_TAB);
   assert.equal("tab_safety" in session(env), false);

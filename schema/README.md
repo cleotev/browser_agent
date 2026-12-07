@@ -1,6 +1,6 @@
 # Schemas and fixtures
 
-This folder holds the wire contract of protocol 3: the M1 forms of spec 17.1 with the M2.1 changes of spec 17.3 and the M2.2 changes of spec 17.4. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, 17.3, and 17.4.
+This folder holds the wire contract of protocol 4: the M1 forms of spec 17.1 with the M2.1 changes of spec 17.3, the M2.2 changes of spec 17.4, and the M4 changes of spec 17.5. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, 17.3, 17.4, and 17.5.
 
 | File | Content |
 |---|---|
@@ -13,8 +13,8 @@ The `$id` values are identifiers. Nothing fetches them.
 `messages.schema.json` has four kinds of `$defs`:
 
 - Shared defs: the field shapes before the forms.
-- The 20 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
-- `fields_<tool>`: the content of `result` in the MCP block. Tab tools also use them for `result` in `result_<tool>`. There are two exceptions. The MCP block of `screenshot` uses `mcp_result.schema.json#/$defs/screenshot_result`, which has no `data`. `hint`, which only the daemon adds, is in `fields_read_page` and `fields_find`, and `result_read_page` and `result_find` refuse it with `"properties": {"hint": false}`. `browser_launch` shares `fields_browser_status`, where `started` and `stopped` are optional.
+- The 21 forms in the root `oneOf`: `request`, `response_*`, `control_*`, and `event_*`.
+- `fields_<tool>`: the content of `result` in the MCP block. Tab tools also use them for `result` in `result_<tool>`. There are three exceptions. The MCP block of `screenshot` uses `mcp_result.schema.json#/$defs/screenshot_result`, which has no `data`. The MCP block of `record_gif` uses `mcp_result.schema.json#/$defs/fields_record_gif_mcp`, which has the count of the frames and not the images. `hint`, which only the daemon adds, is in `fields_read_page` and `fields_find`, and `result_read_page` and `result_find` refuse it with `"properties": {"hint": false}`. `browser_launch` shares `fields_browser_status`, where `started` and `stopped` are optional.
 - `result_<tool>`: the inner result of one tool.
 
 ## The `client` field
@@ -162,7 +162,7 @@ Spec 17.1 (Result composition) states the inner keys. The daemon table of spec 1
 
 The daemon drops `browser_id` and `cdp`.
 
-The MCP block has no tool name, so `result` is an `anyOf` of the twelve `fields_*` defs and `screenshot_result`. The schema does not tie `result` to a tool.
+The MCP block has no tool name, so `result` is an `anyOf` of the twenty `fields_*` defs and `screenshot_result`: the twelve of M2.2 and the eight of M4, where `record_gif` has `fields_record_gif_mcp` in place of `fields_record_gif`. The schema does not tie `result` to a tool.
 
 ## `browser_launch`
 
@@ -170,11 +170,11 @@ No envelope carries `results/browser_launch.json`. It is the value that #19 hand
 
 ## Responses to control messages
 
-`ping`, `set_tab_mode`, and `bind_prompt` get the generic response `{ok: true, result: {}}`. The bind answer arrives later as a `bind_result` event.
+`ping`, `set_tab_mode`, `bind_prompt`, and `cancel` get the generic response `{ok: true, result: {}}`. The bind answer arrives later as a `bind_result` event. The extension answers `cancel` also for an id that it does not know.
 
 ## Versions
 
-`v` and `protocol_version` are integers of 3 or more. The current value is 3 (spec 17.4, Protocol). The values 1 and 2 fail (`invalid/v1.json`, `invalid/v2.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`).
+`v` and `protocol_version` are integers of 4 or more. The current value is 4 (spec 17.5). The values 1, 2, and 3 fail (`invalid/v1.json`, `invalid/v2.json`, `invalid/v3.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`).
 
 ## M2.1 (protocol 2)
 
@@ -214,6 +214,23 @@ Spec 17.4 is normative for these changes. Sections 17.1 and 17.3 stay in force w
 - `hand_over`, `tab_add`, and `secret_site` have `fields_<tool>` and `result_<tool>` defs. `fields_hand_over` has `state: "user"`, and `fields_tab_add` is empty. `secret_site` is an inner request, with no tool in the list. Its result has `tab_id` and `result` (`top_site`, `frame_site`), and no `page`. `fields_secret_site` is not in the MCP block.
 - The MCP events add `captcha_detected`, `user_done`, and `download_pending`, each with `name` and `tab_id`, and `download_done`, which has `answer` too.
 - An MCP success takes `injection_suspected`, and its only value is `true`.
+
+## M4 (protocol 4)
+
+Spec 17.5 is normative for these changes. Sections 17.1, 17.3, and 17.4 stay in force where 17.5 does not change them.
+
+- Protocol 4 on every link. A mixed build of M2.2 and M4 returns `protocol_mismatch` with both numbers, because an older side refuses an unknown prompt rule (D6). Every valid fixture has `v: 4`, and `invalid/v3.json` fails only for its version.
+- `error_code` adds `script_off`, `not_recording`, and `clipboard_denied` after `declined`. The files `valid/response_error_<code>.json` hold the message, the fix, and the source of each, and of `path_blocked`. `script_off` has the source `user`. `secret_visible` has two more files: `response_error_secret_visible_chord.json` (the copy and cut chords) and `response_error_secret_visible_eval_js.json` (`eval_js`, AM44, AM57). `response_error_secret_visible.json` of M2.2 keeps the fix of `screenshot`.
+- `prompt_rule` adds `file_upload` and `clipboard_read`. Both are of the kind `protected`, with the source `builtin` (D37; `valid/response_prompt_file_upload.json`, `valid/response_prompt_clipboard_read.json`). A rule of no milestone fails (`invalid/prompt_unknown_rule_m4.json`).
+- `page` adds six optional keys (D13). `console` (`page_console`: `level`, `source`, `text`, `url?`) and `requests` (`page_request`: `id`, `method`, `url`, `status?`, `type`, `error?`) have at most 100 entries, newest last. `downloads` (`page_download`: `id`, `name`, `path?`, `url`, `state`) has at most 50, newest first. The extension cuts each list to `max` from the newest (AM37). `level` is `error`, `warning`, or `info`: the extension maps the Chrome levels `log` and `debug` to `info` (AM8). `source` is `console`, `exception`, `network`, or `other`. `type` is the CDP resource type, and `status` is absent while no response came (D20, AM39). `state` is `held`, `in_progress`, `complete`, `interrupted`, or `declined` (D29). `headers` (`page_headers`) is `{request, response}`, each a list of `{name, value}`, with no other key (AM37). The value of `Authorization`, `Proxy-Authorization`, `Cookie`, and `Set-Cookie` is `***` (D20): a description states it, and the schema does not check it. `script` and `clipboard` are strings of at most 20,000 characters (D18, D32). As rule 14 says for `items`, the schema takes each key in the page of any tool.
+- The caps of AM46 (`capped_string`): each `url`, each `path`, and each header `value` has at most 2,000 code points. A console `text` has at most 500, and the `error` of a request at most 200. The extension cuts a longer string at a code point border, and a `data:` URL keeps only its scheme and media type. The schema checks only the length.
+- `dropped`, a count, is in `result` and not in `page` (AM8; `invalid/results/console_read_dropped_in_page.json`).
+- `downloads_list` has no tab (AM6). Its inner result has `page` and `result` and no `tab_id`, and its page has `url` and `title` as empty strings. In the MCP block, `success` replaces its `dependentRequired` (a `page` needs `tab_id`) with an `if`/`else`: a page with `downloads` needs no `tab_id`, and each other page still does (AM6, AM29; `valid/mcp/success_downloads_list.json`, `invalid/mcp/success_page_no_tab.json`). `invalid/mcp/page_no_tab_id.json` still fails.
+- `request` adds an `allOf` with one `if`/`then` for each of the nine inner requests `form_fill`, `file_upload`, `downloads_list`, `clipboard`, `console_read`, `network_read`, `record_gif`, `eval_js`, and `secret_site`: the `args` of that tool match its closed `args_<tool>` def. `args` stays an open object for each other tool, and the `properties` of `request` have no new key. `level` and `max` are optional, and the extension applies their defaults (AM41). `args_downloads_list` has no `tab_id` (AM6). `args_eval_js` has no `frame` (AM5). `args_file_upload` requires `path` (1 to 1,024 characters), `shown`, and `size` (AM4, AM64).
+- `form_fill` is one inner request (AM1). Its `fields` has 0 to 20 items (`fill_field`, AM23). Each has `index` (0 to 19, its place in the input of the client) and `ref`, and exactly one of `value`, `option`, or `field` with `secret` (`secret_field`, `fill_secret`: `site`, `value`) (AM41). Its `form_fill` (`fill_input`) is required: the client input, 1 to 20 items of `ref`, `value?`, and `option?`, with no secret. `args_secret_site` takes the same `form_fill` list on a step of a `form_fill` (AM21, AM41), and `fields_secret_site` does not change.
+- The eight tools have `fields_<tool>` and `result_<tool>` defs. `result_form_fill`, `result_file_upload`, `result_clipboard`, and `result_record_gif` have the form of `result_act`, so `result_record_gif` has a `page` too (AM41). `result_console_read` requires `page.console`, `result_eval_js` requires `page.script`, and `result_network_read` requires exactly one of `page.requests` and `page.headers`. `fields_form_fill` has the keys of `fields_act` and `fields`: one entry `{index, ref, ok, error?}` for each field, with `error` (`code`, `message`) exactly when `ok` is `false` (AM2, AM64). `fields_file_upload` adds `file` (`name`, `size`). `fields_clipboard` has `ok: true`, also on a read (AM64). `fields_console_read` has `dropped`. `fields_network_read` has `listening`, also on the form with `id` (AM41). `fields_record_gif` has `recording: true` for `start`, and `frames` (at most 200 base64 JPEG strings) and `skipped` for `stop`. `fields_downloads_list` and `fields_eval_js` are empty.
+- The MCP block of `record_gif` uses `fields_record_gif_mcp`: `recording: true`, or `frames` (a count), `skipped`, and `path?`. The daemon gives the count and the path of the GIF file, not the images (D27, plan 7.1; `invalid/mcp/success_record_gif_frames_list.json`).
+- `control_cancel` is a new form (#467; spec 17.5, Cancel of a call). Its `args` has only `id`, the id of the request to end, and `id` is required (`valid/control_cancel.json`, `invalid/cancel_no_id.json`). The version stays 4.
 
 ## Invalid fixtures
 
@@ -262,6 +279,22 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/set_tab_mode_match_over_200.json` | `valid/control_set_tab_mode.json` | `/args/match` = U+1F600 201 times |
 | `invalid/lists_builtin_source.json` | `valid/event_hello_daemon_lists.json` | `/lists/block/0/source` = `"builtin"` |
 | `invalid/lists_item_over_100.json` | `valid/event_hello_daemon_lists.json` | `/lists/block/0/host` = `a` 101 times |
+| `invalid/v3.json` | `valid/event_group_lost.json` | `/v` = `3` |
+| `invalid/prompt_unknown_rule_m4.json` | `valid/response_prompt_file_upload.json` | `/prompt/rules` = `["clipboard_write"]` |
+| `invalid/request_form_fill_two_kinds.json` | `valid/request_form_fill.json` | Add `/args/fields/0/option` = `"Blue"` |
+| `invalid/request_form_fill_21.json` | `valid/request_form_fill.json` | `/args/fields` = 21 copies of `{"index": 0, "ref": "e2", "value": "Ada"}` |
+| `invalid/request_form_fill_no_index.json` | `valid/request_form_fill.json` | Remove `/args/fields/0/index` |
+| `invalid/request_form_fill_secret_no_field.json` | `valid/request_form_fill.json` | Remove `/args/fields/2/field` |
+| `invalid/request_form_fill_field_no_secret.json` | `valid/request_form_fill.json` | Remove `/args/fields/2/secret` |
+| `invalid/request_form_fill_no_list.json` | `valid/request_form_fill.json` | Remove `/args/form_fill` |
+| `invalid/request_secret_site_form_fill_secret.json` | `valid/request_secret_site_form_fill.json` | Add `/args/form_fill/2/secret` = `"Password"` |
+| `invalid/request_eval_js_frame.json` | `valid/request_eval_js.json` | Add `/args/frame` = `"f1"` |
+| `invalid/request_eval_js_script_over.json` | `valid/request_eval_js.json` | `/args/script` = `a` 10,001 times |
+| `invalid/request_file_upload_no_shown.json` | `valid/request_file_upload.json` | Remove `/args/shown` |
+| `invalid/request_file_upload_no_size.json` | `valid/request_file_upload.json` | Remove `/args/size` |
+| `invalid/request_clipboard_bad_op.json` | `valid/request_clipboard_read.json` | `/args/op` = `"copy"` |
+| `invalid/request_record_gif_bad_op.json` | `valid/request_record_gif_start.json` | `/args/op` = `"pause"` |
+| `invalid/cancel_no_id.json` | `valid/control_cancel.json` | Remove `/args/id` |
 | `invalid/results/read_page_ref_number.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `5` |
 | `invalid/results/read_page_ref_selector.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `"button.buy"` |
 | `invalid/results/read_page_hint.json` | `valid/results/read_page.json` | Add `/result/hint` = `"..."` |
@@ -269,6 +302,18 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/results/act_unknown_method.json` | `valid/results/act_select_script.json` | `/result/method` = `"magic"` |
 | `invalid/results/act_download_unknown.json` | `valid/results/act_download.json` | `/result/download` = `"maybe"` |
 | `invalid/results/hand_over_state_agent.json` | `valid/results/hand_over.json` | `/result/state` = `"agent"` |
+| `invalid/results/record_gif_no_page.json` | `valid/results/record_gif_start.json` | Remove `/page` |
+| `invalid/results/record_gif_frames_over.json` | `valid/results/record_gif_stop.json` | `/result/frames` = `"/9j/4AAQ"` 201 times |
+| `invalid/results/network_read_url_over.json` | `valid/results/network_read.json` | `/page/requests/0/url` = 2,001 code points (`http://127.0.0.1:8765/` and `a` to the count) |
+| `invalid/results/network_read_header_over.json` | `valid/results/network_read_headers.json` | `/page/headers/response/1/value` = `a` 2,001 times |
+| `invalid/results/downloads_list_url_over.json` | `valid/results/downloads_list.json` | `/page/downloads/0/url` = 2,001 code points (`http://127.0.0.1:8765/download?name=` and `a` to the count) |
+| `invalid/results/downloads_list_path_over.json` | `valid/results/downloads_list.json` | `/page/downloads/1/path` = 2,001 code points (`/Users/u/Downloads/` and `a` to the count) |
+| `invalid/results/downloads_list_bad_state.json` | `valid/results/downloads_list.json` | `/page/downloads/0/state` = `"failed"` |
+| `invalid/results/console_read_text_over.json` | `valid/results/console_read.json` | `/page/console/0/text` = `a` 501 times |
+| `invalid/results/console_read_level_log.json` | `valid/results/console_read.json` | `/page/console/0/level` = `"log"` |
+| `invalid/results/console_read_dropped_in_page.json` | `valid/results/console_read.json` | Add `/page/dropped` = `0` |
+| `invalid/results/network_read_both.json` | `valid/results/network_read.json` | Add `/page/headers` = the `headers` of `valid/results/network_read_headers.json` |
+| `invalid/results/network_read_headers_id.json` | `valid/results/network_read_headers.json` | Add `/page/headers/id` = `"1000.12"` |
 | `invalid/mcp/no_events.json` | `valid/mcp/error_no_browser.json` | Remove `/events` |
 | `invalid/mcp/has_cdp.json` | `valid/mcp/success_navigate.json` | Add `/cdp` = `["Page.navigate"]` |
 | `invalid/mcp/result_has_cdp.json` | `valid/mcp/success_navigate.json` | Add `/result/cdp` = `["Page.navigate"]` |
@@ -286,3 +331,5 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/mcp/injection_suspected_false.json` | `valid/mcp/success_read_page_injection.json` | `/injection_suspected` = `false` |
 | `invalid/mcp/download_done_no_answer.json` | `valid/mcp/success_tab_list_events_m22.json` | Remove `/events/3/answer` |
 | `invalid/mcp/browser_status_count_negative.json` | `valid/mcp/success_browser_status_policy.json` | `/result/user_policy_skipped` = `-1` |
+| `invalid/mcp/success_record_gif_frames_list.json` | `valid/mcp/success_record_gif_stop.json` | `/result/frames` = `["/9j/4AAQ","/9j/4AAR"]` |
+| `invalid/mcp/success_page_no_tab.json` | `valid/mcp/success_downloads_list.json` | Remove `/page/downloads` |

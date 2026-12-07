@@ -1,6 +1,7 @@
 // read_page: the kept nodes of a tab with refs, in page order (spec 17.3, Refs and
 // Results, item 1). The daemon checks `filter`, `max_items`, and the type of `cursor`.
 
+import { checkCaptcha } from "../captcha.js";
 import { withCall } from "../cdp.js";
 import { landedPage } from "../checks/pipeline.js";
 import type { ToolHandler } from "../dispatch.js";
@@ -35,11 +36,13 @@ function cursorOf(cursor: string | undefined): Cursor | undefined {
   });
 }
 
-// The commit and the cursor check come after the last await, so the items, the
-// generation, and the stored tree are of one table. A cursor of another generation
-// is stale (spec 17.3, Refs, item 3), also when the read gave the same generation. The mask
-// of the tab is read before the commit (spec 17.4, Secrets, item 10): a node that this commit
-// finds empty or gone shows no value either way.
+// The commit and the items come after the last await of the read, with no await between
+// them, so the items, the generation, and the stored tree are of one table. A cursor of
+// another generation is stale (spec 17.3, Refs, item 3), also when the read gave the same
+// generation. The mask of the tab is read before the commit (spec 17.4, Secrets, item 10): a
+// node that this commit finds empty or gone shows no value either way. Then the CAPTCHA check
+// runs on that stored tree, also before a stale_ref, because this read stored a new tree, and
+// the response waits for the start of a handover (#468).
 export const readPage: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -49,10 +52,11 @@ export const readPage: ToolHandler = (call) =>
     const read = await readTree(session, tabId);
     const [page, mask] = await Promise.all([landedPage(call, tabId), readMask(tabId)]);
     const table = commitTree(tabId, read);
+    const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems, mask);
+    await checkCaptcha(tabId, call.client);
     if (cursor !== undefined && cursor.generation !== table.generation) {
       throw new ToolError({ ...staleRefError(), message: "The page changed since this cursor was made." });
     }
-    const { items, moreCursor } = pageItems(table, filter, cursor?.offset ?? 0, maxItems, mask);
     return {
       tab_id: tabId,
       page: { ...page, items },

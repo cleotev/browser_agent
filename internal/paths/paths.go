@@ -114,13 +114,29 @@ func PairingPath() (string, error) { return child(StateDir, "pairing.json") }
 // of Home.
 func PairingLockPath() (string, error) { return child(StateDir, "pairing.lock") }
 
+// RecordingsDir returns the folder of the GIF files of record_gif (spec 17.5,
+// record_gif; D27). It returns the error of Home.
+func RecordingsDir() (string, error) { return child(StateDir, "recordings") }
+
+// ChromeDataDir returns Chrome's data folder. A build with the tag lbatest can move
+// it, to a scratch home or into the test root. It returns the error of Home.
+func ChromeDataDir() (string, error) {
+	if h := testChromeHome(); h != "" {
+		return filepath.Join(h, chromeDataRel), nil
+	}
+	if r := testRoot(); r != "" {
+		return filepath.Join(r, "chrome"), nil
+	}
+	return child(Home, chromeDataRel)
+}
+
 // LocalStatePath returns Chrome's Local State file. It returns the error of Home.
-func LocalStatePath() (string, error) { return child(chromeDataDir, "Local State") }
+func LocalStatePath() (string, error) { return child(ChromeDataDir, "Local State") }
 
 // RegistrationDir returns the folder of the native messaging registration file.
 // It returns the error of Home. Do not call EnsureDir on it: Chrome owns this
 // folder, not LBA.
-func RegistrationDir() (string, error) { return child(chromeDataDir, "NativeMessagingHosts") }
+func RegistrationDir() (string, error) { return child(ChromeDataDir, "NativeMessagingHosts") }
 
 // SocketPath returns the socket of the daemon with this pid. One pid always gives
 // the same path. It returns ErrSocketPathLong if the path is over 103 bytes, and
@@ -172,17 +188,6 @@ func child(base func() (string, error), name string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
-}
-
-// chromeDataDir returns Chrome's data folder. It returns the error of Home.
-func chromeDataDir() (string, error) {
-	if h := testChromeHome(); h != "" {
-		return filepath.Join(h, chromeDataRel), nil
-	}
-	if r := testRoot(); r != "" {
-		return filepath.Join(r, "chrome"), nil
-	}
-	return child(Home, chromeDataRel)
 }
 
 // socketName returns the socket file name of the daemon with this pid.

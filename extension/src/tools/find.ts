@@ -3,6 +3,7 @@
 // record item 10), and then sends no CDP command and does not attach. Else it reads
 // the tree once. The daemon checks `query` and `max_results`.
 
+import { checkCaptcha } from "../captcha.js";
 import { withCall } from "../cdp.js";
 import { detachedError } from "../cdp_errors.js";
 import { landedPage } from "../checks/pipeline.js";
@@ -13,9 +14,12 @@ import { commitTree, findMatches, freshTable, readTree, tableOf } from "../tree.
 
 const DEFAULT_MAX_RESULTS = 5;
 
-// The commit comes after the last await, as in read_page. A stored tree that a reset
-// took during the call leaves no table. A name under a masked node reads `***`, so a guessed
-// value gives no match (spec 17.4, Secrets, item 10; A9).
+// The commit and the matches come after the last await of the read, as in read_page. A
+// stored tree that a reset took during the call leaves no table. A name under a masked node
+// reads `***`, so a guessed value gives no match (spec 17.4, Secrets, item 10; A9). A find
+// that read the tree then runs the CAPTCHA check on the stored tree, and the response waits
+// for the start of a handover, as in read_page. A find on a fresh stored tree reads nothing
+// and runs no check (#468).
 export const find: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -25,9 +29,11 @@ export const find: ToolHandler = (call) =>
     const [page, mask] = await Promise.all([landedPage(call, tabId), readMask(tabId)]);
     const table = read === undefined ? tableOf(tabId) : commitTree(tabId, read);
     if (table === undefined) throw new ToolError(detachedError(tabId));
+    const matches = findMatches(table, query, maxResults, mask);
+    if (read !== undefined) await checkCaptcha(tabId, call.client);
     return {
       tab_id: tabId,
-      page: { ...page, matches: findMatches(table, query, maxResults, mask) },
+      page: { ...page, matches },
       result: { generation: table.generation },
     };
   });

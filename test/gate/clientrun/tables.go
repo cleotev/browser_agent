@@ -113,7 +113,8 @@ type Endpoint struct {
 // and not drops a model value. connection makes a refusal with no status a refusal of
 // the connection (status 0). A lookup source reads file, a path in the client home
 // $run/home ("from": "home"): group 1 of the first line that match fits is an id,
-// and lookup gives the served model from an HTTP reply for that id (#384, H13).
+// and lookup gives the served model from an HTTP reply for that id (#384, H13). Its
+// endpoint has no request source, and its refusal sources read client.log (#470).
 type Source struct {
 	From        string         `json:"from"`
 	File        string         `json:"file,omitempty"`
@@ -133,6 +134,9 @@ const (
 	fromEndpoint = "endpoint"
 	fromHome     = "home"
 )
+
+// isLookup reports whether the served sources of an endpoint are one lookup source.
+func isLookup(list []Source) bool { return len(list) == 1 && list[0].Lookup != nil }
 
 // Lookup is the HTTP part of a lookup source: url with the reference $id, the
 // variable of the runner whose value goes in the header Authorization as a bearer
@@ -624,7 +628,17 @@ func (t *tables) checkTemplate(tpl *Template) error {
 		for _, s := range slices.Concat(ep.Request, ep.Refusal, tpl.Served[name]) {
 			from[s.From] = true
 		}
-		if len(from) > 1 {
+		switch {
+		case isLookup(tpl.Served[name]):
+			// The one exception (#470): a lookup gives one answer with no line, so the
+			// refusals of client.log come after it, in line order.
+			if len(ep.Request) > 0 {
+				return fmt.Errorf("endpoints.%s request: an endpoint with a lookup source has no request source", name)
+			}
+			if slices.ContainsFunc(ep.Refusal, func(s Source) bool { return s.From != fromClient }) {
+				return fmt.Errorf(`endpoints.%s refusal: an endpoint with a lookup source reads its refusals in client.log ("from": "client")`, name)
+			}
+		case len(from) > 1:
 			return fmt.Errorf("the sources of the endpoint %s read two files: each source of one endpoint reads client, endpoint, or home", name)
 		}
 		if from[fromEndpoint] && ep.Log == "" {
