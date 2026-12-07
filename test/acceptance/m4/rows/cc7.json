@@ -35,7 +35,7 @@
      {"kind": "cmd", "argv": ["/bin/cat", "$gif"], "expect": {"out": ["GIF89a"]}},
      {"kind": "ui", "do": "click", "in": "chrome", "name": "LBA m4 steps", "role": "AXRadioButton"},
      {"kind": "wait", "for": "ms", "ms": 1000},
-     {"kind": "check", "what": "image", "name": "cc7-done", "question": "Does the page LBA m4 steps show Step 3 done in large white type on a blue band? Step IMG also reads cmd-20.out of this row, a byte copy of the GIF at the path of step-15-stop.json, which the end of the run removes with its root: it copies the file to a name that ends in .gif, splits it into its frames with a GIF decoder, and checks that it has 5 frames: the page before Step 1 with an empty grey band, then Step 1 done on red, Step 2 done on green, and Step 3 done on blue in the last two frames."},
+     {"kind": "check", "what": "image", "name": "cc7-done", "question": "Does the page LBA m4 steps show Step 3 done in large white type on a blue band? Step IMG also reads cmd-20.out of this row, a byte copy of the GIF at the path of step-15-stop.json, which the end of the run removes with its root: it copies the file to a name that ends in .gif, splits it into its frames with a GIF decoder, and checks that it has 5 frames: the page before Step 1 with an empty grey band, then Step 1 done, Step 2 done, and Step 3 done in the last two frames, in that order. The colour of the band is not judged: Chrome's capture changes the page colours in this environment (test/acceptance/M4.md, 2026-12-06)."},
      {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "record_gif", "client": "gate-alpha", "code": "ok"}},
      {"kind": "check", "what": "cdp",
       "lists": {
