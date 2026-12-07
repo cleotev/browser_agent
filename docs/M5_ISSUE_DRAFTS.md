@@ -416,9 +416,9 @@ Infrastructure for each use case of the registry (UC1 to UC27), but for UC17 and
    | D17, S18 | Fact 8 of step 4. `rg -n 'fetch\(\|XMLHttpRequest\|WebSocket\|sendBeacon\|EventSource\|importScripts' extension/src` has no match in code. The manifest has no `content_security_policy` key. |
    | D21 | `minimum_chrome_version` is `"125"`. |
    | D24 | `gaterun run` has `--record <file name>` and `--evidence <folder name>` (M3 #350) and `--only` (M4 draft A2). The row field `cleanup`, the references `$repo`, `$bin`, and `$client_<name>`, and the ui step `host_term` exist (M4 draft A2). If one is absent, halt: #481 and the chain issues use them. |
-   | D24, AM14 | The form of a shell argument in a row. By `test/README.md:1022`, `$1` in a row is a reference with the name `1`, so the M5 rows write `$$1`. The pasteboard example of M4 draft A2 writes `"$1"` (`docs/M4_ISSUE_DRAFTS.md:624`). The check: a dry run of a test table of one row with the `argv` item `printf %s "$$1"`, and one with `printf %s "$1"`. The first loads, and the second is a table error. If the merged runner takes `$1` as a shell argument, the M5 rows must change: record it, and halt. |
+   | D24, AM14 | The form of a shell argument in a row. By `test/README.md:1258`, `$1` in a row is a reference with the name `1`, so the M5 rows write `$$1`. The pasteboard example of M4 draft A2 writes `"$1"` (`docs/M4_ISSUE_DRAFTS.md:624`). The check: a dry run of a test table of one row with the `argv` item `printf %s "$$1"`, and one with `printf %s "$1"`. The first loads, and the second is a table error. If the merged runner takes `$1` as a shell argument, the M5 rows must change: record it, and halt. |
    | AM14, AM22 | The watch of the host has only `NOTE_WRITE` (`internal/host/watch.go:39`), so #488 and row K8 of #482 rest on it. `test/fakeext` starts `lba` with `DefaultOrigin`, which is not `install.Origin` (`test/fakeext/fakeext.go:29`), so #494 changes it (AM23). |
-   | AM15 | Under the tag `lbatest`, the organization policy path is inside `LBA_TEST_ROOT`, and a file there gives `organization_policy: unsafe` (spec `:1451`; `OrgPolicyPath`, `internal/paths/paths.go:95-100`). So the host rows of #502 use the user file. |
+   | AM15 | Under the tag `lbatest`, the organization policy path is inside `LBA_TEST_ROOT`, and a file there gives `organization_policy: unsafe` (spec `:1474`; `OrgPolicyPath`, `internal/paths/paths.go:95-100`). So the host rows of #502 use the user file. |
    | D26, TBD-3 | `test/gate/clientrun`, `test/acceptance/m3/tasks/t8.json`, and `test/pages/m3/t8/` are on `main`. |
    | D27 | The Makefile has each gate target of M1, M2.1, M2.2, and M4, and the target `make acceptance-m3-rows`, which runs the M3 rows with no model (plan 10.3). The issue lists them for gate step G3. |
    | Plan 10.3, SIZE | `make toolsize` prints each tool list of M4, and no line has `over_budget=true`. |
@@ -486,11 +486,11 @@ This is the contract issue of the project (plan section 7). Each other issue but
 
 What exists today (lines for a672bd5; #479 gives the corrections):
 - `protocol_version` is 3 (`internal/proto/envelope.go:20`, `extension/src/proto.ts:4`). M4 moves it to 4 (M4 draft A1). #479 confirms the value on the new `main`.
-- No hello has a release version of the program. The host hello has `protocol_version` and `host_pid` (`internal/host/relay.go:70-77`). The daemon hello has no version of the program (`internal/daemon/hello.go:127-138`). The extension hello has `extension_version` (`extension/src/native.ts:101-109`). Each hello schema has `additionalProperties: false` (`schema/messages.schema.json:487-544`), so a new hello field needs a new protocol version (plan 7.1; research, CIC-20).
+- No hello has a release version of the program. The host hello has `protocol_version` and `host_pid` (`internal/host/relay.go:70-77`). The daemon hello has no version of the program (`internal/daemon/hello.go:127-138`). The extension hello has `extension_version` (`extension/src/native.ts:101-109`). Each hello schema has `additionalProperties: false` (`schema/messages.schema.json:797-854`), so a new hello field needs a new protocol version (plan 7.1; research, CIC-20).
 - The version of the program is the constant `serverVersion = "0.1.0"`, used only for MCP `initialize` (`internal/daemon/mcp.go:13`, `:26`; research, CIC-12, HB-16).
 - How each side reads a hello today:
-  - **The daemon (Go).** `readLoop` gives each line to `proto.Decode` (`internal/daemon/inbound.go:17-34`). `Decode` is one `json.Unmarshal` into `proto.Envelope` (`internal/proto/envelope.go:496-508`). It ignores a field that `Envelope` does not have. But a known field with another JSON type (for example `"profiles": {}` or `"host_pid": "7"`) makes the full decode fail. `readLoop` then writes `bad line` and skips the line (`inbound.go:27-31`). So the hello is lost, the link gets no mismatch mark (`checkVersion`, `inbound.go:149-153`), and a call returns `no_browser` or waits. That is the "Broken looks like" of CC2. The same holds for each other line: the loop also skips a response of a later build whose known field has another JSON type (for example a `tab_id` of the type string, `internal/proto/envelope.go:396`). The call that waits gets no answer from that line, and the link gets no mark, because `onResponse` never sees the line (`inbound.go:102-105`; review F2, plan AM40).
-  - **The extension (TypeScript).** `dispatch` takes each frame that is an object (`extension/src/dispatch.ts:795-800`). `handleHello` reads `frame.protocol_version` first, with `versionOf`, which gives 0 for a value that is no number (`:375-377`, `:770-771`). Then it gives `frame.lists` to the hooks and the frame to `upsertClient` (`:772-777`), with no schema check. So the extension already ignores an unknown hello field. It reads no release version, because none exists. For a request, `handleRequest` (`:673-716`) reads `id`, `client`, `tool`, `args`, and `inner` with readers that cannot throw (`text`, `objectOf`). It compares `v` (`daemonVersion`, `:393-396`) and refuses at `:712-716`, before the check of `tab_id` (`:722-725`) and before a handler runs. So the extension already reads `v` of each request before it checks any other field. The one exception is a request with no `id`, which gets no response in each case (`:675`). No test pins this order.
+  - **The daemon (Go).** `readLoop` gives each line to `proto.Decode` (`internal/daemon/inbound.go:17-34`). `Decode` is one `json.Unmarshal` into `proto.Envelope` (`internal/proto/envelope.go:614-626`). It ignores a field that `Envelope` does not have. But a known field with another JSON type (for example `"profiles": {}` or `"host_pid": "7"`) makes the full decode fail. `readLoop` then writes `bad line` and skips the line (`inbound.go:27-31`). So the hello is lost, the link gets no mismatch mark (`checkVersion`, `inbound.go:149-153`), and a call returns `no_browser` or waits. That is the "Broken looks like" of CC2. The same holds for each other line: the loop also skips a response of a later build whose known field has another JSON type (for example a `tab_id` of the type string, `internal/proto/envelope.go:405`). The call that waits gets no answer from that line, and the link gets no mark, because `onResponse` never sees the line (`inbound.go:102-105`; review F2, plan AM40).
+  - **The extension (TypeScript).** `dispatch` takes each frame that is an object (`extension/src/dispatch.ts:899-904`). `handleHello` reads `frame.protocol_version` first, with `versionOf`, which gives 0 for a value that is no number (`:419-421`, `:874-875`). Then it gives `frame.lists` to the hooks and the frame to `upsertClient` (`:876-881`), with no schema check. So the extension already ignores an unknown hello field. It reads no release version, because none exists. For a request, `handleRequest` (`:769-813`) reads `id`, `client`, `tool`, `args`, and `inner` with readers that cannot throw (`text`, `objectOf`). It compares `v` (`daemonVersion`, `:437-440`) and refuses at `:809-813`, before the check of `tab_id` (`:819-822`) and before a handler runs. So the extension already reads `v` of each request before it checks any other field. The one exception is a request with no `id`, which gets no response in each case (`:771`). No test pins this order.
   - **The host.** It reads only `type` and `client` (`proto.PeekRoute`, rule R4). It does not change.
   - **`test/fakeext`.** It decodes each line with `proto.Decode` (`test/fakeext/fakeext.go:300`, `:561`) and sends its hello with `e.version` (`:471-477`). It is a fake of the extension, and its hello keeps `extension_version`.
 - `browser_status` returns `permissions: "site permissions (M2.2)"`, a milestone name (`internal/daemon/tool_status.go:17`; research, FRE-7).
@@ -546,17 +546,17 @@ Line numbers are for a672bd5. #479 gives the corrections. Where a line says "aft
    // -ldflags -X from the file VERSION (#484). A build with no stamp has this default.
    var Release = "0.5.0"
    ```
-   `internal/daemon/mcp.go:12-13`: remove `const serverVersion`. `:26` uses `version.Release`. `internal/daemon/mcp_lbatest_test.go:173` compares with `version.Release`. The host must not import `internal/daemon` (rule R4), so the variable has a package of its own. #484 stamps it and adds the file `VERSION`. This issue adds no `-ldflags` to the `Makefile`, so the pin `cmd/lba/build_test.go:25` does not change.
+   `internal/daemon/mcp.go:12-13`: remove `const serverVersion`. `:26` uses `version.Release`. `internal/daemon/mcp_lbatest_test.go:189` compares with `version.Release`. The host must not import `internal/daemon` (rule R4), so the variable has a package of its own. #484 stamps it and adds the file `VERSION`. This issue adds no `-ldflags` to the `Makefile`, so the pin `cmd/lba/build_test.go:25` does not change.
 3. **The hello of each side (S2).**
-   - `internal/proto/envelope.go` (`Envelope`, `:381-392`): a new field after `ProtocolVersion`: `LBAVersion string` with the JSON name `lba_version,omitempty`. `TestEnvelopeFieldsMatchSchema` (`internal/proto/schema_test.go:498`) compares the fields with the schema keys, so the field and the schema key go in one commit.
+   - `internal/proto/envelope.go` (`Envelope`, `:390-401`): a new field after `ProtocolVersion`: `LBAVersion string` with the JSON name `lba_version,omitempty`. `TestEnvelopeFieldsMatchSchema` (`internal/proto/schema_test.go:498`) compares the fields with the schema keys, so the field and the schema key go in one commit.
    - `internal/host/relay.go:70-77` (`newHost`): `LBAVersion: version.Release`.
    - `internal/daemon/hello.go:128-138` (`helloEnvelope`): `LBAVersion: version.Release`.
-   - `extension/src/proto.ts:254-274`: `lba_version: string;` in `EventHelloHost` and in `EventHelloDaemonBase`. `EventHelloExtension` (`:283-289`) does not change.
+   - `extension/src/proto.ts:379-399`: `lba_version: string;` in `EventHelloHost` and in `EventHelloDaemonBase`. `EventHelloExtension` (`:408-414`) does not change.
    - The key of S19 (D29, AM63): `ProfilesError string` with the JSON name `profiles_error,omitempty` in `Envelope`, and `profiles_error?: "no_access"` in `EventHelloDaemonBase`. This issue sets no value: #497 sets it.
    - `extension/src/native.ts:101-109`: no change. The extension hello keeps `extension_version`.
    - The fakes that send a host hello or a daemon hello get the field: `internal/daemon/harness_lbatest_test.go:495`, and each test that builds such a hello by hand (`rg -n 'FromHost|FromDaemon|"from": ?"(host|daemon)"' internal cmd test extension/test` gives the list).
 4. **The forward rule (S3, AM13, AM40).** The Go decode already ignores an unknown field. The gap is a known field with another JSON type, which makes the decode fail and drops the hello. So the daemon reads the version fields of a hello with `proto.PeekHello` before the full decode. The extension needs only the read of `lba_version`. AM40 makes the rule cover each other line: when `proto.Decode` refuses a line, the daemon reads the number `v` with `proto.PeekV`, and another version marks the link.
-   - Go, `internal/proto/envelope.go`: a new function beside `PeekRoute` (`:518-529`):
+   - Go, `internal/proto/envelope.go`: a new function beside `PeekRoute` (`:636-647`):
      ```go
      // HelloVersions is what PeekHello reads: who sent the hello, its protocol, and the
      // release texts. A missing or malformed value is the zero value.
@@ -582,29 +582,29 @@ Line numbers are for a672bd5. #479 gives the corrections. Where a line says "aft
      func PeekV(raw []byte) (int, bool)
      ```
    - Go, `internal/daemon/inbound.go:27-31` (`readLoop`, AM40): the rule after a failed `proto.Decode`. Today the loop writes `bad line` and goes to the next line. New: the loop calls `proto.PeekV(raw)` first. When `v` is there and is not `proto.ProtocolVersion`, the daemon marks the link as a mismatch of the side `the extension` with that `v`: `d.markMismatch(l, *versionError(proto.FromExtension, v))`. Then it goes to the next line. When `v` is absent or equal, the line is a bad line, as today. `markMismatch` keeps the first mark (`internal/daemon/version.go:26-28`), and this issue does not change that. So a host with another version, which already has its mark from its hello, keeps the mark that names the host. The text of the mark is the text of today in this issue. #485 owns the text: it gives the S5 form, with the extension release that the link knows (`l.extVersion`, `internal/daemon/browsers.go:41`), else `unknown`.
-   - TypeScript, `extension/src/dispatch.ts`: `helloVersions` (`:191`) holds `{ protocol: number; release: string }` for each client. `handleHello` (`:770-778`) reads `frame.protocol_version` and `frame.lba_version` first, in one statement, before the hooks and before `upsertClient`. `release` is the string, or `""` when the value is absent or is no string (E9). `daemonVersion` (`:393-396`) reads `.protocol`. A new exported function `daemonRelease(client: string): string` returns `.release`. #485 uses it for the text of S5 and for the panel. No other line of `handleHello` changes: the extension already ignores an unknown field.
-   - TypeScript, a request (AM40): no change of the code. `handleRequest` already compares `v` before it checks any other field of a request with an `id` (`:673-716`, `daemonVersion` at `:393-396`). One case of the TypeScript unit test of this issue pins that order (Acceptance criteria).
+   - TypeScript, `extension/src/dispatch.ts`: `helloVersions` (`:209`) holds `{ protocol: number; release: string }` for each client. `handleHello` (`:874-882`) reads `frame.protocol_version` and `frame.lba_version` first, in one statement, before the hooks and before `upsertClient`. `release` is the string, or `""` when the value is absent or is no string (E9). `daemonVersion` (`:437-440`) reads `.protocol`. A new exported function `daemonRelease(client: string): string` returns `.release`. #485 uses it for the text of S5 and for the panel. No other line of `handleHello` changes: the extension already ignores an unknown field.
+   - TypeScript, a request (AM40): no change of the code. `handleRequest` already compares `v` before it checks any other field of a request with an `id` (`:769-813`, `daemonVersion` at `:437-440`). One case of the TypeScript unit test of this issue pins that order (Acceptance criteria).
    - What S3 changes, in one sentence for each side: the daemon no longer loses a hello whose known field has a new type, and it marks the link when a line of another version does not decode; the extension keeps the release text of the daemon beside its protocol number. The host does not change.
    - The rule of AM40 has no gate row: a scratch Chrome gives the case only with a second gate copy of the extension (spec 10.1, rule 7; plan AM40).
    - The schema keeps `additionalProperties: false` on each hello. It defines protocol 5. S3 is a rule of the two readers, not of the schema.
 5. **`browser_status` (S4, and the keys of S15).**
    - `internal/daemon/tool_status.go:17`: `const permissionsSite = "site permissions"`. The comment at `:15-16` loses the milestone name.
    - `statusFields` (`:27-39`): after `ExtensionVersion`, the fields `LBAVersion string` (`lba_version`) and `HostVersion *string` (`host_version`, with no `omitempty`, so `nil` gives `null`). `statusOutcome` (`:86-97`) sets `LBAVersion: version.Release` and leaves `HostVersion` as `nil`. #485 sets it from the host hello of the link.
-   - `schema/messages.schema.json:694-713` (`fields_browser_status`): `required` gets `lba_version` and `host_version`. New properties: `"lba_version": { "type": "string" }`, `"host_version": { "type": ["string", "null"] }`, and the two optional counts `"user_policy_tools"` and `"organization_policy_tools"` (`{ "$ref": "#/$defs/count" }`), the count of the banned tools of each file (S15, AM10). A tool item does not count in `user_policy_rules` or `organization_policy_rules`. `:703`: `"permissions": { "const": "site permissions" }`.
+   - `schema/messages.schema.json:1004-1023` (`fields_browser_status`): `required` gets `lba_version` and `host_version`. New properties: `"lba_version": { "type": "string" }`, `"host_version": { "type": ["string", "null"] }`, and the two optional counts `"user_policy_tools"` and `"organization_policy_tools"` (`{ "$ref": "#/$defs/count" }`), the count of the banned tools of each file (S15, AM10). A tool item does not count in `user_policy_rules` or `organization_policy_rules`. `:1013`: `"permissions": { "const": "site permissions" }`.
 6. **The schema.**
-   - `version` (`:27-31`): `minimum` 5, and the description names spec 17.6. The values 1 to 4 fail.
-   - `error_code` (`:46-82`): add `tool_blocked` and `file_access_off` at the end, after `clipboard_denied` of M4.
-   - `event_hello_host` (`:487-500`) and `event_hello_daemon` (`:501-529`): `"lba_version": { "type": "string" }` in `properties`, and `lba_version` in `required`. `event_hello_extension` (`:530-544`) does not change.
+   - `version` (`:28-32`): `minimum` 5, and the description names spec 17.6. The values 1 to 4 fail.
+   - `error_code` (`:47-86`): add `tool_blocked` and `file_access_off` at the end, after `clipboard_denied` of M4.
+   - `event_hello_host` (`:797-810`) and `event_hello_daemon` (`:811-839`): `"lba_version": { "type": "string" }` in `properties`, and `lba_version` in `required`. `event_hello_extension` (`:840-854`) does not change.
    - `event_hello_daemon`: `"profiles_error": { "enum": ["no_access"] }` in `properties`, and not in `required` (S19, AM63).
    - `schema/mcp_result.schema.json`: no new def. It takes the new keys through `fields_browser_status`.
-7. **The code lists.** `internal/proto/envelope.go`: `CodeToolBlocked ErrorCode = "tool_blocked"` and `CodeFileAccessOff ErrorCode = "file_access_off"` at the end of the constants (`:153`) and of `errorCodes` (`:166-200`). `extension/src/proto.ts:6-41`: the two names at the end of `ERROR_CODES`. `TestErrorCodesMatchSchema` (`internal/proto/schema_test.go:439`) and the TypeScript compare test hold the three lists equal.
+7. **The code lists.** `internal/proto/envelope.go`: `CodeToolBlocked ErrorCode = "tool_blocked"` and `CodeFileAccessOff ErrorCode = "file_access_off"` at the end of the constants (`:156`) and of `errorCodes` (`:172-206`). `extension/src/proto.ts:6-44`: the two names at the end of `ERROR_CODES`. `TestErrorCodesMatchSchema` (`internal/proto/schema_test.go:439`) and the TypeScript compare test hold the three lists equal.
 8. **The fixtures.**
    - `schema/fixtures/valid/`: each fixture gets `v: 5`, and each hello fixture gets `protocol_version: 5`. `event_hello_host.json` and the six `event_hello_daemon*.json` files get `"lba_version": "0.5.0"`. New: `response_error_file_access_off.json` (the texts of the table in "New shape"), and `response_error_protocol_mismatch.json` (the sample of "New shape", with the text of S5).
    - `schema/fixtures/valid/mcp/`: each fixture with `protocol_version` gets 5. Each `success_browser_status*.json` and `success_browser_launch.json` gets `lba_version`, `host_version`, and `"permissions": "site permissions"`. `success_browser_status_unpaired.json` has `"host_version": null`. `success_browser_status_policy.json` gets `"user_policy_tools": 1` and `"organization_policy_tools": 0`, as the sample of "New shape" has. New: `error_tool_blocked.json`, `error_file_access_off.json`, `error_protocol_mismatch.json` (the daemon form of S5, host older: the message `version mismatch: the host 0.5.0 (protocol 5), the daemon 0.6.0 (protocol 6)` and the fix "Ask the user to quit Chrome and to start it again."), `error_extension_missing.json` (the fix of S6), and `error_launch_failed_no_access.json` (the texts of S20). In `schema/fixtures/valid/`: `event_hello_daemon_profiles_error.json`, with `"profiles": []` and `"profiles_error": "no_access"` (S19).
    - `schema/fixtures/invalid/`: the fixtures that test another defect get `v: 5`. New: `v4.json`, `hello_host_no_lba_version.json`, `hello_daemon_no_lba_version.json`, `hello_extension_lba_version.json` (an `lba_version` key in the extension hello), `hello_host_extra_field.json` (the schema of protocol 5 refuses a field that it does not know), `mcp/browser_status_old_permissions.json` (the value `site permissions (M2.2)`), `mcp/browser_status_no_lba_version.json`, `mcp/browser_status_host_version_number.json`, and `hello_daemon_profiles_error_other.json` (the value `denied`, S19).
    - The pins of old values: `internal/proto/schema_test.go` (the `v` edge of `TestSchemaLimits`, `:555`; the code list), `extension/test/fixtures.test.ts:209-212`, and each test with a literal `v: 4` (`rg -n '"v": ?4|v: 4' internal extension/test test/fakeext test/fakechrome` gives the list; change each to the constant where the test allows it).
-9. **`schema/README.md`.** `:3` and `:175-177` (the current value is 5). A new section "M5 (protocol 5)" after the section of M4: the hello key, the forward rule, the `browser_status` keys, the two codes, and the new value of `permissions`. The new invalid fixtures go into "Invalid fixtures" (`:218`).
-10. **Spec section 17.6**, "M5 contract (decisions of 2026-11-30)", after the end of 17.5 and before `## 18.` (now `:1741`). Its parts, from the plan:
+9. **`schema/README.md`.** `:3` and `:175-177` (the current value is 5). A new section "M5 (protocol 5)" after the section of M4: the hello key, the forward rule, the `browser_status` keys, the two codes, and the new value of `permissions`. The new invalid fixtures go into "Invalid fixtures" (`:235`).
+10. **Spec section 17.6**, "M5 contract (decisions of 2026-11-30)", after the end of 17.5 and before `## 18.` (now `:2159`). Its parts, from the plan:
     - Process: D1 to D29, each as one rule with its amendment. Section 17.6 states each amended rule one time, with the amendment in it.
       - From plan 10.1: AM1 (D7, D14, D16, D25: replaced by AM71 and AM72, which give gate step INV-G and the release order), AM2 (D24, D25: no host row runs a release build of `install.sh`, `lba register`, or `lba uninstall`), AM3 (D25: the quarantine row runs in the tart guest), AM4 (S11: withdrawn by AM66), AM5 (S13: `LBA_INSTALL_BASE`), and AM6 (D19: `lba host` refuses another origin).
       - From plan 10.5: AM7 (S12, S14: one zip, as AM67 has it), AM8 (S13 and section 8: `install.sh` changes no shell file and prints the PATH line), AM9 (S5: the order of the sides), AM10 (S15: the two count keys), AM11 (S16: the message and the source), AM12 (S1, S4: `internal/version.Release`), AM13 (S3: `proto.PeekHello`), AM15 (CC5: the user file on the host), AM16 (CC7, D17: a profile that ends the process), AM17 (CC3: KS8, as AM71 has it), AM18 (AM1: withdrawn by AM72), AM20 (UC27: the limit of two live daemons), AM21 (H4: `TRY_WAIT_MS`), AM22 (E1, E4, E5), AM23 (AM6: both forms of the origin, and the word `host`), AM24 (S11: withdrawn by AM66), AM25 (S16: the switch can load the extension again), and AM26 (CC8: 9 of 10 runs).
@@ -623,20 +623,20 @@ Line numbers are for a672bd5. #479 gives the corrections. Where a line says "aft
     - Investigation records: a heading only. #482 writes the lines.
     - Gate records: a table of the records of INV, G1, G2, IMG, G3, SIZE, REL, PUB, S1, and INV-G (plan 10.3, with plan 14.4), each with the status `not run`.
 11. **The dated corrections.** Each is a sentence at the old place, "Decision of 2026-11-30 (section 17.6): ...". The old text stays.
-    1. `:493` (13, item 5): "The M5 contract is section 17.6."
-    2. `:506` (14, item 8): the error names both release versions, the older side, and the step (S5).
-    3. `:634` (17, rule 3) and `:854` (17.1, Protocol mismatch): the message form of S5, and the forward rule S3 with AM40.
-    4. The "Protocol" paragraph of 17.5 (the M4 text of `:1326`): `protocol_version` is 5 in M5, because each hello has a new required field.
-    5. `:1549` (17.4, the `permissions` text): the value is `site permissions` from M5 on.
+    1. `:498` (13, item 5): "The M5 contract is section 17.6."
+    2. `:511` (14, item 8): the error names both release versions, the older side, and the step (S5).
+    3. `:651` (17, rule 3) and `:871` (17.1, Protocol mismatch): the message form of S5, and the forward rule S3 with AM40.
+    4. The "Protocol" paragraph of 17.5 (the M4 text of `:1349`): `protocol_version` is 5 in M5, because each hello has a new required field.
+    5. `:1573` (17.4, the `permissions` text): the value is `site permissions` from M5 on.
     6. The error code list of section 17: M5 adds `tool_blocked` and `file_access_off`. Section 17.6 has the table.
-    7. `:70` and `:675` (the modes of `lba`): S7 has the modes of M5.
+    7. `:71` and `:692` (the modes of `lba`): S7 has the modes of M5.
 12. **The migration of `permissions`** (plan 7.4, row 4). Migration scope, as `file:line — current call`:
     - `internal/daemon/tool_status.go:17` — `const permissionsSite = "site permissions (M2.2)"`
-    - `schema/messages.schema.json:703` — `"permissions": { "const": "site permissions (M2.2)" }`
+    - `schema/messages.schema.json:1013` — `"permissions": { "const": "site permissions (M2.2)" }`
     - `schema/fixtures/valid/mcp/success_browser_status.json:1`, `success_browser_status_policy.json:1`, `success_browser_status_stopped.json:1`, `success_browser_status_unpaired.json:1`, `success_browser_launch.json:1`, and `schema/fixtures/invalid/mcp/browser_status_count_negative.json:1` — the value in `result.permissions`
-    - `internal/daemon/tool_status_test.go:64`, `internal/daemon/tool_status_lbatest_test.go:60`, `cmd/lba/mcp_probe_test.go:950`, `test/acceptance/chain_read_test.go:49`, `test/acceptance/m2/verdict_cc6_test.go:70` — the literal in a test
+    - `internal/daemon/tool_status_test.go:64`, `internal/daemon/tool_status_lbatest_test.go:60`, `cmd/lba/mcp_probe_test.go:957`, `test/acceptance/chain_read_test.go:49`, `test/acceptance/m2/verdict_cc6_test.go:70` — the literal in a test
     - `test/acceptance/m1_chrome.sh:1113`, `:1413` — `.result.permissions == "site permissions (M2.2)"` in a `jq` filter
-    - `docs/DEV_SETUP.md:129` — the text of the `browser_status` check
+    - `docs/DEV_SETUP.md:145` — the text of the `browser_status` check
     - Each row of `test/acceptance/m3/rows/`, `test/acceptance/m4/rows/`, and `test/acceptance/m22/rows/` that has the value (`rg -n 'site permissions \(M2\.2\)' test` gives the list; #479 records it).
 
     Before and after:
@@ -652,8 +652,8 @@ Line numbers are for a672bd5. #479 gives the corrections. Where a line says "aft
     # after
     and .result.permissions == "site permissions" and .result.group == [] and (has("tab_id")|not)' \
     ```
-    Each other site is the same swap of one string. A Go test that has the literal uses the constant `permissionsSite` where its package allows it. The records of the spec (`:1549`, `:1655`) and the M2.2 section of `schema/README.md` (`:212`) keep the old text, because they are history.
-13. No change to the framing of `internal/host`, to `test/fakeext/fakeext.go:689-697`, to `internal/daemon/version.go:15-18`, or to `extension/src/dispatch.ts:233-241`. #485 owns the texts.
+    Each other site is the same swap of one string. A Go test that has the literal uses the constant `permissionsSite` where its package allows it. The records of the spec (`:1573`, `:1679`) and the M2.2 section of `schema/README.md` (`:212`) keep the old text, because they are history.
+13. No change to the framing of `internal/host`, to `test/fakeext/fakeext.go:689-697`, to `internal/daemon/version.go:15-18`, or to `extension/src/dispatch.ts:266-274`. #485 owns the texts.
 
 ## New shape
 Spec 17.6 is normative. `v` is 5.
@@ -784,7 +784,7 @@ Field Migration Table (plan 7.4, with no row of the extension ID, AM66). Three t
 | `event_hello_host`, `event_hello_daemon`: no release version | the required string `lba_version` | added | This issue |
 | `permissions`: const `"site permissions (M2.2)"` (`internal/daemon/tool_status.go:17`, the schema, the fixtures, the gate scripts, the spec) | const `"site permissions"` | type-changed | This issue |
 | The version literals: `internal/daemon/mcp.go:13`, `extension/manifest.json:4`, `extension/package.json:3`, `extension/package-lock.json:3` and `:9` | `VERSION` and the stamp (S1) | semantics-changed | #484. This issue changes only `mcp.go:13`, from the constant to the variable. |
-| Both `protocol_mismatch` texts (`internal/daemon/version.go:15-18`, `extension/src/dispatch.ts:233-242`, `test/fakeext/fakeext.go:689-697`, and the pins) | S5 | semantics-changed | #485, both sides and each pin in one issue |
+| Both `protocol_mismatch` texts (`internal/daemon/version.go:15-18`, `extension/src/dispatch.ts:266-275`, `test/fakeext/fakeext.go:689-697`, and the pins) | S5 | semantics-changed | #485, both sides and each pin in one issue |
 | — | the codes `tool_blocked` and `file_access_off`; the keys `lba_version`, `host_version`, `user_policy_tools`, and `organization_policy_tools` | added | This issue |
 
 Coexistence mechanism: a version pin. `protocol_version` 5 on both sides, with no dual path, so a build of protocol 4 never works with a build of protocol 5, and each call says so. `main` of the present repository stays at 4 until the person merges `m5` (D23). The public repository has protocol 5 from its first commit, the release commit of gate step PUB (AM37). No flag. Before PUB, rollback is a revert of the branch. After PUB, a repair is a new patch version, because a pushed tag never moves (AM48).
@@ -848,13 +848,13 @@ Project: LBA M5 (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/
 M5 has seven chain claims with gate rows on the host (CC1 to CC7), and each needs things that no earlier milestone had: an install from an archive, a client that runs the installed program, a Chrome with no host link, and a build with another protocol. This issue builds what each later issue uses. Plan AM14 names what it owns: a scratch Chrome with no registration file, the two skew builds (`lba-next` and `ext-next`), the gate archives 0.5.0 and 0.5.1, and the asset route with a wrong checksum. It follows the M2.2 test bed and draft A2 of `docs/M4_ISSUE_DRAFTS.md`.
 
 What exists today in the runner (lines for a672bd5; #479 gives the corrections):
-- `gaterun run` takes `--table`, `--step g1|g2`, `--bin`, and `--dry-run` (`test/gate/gaterun/main.go:30-31`, `:89-108`). M3 adds `--record <file name>` and `--evidence <folder name>` (#350, in `main` since the merge of M3), and M4 adds `--only`, the row field `cleanup`, the references `$repo`, `$bin`, and `$client_<name>`, and the ui step `host_term` (M4 draft A2). This issue adds none of them again. #479 confirms each one.
-- The setup of each home runs `<bin>/lba register` (`test/gate/gaterun/homes.go:179`). Each start of the Chrome of a row waits for the host link: `startChrome` ends with the ready loop (`row.go:187-201`), and so does the ui step `chrome_start` (`row.go:795-799`). The ready loop wants a `browser_status` with no code, 20 times at most (`mcp.go:462-484`). So a row cannot have a Chrome with no registration file (#486, CC6, and the minimal case of CC4), or a Chrome whose host has another protocol (CC2).
-- Each client of a row is `<bin>/lba mcp <flags>` (`startDaemon`, `mcp.go:108-136`; `Client` has only `name` and `flags`, `table.go:103-106`). The runner starts each client before the first step (`row.go:162-166`). So a row cannot start the program that `install.sh` put in place (CC1, CC3), or a build with another protocol (CC2). A program under `sandbox-exec` (CC7) is not in this issue: #493 adds the row field `sandbox` (AM14).
-- The runner loads one of two copies of the extension, the plain copy and the tap copy (`homes.go:142-153`, `tapcopy.go:26-50`). A copy with another protocol does not exist (CC2).
-- A `cmd` step runs one program with no shell, with the environment of the run and the scratch variables of the home (`row.go:714-757`). It has no field for a variable. So `HOME` of a `cmd` step is the real home folder of the author, and a row cannot give a command a scratch home of its own.
+- `gaterun run` takes `--table`, `--step g1|g2`, `--bin`, and `--dry-run` (`test/gate/gaterun/main.go:33-34`, `:95-125`). M3 adds `--record <file name>` and `--evidence <folder name>` (#350, in `main` since the merge of M3), and M4 adds `--only`, the row field `cleanup`, the references `$repo`, `$bin`, and `$client_<name>`, and the ui step `host_term` (M4 draft A2). This issue adds none of them again. #479 confirms each one.
+- The setup of each home runs `<bin>/lba register` (`test/gate/gaterun/homes.go:176`). Each start of the Chrome of a row waits for the host link: `startChrome` ends with the ready loop (`row.go:235-249`), and so does the ui step `chrome_start` (`row.go:880-884`). The ready loop wants a `browser_status` with no code, 20 times at most (`mcp.go:464-486`). So a row cannot have a Chrome with no registration file (#486, CC6, and the minimal case of CC4), or a Chrome whose host has another protocol (CC2).
+- Each client of a row is `<bin>/lba mcp <flags>` (`startDaemon`, `mcp.go:110-138`; `Client` has only `name` and `flags`, `table.go:106-109`). The runner starts each client before the first step (`row.go:210-214`). So a row cannot start the program that `install.sh` put in place (CC1, CC3), or a build with another protocol (CC2). A program under `sandbox-exec` (CC7) is not in this issue: #493 adds the row field `sandbox` (AM14).
+- The runner loads one of two copies of the extension, the plain copy and the tap copy (`homes.go:139-150`, `tapcopy.go:26-50`). A copy with another protocol does not exist (CC2).
+- A `cmd` step runs one program with no shell, with the environment of the run and the scratch variables of the home (`row.go:794-842`). It has no field for a variable. So `HOME` of a `cmd` step is the real home folder of the author, and a row cannot give a command a scratch home of its own.
 - The check that an `lba` has the tag `lbatest` reads only `<bin>/lba` (`needTag`, `engine.go:227-236`).
-- The test server serves the files of `--pages` and four routes (`test/server/main.go:205`, `:234-249`). A build output is not in `test/pages`.
+- The test server serves the files of `--pages` and seven routes, in two switches (`test/server/main.go:276`, `:304-332`, `:335-354`). A build output is not in `test/pages`.
 - The script `test/acceptance/m1_lifecycle.sh` already makes an `lba` with the next protocol number, with `go build -overlay` (`build_tools`, `:2056-2072`).
 
 Plan AM2 decides what a host gate can run: a release build takes the home folder from the user record and not from `$HOME` (research, TMS-13), so no gate row on the host runs `install.sh`, `lba register`, or `lba uninstall` of a release build. The host rows use the `lbatest` build under `LBA_TEST_ROOT`. So the gate archive of this issue holds an `lbatest` build, and the runner refuses a program with no tag.
@@ -899,7 +899,7 @@ Infrastructure for UC1 to UC16, UC18 to UC25, and UC27. See the epic. The parts 
 Line numbers are for a672bd5. #479 gives the corrections.
 
 - **Rows folder** `test/acceptance/m5/rows/` with `runner.json`, the form of `test/acceptance/m22/rows/` (`test/README.md`, the table rules). Each later issue adds one file named by its draft id in lower case: `a5.json` to `a17.json`, and `cc1.json` to `cc7.json` (plan AM55, AM69, AM74). The runner reads the files in byte order, so `runner.json` comes last. The four runner rows are below.
-- **Makefile** (the pattern of `acceptance-m22`, `Makefile:173-179`). Add the four names to `.PHONY` (`:6-9`). After the targets of M4:
+- **Makefile** (the pattern of `acceptance-m22`, `Makefile:176-182`). Add the four names to `.PHONY` (`:6-10`). After the targets of M4:
   ```make
   GATE_VERSIONS ?= 0.5.0 0.5.1
   GATE_NEXT_VERSION ?= 0.6.0
@@ -933,13 +933,13 @@ Line numbers are for a672bd5. #479 gives the corrections.
 
   Then it builds `<bin>/lba-next`: an `lbatest` build with `ProtocolVersion` plus 1 and the release `GATE_NEXT_VERSION`, through `go build -overlay`, as `build_tools` of `test/acceptance/m1_lifecycle.sh:2056-2072` does. It fails when the `sed` of the constant changes no line. It refuses a `<bin>` that is not an absolute path. It writes only below `<bin>`, which git ignores. The names of the archive and of the checksum are those of S12. The stamp goes into `internal/version.Release` of #480, so `browser_status` gives the version of the archive name, and after #484 `lba version` prints it too. #489 adds the copy of a stamped `install.sh` into each `release/v<v>/` folder (AM14), so the script of the folder `v0.5.1` installs version 0.5.1 (#500).
 - **The asset route** (`test/server/main.go`):
-  - `Options` (`:48-52`) gets `Assets string`, and `parseFlags` (`:263-296`) gets `--assets <dir>`, "folder of the release assets of a gate (default: none)".
-  - In the switch at `:234-249`, a path with the prefix `/release/` goes to a new handler. The path has the form `/release/<tag>/<file>`. `<tag>` matches `^v[0-9]+\.[0-9]+\.[0-9]+$`. `<file>` matches `^(lba-[0-9.]+-darwin-arm64\.tar\.gz(\.sha256)?|install\.sh)$`. The route does not name the zip `lba-extension-<version>.zip`: no issue puts a zip in `<bin>/release/v<version>/`, and no gate row serves one (#490; plan AM55). The handler serves `<assets>/<tag>/<file>` with `http.ServeFile`. Each other path, a missing file, and a server with no `--assets` get 404.
+  - `Options` (`:60-64`) gets `Assets string`, and `parseFlags` (`:368-401`) gets `--assets <dir>`, "folder of the release assets of a gate (default: none)".
+  - In the switch at `:335-354`, a path with the prefix `/release/` goes to a new handler. The path has the form `/release/<tag>/<file>`. `<tag>` matches `^v[0-9]+\.[0-9]+\.[0-9]+$`. `<file>` matches `^(lba-[0-9.]+-darwin-arm64\.tar\.gz(\.sha256)?|install\.sh)$`. The route does not name the zip `lba-extension-<version>.zip`: no issue puts a zip in `<bin>/release/v<version>/`, and no gate row serves one (#490; plan AM55). The handler serves `<assets>/<tag>/<file>` with `http.ServeFile`. Each other path, a missing file, and a server with no `--assets` get 404.
   - The route with a wrong checksum (AM14): a path with the prefix `/release-bad/` has the same form and serves the same files. But for a `<file>` that ends with `.sha256`, the handler answers `<64 zeros>  <name of the archive>` and one newline, with no read of the folder. So `LBA_INSTALL_BASE=$base/release-bad/v0.5.0` gives the script the true archive and a checksum that differs (#489: the rows `A10-stops` and `A10-again`).
-  - `logLine` (`:57-66`) gets no new field. Both routes write the normal line with the path.
-  - `test/gate/gaterun/engine.go:317-318` (`startServer`): the runner adds `--assets <bin>/release` when that folder exists.
+  - `logLine` (`:70-79`) gets no new field. Both routes write the normal line with the path.
+  - `test/gate/gaterun/engine.go:322-323` (`startServer`): the runner adds `--assets <bin>/release` when that folder exists.
   - A row gives the route to the script as `LBA_INSTALL_BASE=$base/release/v0.5.0` (AM5), and the wrong checksum as `LBA_INSTALL_BASE=$base/release-bad/v0.5.0`.
-- **Client fields** (`test/gate/gaterun/table.go:103-106`, `mcp.go:108-136`, `row.go:162-166`):
+- **Client fields** (`test/gate/gaterun/table.go:106-109`, `mcp.go:110-138`, `row.go:210-214`):
   ```go
   type Client struct {
   	Name    string   `json:"name"`
@@ -952,22 +952,22 @@ Line numbers are for a672bd5. #479 gives the corrections.
   - Before the runner starts a client with a `program`, it runs `needTag` on the file (`engine.go:227-236`). A file with no tag fails the step, and no daemon starts. A client under `sandbox-exec` does not use `program`: the row field `sandbox` of #493 puts the sandbox before the program of the client.
   - With `start: false`, the runner does not start the client before the first step. The row starts it with the step `{"kind": "call", "client": "<key>", "do": "start"}`, which today needs a daemon that is gone (`test/README.md`, the `do` table of `call`). A `call` step for a client that did not start is a table error when no `do: start` of that client comes before it.
   - The dry run prints the program of each client that has one.
-- **A scratch Chrome with no registration file** (AM14; `table.go:61-68`, `homes.go:178-181`): `ChromeSpec` gets `Registered bool` (`registered`, default `true`, and a null keeps it, as `profile_seed`). With `registered: false`, the setup of the home skips the step `lba register`, so the first start of the row has no registration file. The option needs `own_home: true` and `profile_seed: false`, else it is a table error. No call can pass on such a home at its start. So its setup is `scratch setup --no-seed` and the pin, and its first start is `scratch start` only: no ready loop, no pairing, and no seed. The row writes the registration by itself, with a `cmd` step such as `["$bin/lba", "register"]` or with a copy of a fixture to `$registration`. After that, a `chrome_start` of the row has the ready loop again, unless the step has `link: false`. The home stays with no pairing and no seed: one browser needs no pairing, and a row that opens a page answers the site prompt by its own steps. The dry run prints `HOME own:<row id>: setup --no-seed, no register, then the row: start`. #486 (the rows `A7-h1` to `A7-h3`), #503, and the minimal case of #501 use the option.
-- **A Chrome with no wait for the host link** (`table.go:61-68`, `row.go:187-201`, `:795-799`): `ChromeSpec` gets `Link bool` (`link`, default `true`). With `link: false`, `startChrome` runs `scratch start` and no ready loop. On an unpaired home (`own_home: true` and `profile_seed: false`), the first start of a row with `link: false` also skips the pairing and the seed (`pairHome`, `homes.go:268-277`), so that the daemons of the row have no pairing record. The rows `A18-no-access` of #497 and `CC6-no-access` of #503 need it (plan AM63). The dry run prints `start (no link, no pairing)` for such a row. The ui step `chrome_start` gets the optional field `link`, with the value of the row as its default. A row uses it after a `chrome_quit` and a `cmd` step that removes or changes the registration, when the new host cannot give a link (CC2).
-- **The copy `ext-next`** (`table.go:61-68`, `homes.go:139-153`, `tapcopy.go`): `ChromeSpec` gets `Ext string` (`ext`, `plain` or `next`, default `plain`). For `next`, the runner makes the copy `<out>/m5/ext-next` with a new function `installNext` beside `installTap`:
+- **A scratch Chrome with no registration file** (AM14; `table.go:64-71`, `homes.go:175-178`): `ChromeSpec` gets `Registered bool` (`registered`, default `true`, and a null keeps it, as `profile_seed`). With `registered: false`, the setup of the home skips the step `lba register`, so the first start of the row has no registration file. The option needs `own_home: true` and `profile_seed: false`, else it is a table error. No call can pass on such a home at its start. So its setup is `scratch setup --no-seed` and the pin, and its first start is `scratch start` only: no ready loop, no pairing, and no seed. The row writes the registration by itself, with a `cmd` step such as `["$bin/lba", "register"]` or with a copy of a fixture to `$registration`. After that, a `chrome_start` of the row has the ready loop again, unless the step has `link: false`. The home stays with no pairing and no seed: one browser needs no pairing, and a row that opens a page answers the site prompt by its own steps. The dry run prints `HOME own:<row id>: setup --no-seed, no register, then the row: start`. #486 (the rows `A7-h1` to `A7-h3`), #503, and the minimal case of #501 use the option.
+- **A Chrome with no wait for the host link** (`table.go:64-71`, `row.go:235-249`, `:880-884`): `ChromeSpec` gets `Link bool` (`link`, default `true`). With `link: false`, `startChrome` runs `scratch start` and no ready loop. On an unpaired home (`own_home: true` and `profile_seed: false`), the first start of a row with `link: false` also skips the pairing and the seed (`pairHome`, `homes.go:268-277`), so that the daemons of the row have no pairing record. The rows `A18-no-access` of #497 and `CC6-no-access` of #503 need it (plan AM63). The dry run prints `start (no link, no pairing)` for such a row. The ui step `chrome_start` gets the optional field `link`, with the value of the row as its default. A row uses it after a `chrome_quit` and a `cmd` step that removes or changes the registration, when the new host cannot give a link (CC2).
+- **The copy `ext-next`** (`table.go:64-71`, `homes.go:136-150`, `tapcopy.go`): `ChromeSpec` gets `Ext string` (`ext`, `plain` or `next`, default `plain`). For `next`, the runner makes the copy `<out>/m5/ext-next` with a new function `installNext` beside `installTap`:
   - In `dist/proto.js`, the one line `export const PROTOCOL_VERSION = <n>;` gets `<n>` plus 1.
   - In `manifest.json`, `version` becomes `0.6.0`.
   - In `dist/native.js`, the hello gets one field that no build knows, `gate_next: true`, after the one line `protocol_version: PROTOCOL_VERSION,`. This is the minimal case of CC2.
   - Each edit must change one line, else the setup fails with `the copy ext-next: no line <text>`.
 
   A row with `ext: "next"` needs `own_home: true` and `profile_seed: false`, and it cannot have `tap: true`. No call can pass on such a home. So its setup is `scratch setup --no-seed`, `lba register`, and the pin, and its start is `scratch start` only: no ready loop, no pairing, and no seed (`link: false` is implied). The dry run prints `HOME own:<row id>: setup --no-seed, ext-next, then the row: start`.
-- **`env` of a `cmd` step** (`row.go:714-757`, `validate.go:474-489`): an optional map from a variable name to a string with references. The runner adds each entry to the environment of that command, after the scratch variables, so an entry with the name of a variable of the run takes its place. Three rules of the validator keep AM2:
+- **`env` of a `cmd` step** (`row.go:794-842`, `validate.go:532-547`): an optional map from a variable name to a string with references. The runner adds each entry to the environment of that command, after the scratch variables, so an entry with the name of a variable of the run takes its place. Three rules of the validator keep AM2:
   1. **A scratch variable.** An entry `LBA_TEST_ROOT` or `LBA_TEST_CHROME_HOME` is permitted only with a value below `$root` (the value starts with `$root/`). So a row can give one command a home with nothing in it, as `CC1-min` and `CC4-min` do. Each other value is the table error `row <id>: step <n> (cmd): env.<name> must be below $root`. An entry `LBA_GATE_OUT` is a table error.
   2. **The install script.** The rule holds for a `cmd` step that has the text `install.sh` in an item of its `argv`, also in the middle of an item, or that has `LBA_INSTALL_BASE` in its `env` or in an `argv` item. So it sees the file form `["/bin/sh", "$bin/release/v0.5.0/install.sh"]`, the form with `/usr/bin/env` and `LBA_INSTALL_BASE=<url>` in `argv` (the rows of #489), and the piped form `["/bin/sh", "-c", "curl -fsSL \"$$LBA_INSTALL_BASE/install.sh\" | sh"]` (the chain rows). Such a step needs a `HOME` for the script: `env.HOME`, or an `argv` item `HOME=<value>` after `/usr/bin/env`. The value is `$home`, or it starts with `$home/` or with `$root/`. Else the table error is `row <id>: step <n> (cmd): install.sh needs a HOME below $root or $home`.
   3. **The program.** A `cmd` step whose `argv[0]` has the base name `lba` or `lba-next` must start with `$bin/`, `$root/`, or `$home/`, and at run time the runner runs `needTag` on it before the command. A file with no tag fails the step, and the command does not run.
 
-  A shell argument in an `argv` item is `$$1`, because `$1` is a reference with the name `1` (`test/README.md:1022`). #479 records which form the merged runner of M4 takes.
-- **References** (`refs.go:17`, `builtinNames`): `$registration` is the path of the registration file of the home of the row (`lba.host.json` in the `NativeMessagingHosts` folder below `$home`). `$ext_id` is the extension ID of the home of the row (`h.id`, `homes.go:175`). Both have a value only in a row with a Chrome. A `files` entry can have the `path` `$registration`, beside a path below `$root/` (`row.go:215-232`), so a row can write a registration file of its own, for example one with the origin of another extension. A row on a shared home that changes the registration puts `["$bin/lba", "register"]` in its `cleanup` list, so the next row of a shared home has the file of the setup.
+  A shell argument in an `argv` item is `$$1`, because `$1` is a reference with the name `1` (`test/README.md:1258`). #479 records which form the merged runner of M4 takes.
+- **References** (`refs.go:19`, `builtinNames`): `$registration` is the path of the registration file of the home of the row (`lba.host.json` in the `NativeMessagingHosts` folder below `$home`). `$ext_id` is the extension ID of the home of the row (`h.id`, `homes.go:172`). Both have a value only in a row with a Chrome. A `files` entry can have the `path` `$registration`, beside a path below `$root/` (`row.go:266-283`), so a row can write a registration file of its own, for example one with the origin of another extension. A row on a shared home that changes the registration puts `["$bin/lba", "register"]` in its `cleanup` list, so the next row of a shared home has the file of the setup.
 - **The check `gate binaries`** (`test/gate/gaterun/binaries.go:22-27`): a row that names `$bin/lba-next` adds `lba-next` to the programs that the check compares with the build of `gaterun`. A row that names `/release/` or `/release-bad/` wants the folder `<bin>/release`, else the line `FAIL gate binaries: release is not in <bin>, run make gate-archive`.
 - **The pattern of a row that answers a question on a terminal**, in `test/README.md`. `lba uninstall` asks only with a terminal on stdin (E3), and a `cmd` step has none. The row runs the command under `/usr/bin/expect`, which gives it a terminal and types the answer after the question shows:
   ```json
@@ -980,7 +980,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
 - **Rows of `runner.json`:**
   - `M5-RUNNER-1` (`g1`, `uc: ["UC1"]`, `proves: []`). A client `a` with `start: false` and `program: "$root/dl/lba"`. Steps: a `cmd` `/usr/bin/curl -fsS -o $root/dl/a.tgz $base/release/v0.5.1/lba-0.5.1-darwin-arm64.tar.gz` and the same for the `.sha256` file; a `cmd` `/bin/sh -c` that runs `shasum -a 256 -c` in `$root/dl`, with `out` `OK`; a `cmd` `/usr/bin/tar -xzf` into `$root/dl`; a `file` check on `$root/dl/lba` and one on `$root/dl/NOTICE`; a `cmd` `/usr/bin/curl -s -o /dev/null -w %{http_code} $base/release/v0.5.1/notes.txt` with `out` `404`; a `cmd` `/usr/bin/curl -fsS $base/release-bad/v0.5.1/lba-0.5.1-darwin-arm64.tar.gz.sha256` whose `out` is a text of 64 zeros; the `expect` pattern above on `/bin/sh -c` with `out` `got-n`; a `call` `do: start` of `a`; and a `browser_status` whose `expect.has` is `{"result": {"lba_version": "0.5.1"}}`. The host of the home is `<bin>/lba` with the same protocol, so the call passes.
   - `M5-RUNNER-2` (`g2`, `uc: ["UC6"]`). A client `a` with `start: false` and `program: "$bin/lba-next"`. Steps: `chrome_quit`; a `cmd` `["$bin/lba-next", "register"]`; `chrome_start` with `link: false`; `do: start` of `a`; a `wait` of 5 s; a `browser_status` with `expect.code` `protocol_mismatch`; a `cmd` `["/usr/bin/grep", "-c", "lba-next", "$registration"]` with `out` `1`. `cleanup`: `["$bin/lba", "register"]`. The row checks only the code. #485 owns the texts.
-  - `M5-RUNNER-3` (`g2`, `uc: ["UC6"]`, `chrome` with `own_home: true`, `profile_seed: false`, and `ext: "next"`). A client `a` with no `program`. The row has the order of `CC2-ext-newer` (plan AM45): the client first, and then a new start of Chrome. The runner starts the Chrome of a row before its clients (`row.go:157-166`), so the row itself starts Chrome again. Steps: `chrome_quit`; `chrome_start` with `link: false`, which loads `ext-next` again; a `wait` of 5 s; and a `browser_status` with `expect.code` `protocol_mismatch`. The extension sends its hello one time, when the native port opens (`extension/src/native.ts:101-109`), and the host gives it only to the sockets that are open at that moment (`internal/host/relay.go:112-131`). In this order the socket of `a` is open when the new port opens. So the hello of `ext-next`, with its unknown field, can reach the daemon (the hello path of CC2). The row does not prove that path alone: the host starts its read of stdin and its scan of the socket folder together (`internal/host/relay.go:60-61`), so the hello can still miss the daemon, and the row then passes through the response path (plan AM62). The Go unit test of #480 is the proof of the hello path. The row fails on a parse error or on `no_browser`. Without the two Chrome steps, the daemon gets no hello of the extension, and the row passes through the response path alone (review F55).
+  - `M5-RUNNER-3` (`g2`, `uc: ["UC6"]`, `chrome` with `own_home: true`, `profile_seed: false`, and `ext: "next"`). A client `a` with no `program`. The row has the order of `CC2-ext-newer` (plan AM45): the client first, and then a new start of Chrome. The runner starts the Chrome of a row before its clients (`row.go:205-214`), so the row itself starts Chrome again. Steps: `chrome_quit`; `chrome_start` with `link: false`, which loads `ext-next` again; a `wait` of 5 s; and a `browser_status` with `expect.code` `protocol_mismatch`. The extension sends its hello one time, when the native port opens (`extension/src/native.ts:101-109`), and the host gives it only to the sockets that are open at that moment (`internal/host/relay.go:112-131`). In this order the socket of `a` is open when the new port opens. So the hello of `ext-next`, with its unknown field, can reach the daemon (the hello path of CC2). The row does not prove that path alone: the host starts its read of stdin and its scan of the socket folder together (`internal/host/relay.go:60-61`), so the hello can still miss the daemon, and the row then passes through the response path (plan AM62). The Go unit test of #480 is the proof of the hello path. The row fails on a parse error or on `no_browser`. Without the two Chrome steps, the daemon gets no hello of the extension, and the row passes through the response path alone (review F55).
   - `M5-RUNNER-4` (`g1`, `uc: ["UC4"]`, `chrome` with `own_home: true`, `profile_seed: false`, and `registered: false`). A client `a` with `start: false`. Steps: a `file` check that `$registration` is `absent`; a `cmd` `["$bin/lba", "register"]`; a `file` check that `$registration` is `present`; `chrome_quit` and `chrome_start`, which has the ready loop again; `do: start` of `a`; and a `browser_status` whose `expect.has` is `{"result": {"paired": false}}`. The row shows that the first start had no registration file, and that the home works after the row wrote one. It does not read the panel: #486 owns the texts.
 - **The dry run of an issue** (the pattern of ruling R22 of M2.2): after `make gate-run-tools gate-archive`, `test/gate/bin/gaterun run --table test/acceptance/m5/rows --step g1 --bin test/gate/bin --record M5.md --evidence m5 --dry-run`, and the same with `--step g2`. A live run of the rows of one issue adds `--only <id>,<id>` and a new empty `LBA_GATE_OUT`. `test/README.md` has both commands.
 - **The record form** `test/acceptance/M5.md` (the pattern of `test/acceptance/M2.2.md`). Its parts:
@@ -1073,7 +1073,7 @@ Infrastructure for UC1, UC4, UC7, UC9, UC12, UC16, and UC23 (plan 10.2). See the
 - One run of `make investigate-m5`, the records in `$LBA_GATE_OUT/records-m5.md`, and the copy `test/investigate/m5/records-m5.md`.
 - The record lines in `test/acceptance/M5.md`, section INV, and in spec 17.6 ("Investigation records").
 - A defect issue for each default that fails, labeled `found-by:INV`, on board P15.
-- The dated corrections of the spec that a record decides: `:197` ("The user restarts Chrome once") after K2, and the "unverified" marks of section 14, item 3, after K5.
+- The dated corrections of the spec that a record decides: `:198` ("The user restarts Chrome once") after K2, and the "unverified" marks of section 14, item 3, after K5.
 
 **Out:**
 - The product code of each default (#486, #487, #488, #489, #493, #494).
@@ -1086,21 +1086,21 @@ Infrastructure for UC1, UC4, UC7, UC9, UC12, UC16, and UC23 (plan 10.2). See the
 ## Concrete changes
 - `test/investigate/m5/run.sh`: the section `inv5` of the frame in `test/acceptance/m1_chrome.sh`, on the model of `test/investigate/m22/run.sh`: the one list of rows (`INV22_ITEMS`, `:64-75` there), the record row, the shell help, and one `scratch prepare`, `scratch setup`, and `scratch start` for each row that needs a Chrome. `INV5_ONLY` runs some rows again. `--dry-run` prints the prerequisites and each row, checks the README and the files of the kit, runs `bash -n` on each script and `node --check` on the boot file, and touches no tool.
 - The programs of the kit come from `--bin` of #481: `lba` (the `lbatest` build), `probe`, `server`, `scratch`, `uidrive`, and the gate archives `release/v0.5.0/` and `release/v0.5.1/` of #481. No row uses `lba-next`, so it is not in the kit (plan AM55). The kit refuses an `lba` with no tag, as `m1_prereqs` of `m1_chrome.sh` does. Each row runs `lba` only with `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of a prepared scratch home.
-- The kit reads the text of Chrome for a host fault from the `stored` line of the gate tap for the session key `host_error` (`test/gate/tap/gate_tap.js:24`, `:174-184`; `extension/src/store.ts:21`, `:985`). So the rows K2, K4, K5, and K8 run on the tap copy of the extension. A row that needs a home with no registration file runs `lba unregister` after the setup of its home, and before its first `scratch start`.
+- The kit reads the text of Chrome for a host fault from the `stored` line of the gate tap for the session key `host_error` (`test/gate/tap/gate_tap.js:24`, `:185-189`; `extension/src/store.ts:22`, `:1079`). So the rows K2, K4, K5, and K8 run on the tap copy of the extension. A row that needs a home with no registration file runs `lba unregister` after the setup of its home, and before its first `scratch start`.
 - `run.sh` writes `$LBA_GATE_OUT/records-m5.md`: one row for each item with the columns `Date`, `Chrome`, `macOS`, `ID`, `Spec`, `Status`, and `Record`. `Spec` names the decision of the row. A failed check gives `failed` with `FAIL=` and `owner=`, and the exit code stays 0. A blocked row gives `BLOCKED:` and exit 1.
 - `Makefile`: the target `investigate-m5` of #481 does not change.
 - The rows. Each row has its question, the default and the decision that it confirms, what it measures, the pass form, the fallback, and the issue that depends on it.
 
 **K1. The host through a linked path, and a rename under a live host (question 4, HB-G4, CIC-G2; D2, E6, E8). Depends on it: #489, #487.**
 - Question: Does Chrome start the host when `path` of the registration file is a symbolic link? Does `lba register` through the link write the link path? What happens to a live host and a live daemon when a rename puts a new program at that path?
-- Default: Chrome needs only an absolute path (spec `:675`, "from general knowledge"). `register` writes `os.Executable` as it is (`cmd/lba/main.go:115-130`; `TestRegisterFromSymlink`, `cmd/lba/main_test.go:339`). The rename leaves the old program open for each process that runs it (E6).
+- Default: Chrome needs only an absolute path (spec `:692`, "from general knowledge"). `register` writes `os.Executable` as it is (`cmd/lba/main.go:115-130`; `TestRegisterFromSymlink`, `cmd/lba/main_test.go:339`). The rename leaves the old program open for each process that runs it (E6).
 - Method: Make `$root/link/lba`, a symbolic link to a copy of the gate `lba` of version 0.5.0. Run `$root/link/lba register` and read `path` of the file. Start the scratch Chrome and read the command of the host child with `/bin/ps -o command=`. Keep one `lba mcp` open through `probe`. Then put the `lba` of the 0.5.1 archive at the target of the link with `mv` (a rename). Call `browser_status` on the open daemon, then on a new daemon, then quit and start the scratch Chrome and call it again. Record `lba_version` and the result of each call.
 - Pass form: `path` is the link path. The host runs, and its command is the link path. The open daemon still answers after the rename. The new daemon reports `lba_version` 0.5.1 and answers. After the Chrome start, the host is the new program (the pid of the host changed, and `ps` shows a start time after the rename).
 - Fallback: If Chrome refuses a linked path, #489 writes the resolved path of the program, and the fault guide says that a link needs `lba register` after each move. If a live process fails after the rename, E6 does not hold: the defect goes to #489, and the upgrade text of #505 tells the person to close each client first.
 
 **K2. A registration with no Chrome start (contradiction A5, FRE-G2; D10, CC6). Depends on it: #486, #505.**
 - Question: When the extension runs with no registration file and the person then runs `lba register`, does the worker connect with no Chrome start?
-- Default: Yes, in 30 seconds at most. `linkLost` tries one time after 1 second, and then the alarm calls `connect()` every 30 seconds (`extension/src/native.ts:17`, `:77-85`, `:130-134`). Spec `:197` and `docs/DEV_SETUP.md` say that the person starts Chrome again.
+- Default: Yes, in 30 seconds at most. `linkLost` tries one time after 1 second, and then the alarm calls `connect()` every 30 seconds (`extension/src/native.ts:17`, `:77-85`, `:130-134`). Spec `:198` and `docs/DEV_SETUP.md` say that the person starts Chrome again.
 - Method: Set up a scratch home, run `lba unregister`, and start the scratch Chrome. Wait for the `stored` line of `host_error`. Run `lba register` and record the time. Call `browser_status` through `probe` every 2 seconds, with a new daemon for each try, until it returns a browser or 90 seconds end. Record the seconds from the `register` to the first success, and the line of the tap where `host_error` goes.
 - Pass form: A success in 35 seconds or less, with the same Chrome pid as before the `register`.
 - Fallback: If no link comes in 90 seconds, the button "Try again" of #486 must still connect (it calls `connect()` from the panel, which wakes the worker). If that also needs a Chrome start, the texts of H1 and H2 and the quick start say "then start Chrome again", and the defect tells #486 and #505.
@@ -1193,9 +1193,9 @@ Infrastructure for UC1, UC4, UC7, UC9, UC12, UC16, and UC23 (plan 10.2). See the
 - Pass form: The unpacked extension shows in one of the two preference files of each profile, with a `path` whose manifest has the version. After the removal, `Profile 1` has no such entry, or the entry has a state that the record names. `Info.plist` is XML, and its value equals the version of the gate. The form of a store install is a record only: the row writes the form of each version folder that a scratch profile has for another ID, if one is there.
 - Fallback: `lba doctor` follows the record: #487 reads the file and the key that the row found, and it prints the version text `unknown` where the record has none. If `Info.plist` is not XML, row 3 of `lba doctor` prints a `note` with no version. The defect tells #487.
 
-**K13. The arguments that Chrome gives the host (AM14, AM23; spec `:673`). Depends on it: #494.**
+**K13. The arguments that Chrome gives the host (AM14, AM23; spec `:690`). Depends on it: #494.**
 - Question: What is the exact text of each argument that Chrome gives the program of the registration file? Does the first argument have a slash at its end?
-- Default: The first argument is the origin of the extension, `chrome-extension://<ID>/`, with the slash (Chrome docs; spec `:673` and `:675`). No run of the repository records it. On macOS Chrome gives no other argument (from general knowledge).
+- Default: The first argument is the origin of the extension, `chrome-extension://<ID>/`, with the slash (Chrome docs; spec `:690` and `:692`). No run of the repository records it. On macOS Chrome gives no other argument (from general knowledge).
 - Method: Write a registration file whose `path` is `k13_host.sh`. The script writes the count of its arguments and each argument on a line of its own to a file below `$root`, with the names of its environment variables and no value. Then it runs `exec <bin>/lba "$@"`, so the link works. Start the scratch Chrome, wait for one `browser_status` that passes through `probe`, and read the file. Quit Chrome, start it again, and read the file again.
 - Pass form: The file has the first argument `chrome-extension://<the extension ID of the home>/`, the same at both starts, and the `browser_status` passes. The record has each other argument word for word.
 - Fallback: If the first argument has no slash, or has another form, #494 compares with the form of the record. Until the record is there, the check of #494 accepts the origin with and with no slash at its end (AM23). If Chrome gives more arguments, #494 reads only the first, and the record lists the others. The defect tells #494.
@@ -1216,7 +1216,7 @@ Infrastructure for UC1, UC4, UC7, UC9, UC12, UC16, and UC23 (plan 10.2). See the
   - `test/investigate/m5/records-m5.md`: the copy of the records of the run of record, in the repository. Each issue that depends on a row reads its row first. The folder `test/investigate/m5/` and the spec are in the public tree (plan AM37), and `TestPublicTree` of #484 fails for a file with the home path of the author. So no kit file holds that path, and the copy and each record line of the spec have `~` in the place of the home folder of the author.
   - `test/acceptance/M5.md`, section INV: the date, the commit, the Chrome version, the macOS version of the host and of the guest, the time of the run, and one line for each row with its status and the issues that depend on it.
   - `BROWSER_AGENT_SPEC.md`, section 17.6, "Investigation records (<date>, Chrome <version>)": one line for each row, marked "verified" or "failed", with the fallback that applies.
-  - `BROWSER_AGENT_SPEC.md:197` and section 14, item 3: one dated sentence each, from K2 and K5. The old text stays.
+  - `BROWSER_AGENT_SPEC.md:198` and section 14, item 3: one dated sentence each, from K2 and K5. The old text stays.
   - `test/README.md` (the section `test/investigate`) and `test/gate/README.md` (the live targets) name the target and the guest row.
 
 ## Blocked by
@@ -1315,12 +1315,12 @@ Goal: Each of TBD-1, TBD-2, and TBD-3 has a proposed close with its evidence, an
   If a check shows that a draft of #491 or #496 cannot work as written, the row proposes the change of the draft. It does not change the contract: a change of S15 or S16 is a question for the person.
 - **TBD-3: the M3 outputs.**
   1. **The findings.** For each `m3-finding` issue and each line of "Scope for M4" that M4 did not close: one row with the item, its evidence (a line of `M3.md`, an issue link, or a run record), the proposal, and the reason. An LBA defect that a stranger meets in the install or in the first session: an M5 issue. A limit of a client or of a model: a line for the limits page (#507) or the fault guide (#506), with no issue. Each other item: a later milestone.
-  2. **The client entries (UC3).** For Claude Code and for Hermes: the exact entry that #369 verified, with the run that verified it, changed only in the path of the program (`~/.local/bin/lba`, D2). The server name of each entry is `lba`, as in `docs/DEV_SETUP.md:124` and `:152-153` at a672bd5: the stranger test calls the tools as `mcp__lba__*` (#511, AM26). If #369 verified an entry with another server name, the row says so and asks the person. For "another MCP client": the generic entry (the command, the argument `mcp`, and no environment variable). A client with no verified entry gets a row with the proposal "the quick start marks it as not verified", and a question for the person. #505 copies the entries from this table.
+  2. **The client entries (UC3).** For Claude Code and for Hermes: the exact entry that #369 verified, with the run that verified it, changed only in the path of the program (`~/.local/bin/lba`, D2). The server name of each entry is `lba`, as in `docs/DEV_SETUP.md:124` and `:172-173` at a672bd5: the stranger test calls the tools as `mcp__lba__*` (#511, AM26). If #369 verified an entry with another server name, the row says so and asks the person. For "another MCP client": the generic entry (the command, the argument `mcp`, and no environment variable). A client with no verified entry gets a row with the proposal "the quick start marks it as not verified", and a question for the person. #505 copies the entries from this table.
   3. **The tool names in the fix texts (D10, research A4).** D10 keeps the bare tool names in each `fix` until M3 gives T8 data. The row reads "Tool names and tool size" of `M3.md` (#353) and the T8 records of M3: if a client shows the model a name with a prefix and a T8 or T9 run failed for it, the row proposes an M5 issue that changes the fix texts. Else it proposes no change, with the record.
   4. **The T8 tools (UC22).** One row for each tool of the list above: its place on `main`, and whether #511 can use it as it is in the guest (D26: the T8 pages and their server come from a read-only share of the test folder, and the client is Claude Code with a hosted model). By AM26, the stranger test does not use `clientrun`, which needs a scratch Chrome: it runs `claude -p` on the client entry that the quick start made, and it checks the server report through ten `gaterun` rows with no Chrome. So the rows that #511 needs are the task file, the pages, the server, and the `claude` line of the client template. The row for the task file compares the checks of `t8.json` on `main` with the ten rows of #511, and names each check that differs. The row for `clientrun` says only whether M3 landed a real-profile mode (#368; research, STE-19). If it did, the row asks the person if #511 changes.
 - **The new drafts.** Each proposed M5 issue gets a draft in `docs/M5_ISSUE_DRAFTS.md` with the full structure (Context with "Goal:", Use cases served, Scope with **In:** and **Out:**, Concrete changes with file:line on `main`, Blocked by, Rollout order, Proves, Acceptance criteria, Test strategy). The draft names are `N1`, `N2`, and up (plan AM55). (The names `D1` to `D29` are the decisions of the plan, and the names `TM1`, `TM2`, and up are for the findings of #509, AM27 and AM62.) Each has a milestone (M-A, M-B, or M-C) and its "Blocked by", which has `#479` (plan 10.2, AM39). A new use case gets a new ID in the registry proposal (UC28 and up), with the text and the tags.
 - **`docs/M5_PROJECT_PLAN.md`, section 4.** TBD-1, TBD-2, and TBD-3 each get a dated line "Proposed close (#483, <date>): ..." with its table. The status of each stays open until the person approves. Section 10.2 gets the new rows as "proposed", and section 10.4 gets a proposed row for each new criterion.
-- **Known items to name for the person.** (1) The T8 record on the stand-in (spec `:272-273`) is no LBA run (research, A4), so a first T8 run on LBA must be on record before S1. (2) The stranger test needs a model credential in the guest, which the person puts there (D26). (3) Gate step G3 of M5 runs only the M3 rows that need no model, through `make acceptance-m3-rows` (plan 10.3). The intake confirms that this target is on `main` and starts no client and no model, and it lists each other M3 target as "not in G3".
+- **Known items to name for the person.** (1) The T8 record on the stand-in (spec `:273-274`) is no LBA run (research, A4), and the same place now has the record of the T8 runs on LBA (gate steps G-A and G-C of M3, 2026-12-02 and 2026-12-03, `test/acceptance/M3.md`), so the intake starts from that record. (2) The stranger test needs a model credential in the guest, which the person puts there (D26). (3) Gate step G3 of M5 runs only the M3 rows that need no model, through `make acceptance-m3-rows` (plan 10.3). The intake confirms that this target is on `main` and starts no client and no model, and it lists each other M3 target as "not in G3".
 - **The halt.** The issue opens its PR with only the changes of the two docs files, and writes one comment on this issue for the person: the four lists of TBD-1, the table of the proposals, the client entries, the three known items, the questions, and the sentence "New issues re-enter Phase 5.5 and a new version of the sign-off page. Approve, change, or drop each row." The issue does not merge until the person answers. After the answer, the PR gets the changes that the person asked for.
 
 ## Chain
@@ -1367,9 +1367,9 @@ This is a migration issue: row 1 of plan 7.4, the version literals. Read plan de
 
 At a672bd5 the build stamps no version (research, HB-16). The version is the literal `0.1.0` in four files and five lines: `internal/daemon/mcp.go:13` (`const serverVersion`), `extension/manifest.json:4`, `extension/package.json:3`, and `extension/package-lock.json:3` and `:9` (research, CIC-12, CIC-21). `serverVersion` is a `const`, so `-ldflags -X` cannot set it (HB-16). #480 moves the Go value (AM12): it makes the package `internal/version` with `var Release = "0.5.0"`, removes `serverVersion`, and reads `version.Release` for `initialize`, for the hello field `lba_version`, and for the `browser_status` key `lba_version`. So when this issue starts, the Go value is a default that a person keeps by hand, and the four extension lines still hold `0.1.0`.
 
-`lba` has four modes and no version mode (`cmd/lba/main.go:23`, `:36-59`). The build line is `go build -o lba ./cmd/lba` (`Makefile:16`), with no `-trimpath` and no `-ldflags`, and `cmd/lba/build_test.go:25` pins that line word for word (research, CIC-23). Two builds of one commit in two folders gave different bytes, and the same bytes with `-trimpath` (HB-17). `go.mod:3` has `go 1.27` and no `toolchain` line. The repository has no `CHANGELOG.md`, no tag, and no release recipe. The gate build of `lba` has the tag `lbatest` (`Makefile:110-112`), and no check proves that a shipped file has no tag (research, TMS-12). No target checks the modules of the program for a known vulnerability (AM43).
+`lba` has four modes and no version mode (`cmd/lba/main.go:23`, `:36-59`). The build line is `go build -o lba ./cmd/lba` (`Makefile:17`), with no `-trimpath` and no `-ldflags`, and `cmd/lba/build_test.go:25` pins that line word for word (research, CIC-23). Two builds of one commit in two folders gave different bytes, and the same bytes with `-trimpath` (HB-17). `go.mod:3` has `go 1.27` and no `toolchain` line. The repository has no `CHANGELOG.md`, no tag, and no release recipe. The gate build of `lba` has the tag `lbatest` (`Makefile:113-115`), and no check proves that a shipped file has no tag (research, TMS-12). No target checks the modules of the program for a known vulnerability (AM43).
 
-The repository is private today. Gate step PUB does not make it public: the public repository is a new repository with one commit for each release (AM37). `git ls-files` at a672bd5 has these paths that must stay private: `research/` (5 files), `prototypes/` (2 files), `SPEC_SUMMARY.html`, and 14 plan, draft, research, and review documents of `docs/` (`docs/M1_PROJECT_PLAN.md`, and the files of M2.1, M2.2, and M4). The four M5 documents come with the branch `m5`. `docs/DEV_SETUP.md` is the only other tracked file of `docs/`. The home path of the author is in four tracked files, and each one is a private path (`docs/M2.1_RESEARCH_NOTES.md`, `docs/M2.1_REVIEW_NOTES.md`, `docs/M4_RESEARCH_NOTES.md`, `prototypes/cdp.py`). One tracked test reads a private path: `TestSpikeOutOfBuild` reads `research/go_middleware_spike.go` (`cmd/lba/build_test.go:112-125`, the read at `:121`), and `readRepoFile` fails the test when the file is absent (`:60-67`). No other test and no build step reads one: a `git grep` for the private names in `Makefile`, `cmd/`, `internal/`, `extension/`, `schema/`, and `test/` finds only that line and two comments (`test/gate/uidrive/main.swift:2`, `:86`). `test/gate/static_test.go:97-98` walks only `test/`, `cmd/`, and the `Makefile`. The documents that a test reads are public: `docs/DEV_SETUP.md` (`internal/install/install_test.go:392`, `extension/test/manifest.test.ts:167`) and `BROWSER_AGENT_SPEC.md` (`internal/daemon/mcp_lbatest_test.go:166`).
+The repository is private today. Gate step PUB does not make it public: the public repository is a new repository with one commit for each release (AM37). `git ls-files` at a672bd5 has these paths that must stay private: `research/` (5 files), `prototypes/` (2 files), `SPEC_SUMMARY.html`, and 14 plan, draft, research, and review documents of `docs/` (`docs/M1_PROJECT_PLAN.md`, and the files of M2.1, M2.2, and M4). The four M5 documents come with the branch `m5`. `docs/DEV_SETUP.md` is the only other tracked file of `docs/`. The home path of the author is in four tracked files, and each one is a private path (`docs/M2.1_RESEARCH_NOTES.md`, `docs/M2.1_REVIEW_NOTES.md`, `docs/M4_RESEARCH_NOTES.md`, `prototypes/cdp.py`). One tracked test reads a private path: `TestSpikeOutOfBuild` reads `research/go_middleware_spike.go` (`cmd/lba/build_test.go:112-125`, the read at `:121`), and `readRepoFile` fails the test when the file is absent (`:60-67`). No other test and no build step reads one: a `git grep` for the private names in `Makefile`, `cmd/`, `internal/`, `extension/`, `schema/`, and `test/` finds only that line and two comments (`test/gate/uidrive/main.swift:2`, `:86`). `test/gate/static_test.go:97-98` walks only `test/`, `cmd/`, and the `Makefile`. The documents that a test reads are public: `docs/DEV_SETUP.md` (`internal/install/install_test.go:392`, `extension/test/manifest.test.ts:171`) and `BROWSER_AGENT_SPEC.md` (`internal/daemon/mcp_lbatest_test.go:182`).
 
 Goal: A release of LBA has one version number from one file, each `lba` build reports it, `make release` gives the same archive bytes two times with no test hook, the public tree of a release holds no private path, and a changelog and a release recipe exist, so that each report names one build.
 
@@ -1386,13 +1386,13 @@ Each site of row 1 of plan 7.4 that is left after #480, with its current call. A
 | `extension/manifest.json:4` | `"version": "0.1.0",` |
 | `extension/package.json:3` | `"version": "0.1.0",` |
 | `extension/package-lock.json:3` and `:9` | `"version": "0.1.0",` two times |
-| `Makefile:16` | `go build -o lba ./cmd/lba` |
-| `cmd/lba/build_test.go:25` | `goBuildCall = "go CGO_ENABLED=0 build -o lba ./cmd/lba"`, used in the call lists from `:631` to `:1150` |
-| `extension/test/manifest.test.ts:117-119` | the test "manifest version equals package version" |
+| `Makefile:17` | `go build -o lba ./cmd/lba` |
+| `cmd/lba/build_test.go:25` | `goBuildCall = "go CGO_ENABLED=0 build -o lba ./cmd/lba"`, used in the call lists from `:631` to `:1152` |
+| `extension/test/manifest.test.ts:121-123` | the test "manifest version equals package version" |
 | `cmd/lba/main.go:23` | `const usage = "usage: lba <host\|mcp\|register\|unregister>\n"` |
 | `go.mod:3` and `cmd/lba/build_test.go:95-97` | `go 1.27`, and the pin `mod.Go != "1.27"` |
 
-Not in scope, and they stay: each `"0.1.0"` of a fake (for example `internal/daemon/harness_lbatest_test.go:501`, `cmd/lba/mcp_probe_test.go:948`, `cmd/lba/build_test.go:270`, `schema/fixtures/valid/event_hello_extension.json:1`, and the files under `test/acceptance/m2/testdata/`). They are versions of fakes and do not read the manifest (research, CIC-21). The gate build line (`Makefile:112`) and its pin (`cmd/lba/build_test.go:960-962`) stay too: the default of `version.Release` is the value of `VERSION`, so a gate build reports the right version with no stamp.
+Not in scope, and they stay: each `"0.1.0"` of a fake (for example `internal/daemon/harness_lbatest_test.go:501`, `cmd/lba/mcp_probe_test.go:955`, `cmd/lba/build_test.go:270`, `schema/fixtures/valid/event_hello_extension.json:1`, and the files under `test/acceptance/m2/testdata/`). They are versions of fakes and do not read the manifest (research, CIC-21). The gate build line (`Makefile:115`) and its pin (`cmd/lba/build_test.go:962-964`) stay too: the default of `version.Release` is the value of `VERSION`, so a gate build reports the right version with no stamp.
 
 ## Field Migration Table rows
 Row 1 of plan 7.4, with AM12:
@@ -1401,7 +1401,7 @@ Row 1 of plan 7.4, with AM12:
 |---|---|---|---|
 | `var Release = "0.5.0"`, kept by hand (`internal/version/version.go`, #480) | the same variable, with its default written from `VERSION` and stamped by `-ldflags -X` in `make build` and `make release` | semantics-changed | Old: a text in the source. New: one file is the source, and a test fails when the default differs (S1). |
 | `"version": "0.1.0"` in `extension/manifest.json:4`, `extension/package.json:3`, `extension/package-lock.json:3` and `:9` | the value of the file `VERSION` | semantics-changed | Old: four lines kept by hand. New: `make build` writes them from `VERSION`, and a test fails when one differs. |
-| `go build -o lba ./cmd/lba` (`Makefile:16`) | the same line with `-ldflags "$(LBA_LDFLAGS)"` | endpoint-level | The pin `cmd/lba/build_test.go:25` changes with it. |
+| `go build -o lba ./cmd/lba` (`Makefile:17`) | the same line with `-ldflags "$(LBA_LDFLAGS)"` | endpoint-level | The pin `cmd/lba/build_test.go:25` changes with it. |
 | — | `version.Commit`, `version.DocsBase` and `version.QuickStart` (AM38), `lba version` (S8), the help text of S7, `make release` (D3, S12), `release/private.txt` and `make public-tree` (AM37), `make vulncheck` (AM43), `CHANGELOG.md`, `docs/RELEASE.md` | added | |
 
 Coexistence: none. One commit moves each site, because no reader outside this repository has the old form. Rollback is a revert of this issue.
@@ -1438,7 +1438,7 @@ Coexistence: none. One commit moves each site, because no reader outside this re
 - A window of two protocol versions (D11, deferred).
 
 ## Before and after
-**The build line (`Makefile:15-16`).** Before:
+**The build line (`Makefile:16-17`).** Before:
 ```make
 build:
 	go build -o lba ./cmd/lba
@@ -1487,12 +1487,12 @@ Line numbers are for a672bd5. #479 gives the corrections.
    - the two `version` values of `extension/package-lock.json` (the top one and `packages[""]`);
    - the line `var Release = "<version>"` of `internal/version/version.go`.
 
-   It refuses a value that is not `MAJOR.MINOR.PATCH`. It writes a file only when the value differs, so a build with no version change keeps each file time. Reason: `package.json` and `package-lock.json` are the inputs of the install stamp (`Makefile:189-191`), and a new file time starts `npm ci` again. It keeps the indent and the key order of each file. With `--check` before the version it writes nothing, and it exits 1 and names each file that differs. #489 adds the line `LBA_VERSION` of `install.sh` to this script.
+   It refuses a value that is not `MAJOR.MINOR.PATCH`. It writes a file only when the value differs, so a build with no version change keeps each file time. Reason: `package.json` and `package-lock.json` are the inputs of the install stamp (`Makefile:268-270`), and a new file time starts `npm ci` again. It keeps the indent and the key order of each file. With `--check` before the version it writes nothing, and it exits 1 and names each file that differs. #489 adds the line `LBA_VERSION` of `install.sh` to this script.
 4. **`Makefile`.**
    - The five variables and the build line of "Before and after". The recipes `build` and `release` stop with `VERSION is empty` when the file is absent or empty.
-   - In the branch with the extension (`:17-19`), before the stamp rule of `node_modules`: `node extension/scripts/set_version.mjs "$(VERSION)"`. So a version change runs `npm ci` one time, then `tsc`.
-   - `gate-lba` (`:110-112`) does not change.
-   - `.PHONY` (`:6-9`) gets `release`, `release-archive`, `public-tree`, and `vulncheck`.
+   - In the branch with the extension (`:18-20`), before the stamp rule of `node_modules`: `node extension/scripts/set_version.mjs "$(VERSION)"`. So a version change runs `npm ci` one time, then `tsc`.
+   - `gate-lba` (`:113-115`) does not change.
+   - `.PHONY` (`:6-10`) gets `release`, `release-archive`, `public-tree`, and `vulncheck`.
    - The new targets `release` and `release-archive` (step 6), `public-tree` (step 11), and `vulncheck` (step 13).
 5. **`go.mod`.** Add the line `toolchain go1.27.4` after `go 1.27` (`:3`). Use the patch version of the Go that is on the computer of the author when this issue runs. It was go1.27.4 on 2026-11-30 (research, HB-17). `TestGoModPins` (`cmd/lba/build_test.go:82-110`) keeps the check of `go 1.27` and gets a check that the `toolchain` line exists and starts with `go1.27.`. Note for #490: the notice tests of UC18 read this line.
 6. **`make release`** (D3, S12). **The form of the release folder, which each other issue uses:**
@@ -1549,12 +1549,12 @@ Line numbers are for a672bd5. #479 gives the corrections.
 8. **`cmd/lba/main_test.go`.** One test: `lba version` exits 0 with four lines on stdout and nothing on stderr, and `lba version x` prints the help text and exits 2 (`wantCmdUsage`).
 9. **`cmd/lba/build_test.go`.**
    - `newMakeBed` (`:468-508`) writes `VERSION` with `9.8.7` into the bed, and a stub `node` that logs its call (as the stub `swiftc`, `:485`). `make` of the bed (`:564-582`) sets `GIT_CEILING_DIRECTORIES` to the parent of the bed, so `COMMIT` is `none` in each bed.
-   - `goBuildCall` (`:25`): the change of "Before and after". `tagLbaCall` (`:960-962`) does not change.
+   - `goBuildCall` (`:25`): the change of "Before and after". `tagLbaCall` (`:962-964`) does not change.
    - A new constant `setVersionCall = "node extension/scripts/set_version.mjs 9.8.7"`. Each wanted call list of a bed with the extension gets it after `goBuildCall` (`:657`, `:691-706`, `:735`, `:744`, `:752`, `:783`, `:792-793`, `:842-846`).
    - `TestVersionFiles` (new): `VERSION` is one line of the form `MAJOR.MINOR.PATCH`. `extension/manifest.json`, `extension/package.json`, and both places of `extension/package-lock.json` hold that value. `version.Release` of the test program, which has no stamp, equals it. `CHANGELOG.md` has a line that starts with `## <VERSION>`. `version.DocsBase` is `https://github.com/cleotev/browser_agent/blob/main/docs/user/`, and `version.QuickStart` is `https://github.com/cleotev/browser_agent#quick-start` (AM38).
    - `TestVersionStamp` (new): it reads `VERSION_VAR` and `COMMIT_VAR` from the `Makefile`, builds `./cmd/lba` with `-ldflags "-X <VERSION_VAR>=9.8.7 -X <COMMIT_VAR>=abc123"`, runs `lba version`, and wants the four lines `lba 9.8.7`, `commit abc123`, `protocol <proto.ProtocolVersion>`, and `go <digits and dots>`. It also builds with no `-X` flag and wants `lba <the text of VERSION>` and `commit none`. This is the test that a stamp reaches the program: the measure of HB-16 failed at this point.
    - `TestMakeReleaseArchive` (new, AM55). In a make bed with `VERSION` `9.8.7`, a `LICENSE`, a `NOTICE`, and a stub file `<dir>/lba`, `make release-archive RELEASE_DIR=<dir>` exits 0. `<dir>` then holds `lba-9.8.7-darwin-arm64.tar.gz` and its `.sha256`, and no folder `pack`. `tar -tvzf` lists `lba` with the mode 0755, then `LICENSE` and `NOTICE` with the mode 0644, each with the owner `root` and the group `wheel`. The `.sha256` file is one line of 64 hex digits, two spaces, and the archive name, and the digits are the SHA-256 of the archive. A second bed, whose three files have other file times, gives the same archive bytes. The stubs of the bed come first on the PATH and the rest of the PATH stays (`:564-582`), so the recipe runs the real `tar`, `shasum`, `cp`, `chmod`, and `touch`. If #489 puts its copy line in this target, #489 adds `install.sh` to the wanted files of this test.
-10. **`extension/test/manifest.test.ts:117-119`.** The test reads `../VERSION` (trimmed) and wants `manifest().version` and `packageJson().version` equal to it.
+10. **`extension/test/manifest.test.ts:121-123`.** The test reads `../VERSION` (trimmed) and wants `manifest().version` and `packageJson().version` equal to it.
 11. **The public tree** (AM37, AM48).
     - **`release/private.txt`.** A new tracked file. It has one pattern in each line. A line that ends with `/` is a folder with each file below it. A `*` stands for each run of characters with no `/`. An empty line and a line that starts with `#` do not count. Its lines:
       ```
@@ -1592,7 +1592,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
     ```
     - This draft gives no version number. The issue reads the newest release of `golang.org/x/vuln` at its work time (`go list -m -versions golang.org/x/vuln`), pins it in the variable, and records the value and the date in the pull request. The pin is an exact version, never `latest`.
     - `go run` with a version does not change `go.mod` or `go.sum`, and the tool is no part of the program. So `go.mod` and `NOTICE` get no entry.
-    - `TestMakeVulncheck` (new, in `cmd/lba/build_test.go`): in a make bed, `make vulncheck` gives one call of the stub `go`, `go CGO_ENABLED=0 run golang.org/x/vuln/cmd/govulncheck@<version> ./cmd/lba`, and `<version>` has the form `v<digits>.<digits>.<digits>`. `TestMakeTestRunsGatePackages` (`:1247-1253`) already pins the calls of `make test`, so it proves that `make test` does not run the check.
+    - `TestMakeVulncheck` (new, in `cmd/lba/build_test.go`): in a make bed, `make vulncheck` gives one call of the stub `go`, `go CGO_ENABLED=0 run golang.org/x/vuln/cmd/govulncheck@<version> ./cmd/lba`, and `<version>` has the form `v<digits>.<digits>.<digits>`. `TestMakeTestRunsGatePackages` (`:1249-1255`) already pins the calls of `make test`, so it proves that `make test` does not run the check.
     - The target has no real run in `make test`. Gate step REL runs it on the release commit (plan 10.3).
 14. **`CHANGELOG.md`.** A new file in the root. Its first lines say that each release has one entry and that the program and the extension have one version (D4). The first entry is `## 0.5.0 - <date of the release>`, with one list of what the release holds: the fourteen tools of M2.2 and the eight tools of M4, the safety features of M2.2, the install script, `lba version`, `lba doctor`, `lba uninstall`, and the user documents. #515 has the step that checks this entry against the merged build (AM55). The first lines also give the two marks of an entry. A release that fixes a security problem has the line `Security release.` as the first line of its entry (AM54). A withdrawn release has the line `Withdrawn: <reason>. Use <version>.` there (AM52). The plan gives no text for the two marks, so these are the texts of this issue.
 15. **`docs/RELEASE.md`.** A new file for the author, in the plain language of the other documents. It is in the public tree. It starts with the rules of AM48: a pushed tag never moves, and a published asset is never replaced. A code repair after a tag is a new patch version through the steps of the part "A later release" (AM72). The public `main` changes only by a release commit or by a document commit, so it never names a version with no release. Each gate step writes its record in `test/acceptance/M5.md` (AM19). Its parts, in this order:
@@ -1672,9 +1672,9 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 
 This is a migration issue (row 2 of plan 7.4: both `protocol_mismatch` texts) and a UI issue (states V1 and V2 of plan section 8). Read plan decision D11, the contract rows S2 to S5, the rules E6 and E9, the amendments AM9, AM12, AM13, AM14, and AM30, the chain claims CC1, CC2, and CC3, and plan 8.2 (block "LBA program", V1 and V2). Read the amendments of the second-pass review that this issue applies: AM38 (the address of the fault guide), AM40 (the text of the `proto.PeekV` path), AM45 (the first mark of a link stays), and AM55. Read the amendment of the store waiver that this issue applies: AM68 (the fix of an older extension and the copy of state V2 for an unpacked copy), which changes AM30. Read research CIC-20 and SWP-19.
 
-Today the version check is a strict pin, and it stays one (D11). The daemon compares the `protocol_version` of each hello (`checkVersion`, `internal/daemon/inbound.go:148-153`) and marks the link (`markMismatch`, `internal/daemon/version.go:21-31`). Its text is "protocol mismatch: the <side> has version <n>, the daemon has version <m>", with the fix "Ask the user to rebuild the older side, then restart it." (`version.go:15-18`). The extension compares the version of each request and of the daemon hello (`daemonVersion`, `extension/src/dispatch.ts:393-396`; the refusal at `:712-716`). Its text is "daemon protocol <n>, extension protocol <m>", with the fix "Rebuild <side>, then restart the client." (`mismatchError`, `dispatch.ts:233-241`). `test/fakeext/fakeext.go:689-697` holds a copy of the extension text. Both texts are from the time when the author was the only user: a stranger cannot rebuild a side (research, SWP-19). No hello carries a release version of the program (`internal/proto/envelope.go:381-392`), so no text can name one. #480 adds `lba_version` to the daemon hello and to the host hello with the value of the variable `version.Release` (AM12), reads the versions of a hello with `proto.PeekHello` before the full decode (AM13), reads the number `v` of each other line that does not decode with `proto.PeekV` (AM40), and keeps the release of each daemon in the extension (`daemonRelease`). #484 stamps the value.
+Today the version check is a strict pin, and it stays one (D11). The daemon compares the `protocol_version` of each hello (`checkVersion`, `internal/daemon/inbound.go:148-153`) and marks the link (`markMismatch`, `internal/daemon/version.go:21-31`). Its text is "protocol mismatch: the <side> has version <n>, the daemon has version <m>", with the fix "Ask the user to rebuild the older side, then restart it." (`version.go:15-18`). The extension compares the version of each request and of the daemon hello (`daemonVersion`, `extension/src/dispatch.ts:437-440`; the refusal at `:809-813`). Its text is "daemon protocol <n>, extension protocol <m>", with the fix "Rebuild <side>, then restart the client." (`mismatchError`, `dispatch.ts:266-274`). `test/fakeext/fakeext.go:689-697` holds a copy of the extension text. Both texts are from the time when the author was the only user: a stranger cannot rebuild a side (research, SWP-19). No hello carries a release version of the program (`internal/proto/envelope.go:390-401`), so no text can name one. #480 adds `lba_version` to the daemon hello and to the host hello with the value of the variable `version.Release` (AM12), reads the versions of a hello with `proto.PeekHello` before the full decode (AM13), reads the number `v` of each other line that does not decode with `proto.PeekV` (AM40), and keeps the release of each daemon in the extension (`daemonRelease`). #484 stamps the value.
 
-`browser_status` shows `protocol_version` and `extension_version` and no version of the program (`statusFields`, `internal/daemon/tool_status.go:27-39`). The link keeps `extVersion` and no host version (`internal/daemon/browsers.go:35-47`). The side panel shows no version state: a daemon hello writes the client record with no version (`upsertClient`, `extension/src/store.ts:529-551`).
+`browser_status` shows `protocol_version` and `extension_version` and no version of the program (`statusFields`, `internal/daemon/tool_status.go:27-39`). The link keeps `extVersion` and no host version (`internal/daemon/browsers.go:35-47`). The side panel shows no version state: a daemon hello writes the client record with no version (`upsertClient`, `extension/src/store.ts:583-605`).
 
 Goal: When the two sides have different protocols, each tool call and the side panel name the release version of both sides, the older side, and the step of the person, and `browser_status` shows the version of the host of the link, so that a stranger can end a skew alone.
 
@@ -1692,15 +1692,15 @@ Each site of row 2 of plan 7.4 (research, CIC-20), with its current call. All of
 | `internal/daemon/inbound.go:148-153` | `versionError(e.From, cmp.Or(e.ProtocolVersion, e.V))` |
 | `internal/daemon/inbound.go`, `readLoop` (the path that #480 adds for a hello with another protocol) | `versionError(h.From, h.Protocol)` with the result of `proto.PeekHello` |
 | `internal/daemon/inbound.go`, `readLoop` (the path that #480 adds after a failed `proto.Decode`, AM40) | `versionError(proto.FromExtension, v)` with the result of `proto.PeekV` |
-| `extension/src/dispatch.ts:233-241` | `mismatchError(daemon: number, extension: number)`: the message `daemon protocol ${daemon}, extension protocol ${extension}` and the fix `Rebuild ${older}, then restart the client.` |
-| `extension/src/dispatch.ts:712-716` | `flight.finish({ error: mismatchError(daemon, PROTOCOL_VERSION) })` |
+| `extension/src/dispatch.ts:266-274` | `mismatchError(daemon: number, extension: number)`: the message `daemon protocol ${daemon}, extension protocol ${extension}` and the fix `Rebuild ${older}, then restart the client.` |
+| `extension/src/dispatch.ts:809-813` | `flight.finish({ error: mismatchError(daemon, PROTOCOL_VERSION) })` |
 | `test/fakeext/fakeext.go:689-697`, used at `:597` | the Go copy of the extension text |
 | `extension/test/dispatch.test.ts:41-48` | the helper `mismatch(daemon, side)` with both old texts, used at `:274`, `:282`, `:289`, `:297`, `:351`, and `:359` |
 | `internal/daemon/version_lbatest_test.go:17-22` | `extensionMismatch()`: "protocol mismatch: the extension has version %d, the request has version %d" and "Rebuild the daemon." |
 | `internal/daemon/version_lbatest_test.go:24-27` | `mismatchText(side)` with the old daemon message |
-| `docs/DEV_SETUP.md:479` | "each tool call returns `protocol_mismatch`, and the message has both numbers ... Follow its `fix` text." |
-| `BROWSER_AGENT_SPEC.md:634` | "A mismatch on any link returns `protocol_mismatch` with both versions." |
-| `BROWSER_AGENT_SPEC.md:854` | the rule **Protocol mismatch** of section 17.1 |
+| `docs/DEV_SETUP.md:585` | "each tool call returns `protocol_mismatch`, and the message has both numbers ... Follow its `fix` text." |
+| `BROWSER_AGENT_SPEC.md:651` | "A mismatch on any link returns `protocol_mismatch` with both versions." |
+| `BROWSER_AGENT_SPEC.md:871` | the rule **Protocol mismatch** of section 17.1 |
 | `schema/README.md:183`, `:201` | "returns `protocol_mismatch` with both numbers", for M2.1 and for M2.2 |
 
 Sites that read only the code and the two numbers, and that stay as they are (D27): `lcWantMismatch` (`test/acceptance/lifecycle_test.go:873-891`) and `step_UC17` (`test/acceptance/m1_lifecycle.sh:1486-1498`). The new message still has both protocol numbers.
@@ -1776,7 +1776,7 @@ func versionError(side string, got int, release string) *proto.Error {
 
 The order of the sides is fixed and the same on both sides (AM9): the extension, then the host, then the daemon. So the daemon is the second side of each pair that it writes, and the extension writes itself first. Both sides give the same text for one pair, for example `version mismatch: the extension 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)`.
 
-**The extension text (`extension/src/dispatch.ts:233-241`).** Before:
+**The extension text (`extension/src/dispatch.ts:266-274`).** Before:
 ```ts
 export function mismatchError(daemon: number, extension: number): ProtocolError {
   const older = daemon > extension ? "the extension" : "lba";
@@ -1835,13 +1835,13 @@ Line numbers are for a672bd5. #479 gives the corrections. M4 moves `protocol_ver
 
 **Extension (TypeScript)**
 7. `extension/src/dispatch.ts`:
-   - #480 keeps the protocol and the release of each client in `helloVersions` (`:191`) and exports `daemonRelease(client: string): string`, which gives `""` for a daemon that sent no `lba_version`. This issue does not change them.
-   - `handleRequest` (`:712-716`): `mismatchError(daemon, daemonRelease(client), PROTOCOL_VERSION)`. A request whose own `v` differs, with no hello of its client, has the release `""`.
+   - #480 keeps the protocol and the release of each client in `helloVersions` (`:209`) and exports `daemonRelease(client: string): string`, which gives `""` for a daemon that sent no `lba_version`. This issue does not change them.
+   - `handleRequest` (`:809-813`): `mismatchError(daemon, daemonRelease(client), PROTOCOL_VERSION)`. A request whose own `v` differs, with no hello of its client, has the release `""`.
    - `mismatchError`: the change of "Before and after".
 8. `extension/src/store.ts`:
-   - `ClientRecord` (`:96-104`) gets two optional fields: `protocol_version?: number` and `lba_version?: string`.
-   - `HelloFields` (`:117-120`) gets `"protocol_version" | "lba_version"`, and `upsertClient` (`:529-551`) writes both from the hello. A later hello of the same client replaces them.
-   - No new storage key: the record is in `clients`, which `PANEL_KEYS` has (`:64`).
+   - `ClientRecord` (`:109-117`) gets two optional fields: `protocol_version?: number` and `lba_version?: string`.
+   - `HelloFields` (`:130-133`) gets `"protocol_version" | "lba_version"`, and `upsertClient` (`:583-605`) writes both from the hello. A later hello of the same client replaces them.
+   - No new storage key: the record is in `clients`, which `PANEL_KEYS` has (`:74`).
 9. The block "LBA program", states V1 and V2. #486 made `extension/src/program_view.ts` with the type `ProgramView`, the constant `FAULT_GUIDE_URL`, the map `FAULT_ANCHORS`, `selectHost`, and `renderProgram` (AM14). This issue adds to that file:
    ```ts
    // In ProgramView, beside the kinds h1, h2, and h3 of #486:
@@ -1851,15 +1851,15 @@ Line numbers are for a672bd5. #479 gives the corrections. M4 moves `protocol_ver
    //   v2: "this-extension-is-older-than-the-lba-program",
    export function selectVersion(clients: Clients, live: string[], extension: string): ProgramView | null;
    ```
-   - `selectVersion` takes the first live client, in the key order of `clients`, whose `protocol_version` is a number that differs from `PROTOCOL_VERSION`. A lower number gives `v1` (the program is older). A higher number gives `v2` (the extension is older). `program` is the `lba_version` of the record, or `unknown`. `extension` is `chrome.runtime.getManifest().version`, which `bootPanel` reads one time (`extension/src/panel_view.ts:293-313`).
+   - `selectVersion` takes the first live client, in the key order of `clients`, whose `protocol_version` is a number that differs from `PROTOCOL_VERSION`. A lower number gives `v1` (the program is older). A higher number gives `v2` (the extension is older). `program` is the `lba_version` of the record, or `unknown`. `extension` is `chrome.runtime.getManifest().version`, which `bootPanel` reads one time (`extension/src/panel_view.ts:344-364`).
    - `renderProgram` gets the two kinds. It builds the block of the design spec below with the parts of `extension/src/view_parts.ts` (`textElement`, `:8-18`; `termRow`; `buttonRow`, `:29-34`; `block`, `:36-41`), and with the link of #486: `FAULT_GUIDE_URL`, `#`, and the anchor of the state. V1 and V2 have no button, so they do not use `on.retry`.
    - The two anchors are the ones that the draft of #506 fixes for its headings "The LBA program is older than this extension" and "This extension is older than the LBA program". The test of #506 reads `FAULT_ANCHORS`.
    - Each text goes through `textContent`. A release version is text of the other side, so cut it at `TEXT_MAX` (`view_parts.ts:45`).
-10. `extension/src/panel_view.ts`: `selectPanel` (`:66-114`) fills `program` of `StatusView` (the field of #486) with `selectVersion(...) ?? selectHost(...)`. The two states cannot show together: a version state needs a live client, and a host state needs none. The client block of the client with the other protocol stays as it is.
+10. `extension/src/panel_view.ts`: `selectPanel` (`:74-135`) fills `program` of `StatusView` (the field of #486) with `selectVersion(...) ?? selectHost(...)`. The two states cannot show together: a version state needs a live client, and a host state needs none. The client block of the client with the other protocol stays as it is.
 
 **Documents**
-11. `BROWSER_AGENT_SPEC.md:854`: one dated sentence after the rule: "Decision of 2026-11-30 (section 17.6, `protocol_mismatch`): the message has the form `version mismatch: <side A> <release> (protocol <n>), <side B> <release> (protocol <m>)`, the sides are in the order the extension, the host, the daemon, and the fix names the older side." Line `:634` stays true and does not change.
-12. `docs/DEV_SETUP.md:479`: the sentence reads that the message has the release version and the protocol number of both sides, and that the `fix` names the older side.
+11. `BROWSER_AGENT_SPEC.md:871`: one dated sentence after the rule: "Decision of 2026-11-30 (section 17.6, `protocol_mismatch`): the message has the form `version mismatch: <side A> <release> (protocol <n>), <side B> <release> (protocol <m>)`, the sides are in the order the extension, the host, the daemon, and the fix names the older side." Line `:651` stays true and does not change.
+12. `docs/DEV_SETUP.md:585`: the sentence reads that the message has the release version and the protocol number of both sides, and that the `fix` names the older side.
 13. `schema/README.md:183` and `:201` are records of M2.1 and M2.2 and stay. Confirm that the M5 part of #480 in that file states the form of S5. Add the line if it is absent.
 
 ## Design spec (embedded from plan 8.2)
@@ -1880,7 +1880,7 @@ The block and place of board H (plan 8.2), which this block shares:
 
 | Property | Value |
 |---|---|
-| Place | The first block of the status area, before the client blocks. It replaces the one `p` of `HOST_TEXT` (`extension/src/panel_view.ts:194`, `:218`). |
+| Place | The first block of the status area, before the client blocks. It replaces the one `p` of `HOST_TEXT` (`extension/src/panel_view.ts:237`, `:268`). |
 | Container | `.block` |
 | Title | `h2`, "LBA program" |
 
@@ -1960,7 +1960,7 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 
 This is a UI issue: board H of plan section 8 (states H1 to H4). Read plan decision D10, the contract row S6, the rule E11, the amendments AM8, AM14, and AM21, the chain claims CC6, CC4, and CC1, and plan 8.1 and 8.2 (block "LBA program", H1 to H4). Read the amendments of the second-pass review that this issue applies: AM38 (the fixed address of the fault guide) and AM55 (this issue also serves #498). Read the amendments of the store waiver that this issue applies (plan section 14): AM65 (the extension comes from the release zip) and AM70 (no panel state V3). Read research FRE-9 to FRE-11. Read the records of rows K2 (a registration with no Chrome start) and K4 (the text of Chrome for each host fault) of #482 first.
 
-Today the worker opens the native port with `chrome.runtime.connectNative("lba.host")` (`extension/src/native.ts:92`). When the port closes, `linkLost` stores the text of `chrome.runtime.lastError` as `host_error` (`native.ts:77-85`, `:98-100`; `setHostError`, `extension/src/store.ts:983-986`; `HostError`, `store.ts:112-115`). It tries one time after 1 second, and then an alarm tries every 30 seconds (`ALARM_PERIOD_MINUTES = 0.5`, `native.ts:17`; `alarmTick`, `:130-134`; `extension/src/worker.ts:126-132`). The panel reads `host_error` only as a yes or no: with no live client it shows one fixed line, "The LBA host is not set up. Run lba register, then restart Chrome." (`extension/src/panel_view.ts:91-94`, `:194`, `:218`). So the panel does not show the reason that Chrome gave, it names a Chrome start that the person may not need, and it has no control to try again. A stranger with the extension and no program learns only this line (research, FRE-10).
+Today the worker opens the native port with `chrome.runtime.connectNative("lba.host")` (`extension/src/native.ts:92`). When the port closes, `linkLost` stores the text of `chrome.runtime.lastError` as `host_error` (`native.ts:77-85`, `:98-100`; `setHostError`, `extension/src/store.ts:1077-1080`; `HostError`, `store.ts:125-128`). It tries one time after 1 second, and then an alarm tries every 30 seconds (`ALARM_PERIOD_MINUTES = 0.5`, `native.ts:17`; `alarmTick`, `:130-134`; `extension/src/worker.ts:164-170`). The panel reads `host_error` only as a yes or no: with no live client it shows one fixed line, "The LBA host is not set up. Run lba register, then restart Chrome." (`extension/src/panel_view.ts:109-112`, `:237`, `:268`). So the panel does not show the reason that Chrome gave, it names a Chrome start that the person may not need, and it has no control to try again. A stranger with the extension and no program learns only this line (research, FRE-10).
 
 On the daemon side, `browser_launch` with no browser to bind returns `extension_missing` with the fix "Load the extension in this profile, and run `lba register`." (`extensionMissing`, `internal/daemon/tool_launch.go:454-458`, used at `:324`). "Load the extension" is the text for a developer with the source tree. A stranger installs the extension from the release zip, by the steps of the quick start (D10, S6, AM65).
 
@@ -1995,12 +1995,12 @@ Line numbers are for a672bd5. #479 gives the corrections.
 
 **Daemon (Go)**
 1. `internal/daemon/tool_launch.go:454-458`, `extensionMissing`: the fix becomes the text of S6, word for word: "Ask the user to install the LBA extension in this Chrome profile and to run `lba register`." The message "no extension connected from this profile" and the source `builtin` stay. The fix names no URL, no file, and no path (D10).
-2. `internal/daemon/tool_launch_lbatest_test.go:1047`: the pin of the fix gets the new text. `internal/daemon/result_test.go:467` uses the function and needs no change.
+2. `internal/daemon/tool_launch_lbatest_test.go:1047`: the pin of the fix gets the new text. `internal/daemon/result_test.go:470` uses the function and needs no change.
 
 **Extension (TypeScript)**
 3. `extension/src/store.ts`:
-   - `HostError` (`:112-115`) gets one optional field: `trying?: true`. It is set only while a pressed try runs (H4).
-   - `setHostError` (`:983-986`) writes `{ message, at }` as today, so a new fault ends H4.
+   - `HostError` (`:125-128`) gets one optional field: `trying?: true`. It is set only while a pressed try runs (H4).
+   - `setHostError` (`:1077-1080`) writes `{ message, at }` as today, so a new fault ends H4.
    - A new function `setHostTrying(on: boolean): Promise<void>` on the store chain. With `on` true it adds `trying: true` to a stored `host_error`. With `on` false it removes the field. With no stored `host_error` it writes nothing.
 4. `extension/src/native.ts`:
    ```ts
@@ -2019,7 +2019,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
    - A failed try needs no new code: `onDisconnect` runs `linkLost` (`:77-85`), which stores the new text, so the panel goes from H4 to H1, H2, or H3 at once. A press while a port is open connects nothing (`connect` returns at `:116`), and the timer clears the stored fault.
    - `TRY_WAIT_MS` is 2 seconds (AM21): a press of "Try again" shows H4 until Chrome reports a fault, or until the port stays open for 2 seconds.
    - Do not change `linkLost`, `open`, `alarmTick`, or `retrySpent`.
-5. `extension/src/worker.ts`, the one `onMessage` listener (`:235-242`): add `handleHostMessage(message)`.
+5. `extension/src/worker.ts`, the one `onMessage` listener (`:296-304`): add `handleHostMessage(message)`.
 6. The block, in the new file `extension/src/program_view.ts`. #485 adds the kinds `v1` and `v2` to it later (AM14):
    ```ts
    // The block "LBA program" (plan section 8, boards H and V).
@@ -2039,15 +2039,15 @@ Line numbers are for a672bd5. #479 gives the corrections.
    export function renderProgram(doc: Document, view: ProgramView, on: { retry: () => void }): HTMLElement;
    ```
    - `hostFault`, the default map from the mockup. A text that contains "not found" gives `h1` (the mockup text: "Specified native messaging host not found."). A text that contains "forbidden" gives `h2` ("Access to the specified native messaging host is forbidden."). Each other text gives `h3` (for example "Native host has exited.", and the fallback "The native host closed." of `native.ts:99`). The compare ignores the case. These three texts of Chrome are from general knowledge. Read the record of K4: if a text of Chrome 158 differs, change the map to the recorded text and keep the three states.
-   - `selectHost` returns a view only with a stored `host_error` and no live client, as the rule of today (`panel_view.ts:91`). `trying` is `error.trying === true`.
+   - `selectHost` returns a view only with a stored `host_error` and no live client, as the rule of today (`panel_view.ts:109`). `trying` is `error.trying === true`.
    - `renderProgram` builds the block of the design spec below with the parts of `extension/src/view_parts.ts` (`textElement`, `:8-18`; `button`, `:23-27`; `buttonRow`, `:29-34`; `block`, `:36-41`). In H4 the button has the `disabled` attribute and the text "Trying…", and the second note is absent.
    - The first note is "Chrome says: " and the stored text, through `textContent`, cut at `MATCH_MAX` (`view_parts.ts:46`). The text is from Chrome, not from a page.
    - The link is an `a` element with `href`, `target="_blank"`, and `rel="noopener noreferrer"`. Its address is `FAULT_GUIDE_URL`, `#`, and the anchor of the state in `FAULT_ANCHORS`. H4 keeps the anchor of its fault. `FAULT_GUIDE_URL` is a fixed address of plan AM38, and it stays as it is: the public `main` is the release tree (AM37), so the address opens after gate step PUB. It equals `version.DocsBase` of #484 with `FAULTS.md`. `TestFixedAddresses` of #515 ties it to `release/addresses.txt`, and `make check-addresses` reads it at PUB. The three anchors are the ones that the draft of #506 fixes for its headings "Chrome cannot find the LBA program", "The LBA program does not accept this extension", and "The LBA program stopped". The test `extension/test/user_docs.test.ts` of #506 reads the map. A click of the person opens the tab. The extension itself sends no request (D17, D18).
 7. `extension/src/panel_view.ts`:
-   - `StatusView.hostError: boolean` (`:39`) becomes `program: ProgramView | null`. `selectPanel` (`:91-94`) fills it with `selectHost(inputs.host_error, live)`. `noClient` reads `program === null` in the place of `!hostError`.
-   - `HOST_TEXT` (`:194`) goes. `renderStatus` (`:216-224`) puts `renderProgram(...)` first when `program` is not null. The painter (`:262-266`) passes `program`.
-   - `sendRetry` sends the `HostRetryMessage` with `chrome.runtime.sendMessage`, as `sendRemove` does (`:197-200`). The next paint shows what the worker stored.
-8. `extension/test/panel.test.ts`: the constant `HOST_TEXT` (`:60`) goes, and the four tests that use it (`:100`, `:458-462`, `:464-473`, `:484`) want the texts of H1 for the stored fault of their test. The rule of each test stays: the block hides with a live client, and it stays with a gone client.
+   - `StatusView.hostError: boolean` (`:46`) becomes `program: ProgramView | null`. `selectPanel` (`:109-112`) fills it with `selectHost(inputs.host_error, live)`. `noClient` reads `program === null` in the place of `!hostError`.
+   - `HOST_TEXT` (`:237`) goes. `renderStatus` (`:266-275`) puts `renderProgram(...)` first when `program` is not null. The painter (`:313-317`) passes `program`.
+   - `sendRetry` sends the `HostRetryMessage` with `chrome.runtime.sendMessage`, as `sendRemove` does (`:240-243`). The next paint shows what the worker stored.
+8. `extension/test/panel.test.ts`: the constant `HOST_TEXT` (`:63`) goes, and the four tests that use it (`:103`, `:743-747`, `:749-758`, `:769`) want the texts of H1 for the stored fault of their test. The rule of each test stays: the block hides with a live client, and it stays with a gone client.
 
 **Halt rule.** If the record of K2 says that Chrome needs a new start after `lba register` before `connectNative` finds the host, do not build the button on a false base. Write a comment on this issue with the record, and wait for the person: the copy of H1 and the path of "Try again" rest on that fact (CC6, "Broken looks like").
 
@@ -2059,7 +2059,7 @@ Mockup: [LBA M5 UI states](https://claude.ai/artifact/5PvzCQMv4JcL9a5DiHa1dy), b
 
 | Property | Value |
 |---|---|
-| Place | The first block of the status area, before the client blocks. It replaces the one `p` of `HOST_TEXT` (`extension/src/panel_view.ts:194`, `:218`). |
+| Place | The first block of the status area, before the client blocks. It replaces the one `p` of `HOST_TEXT` (`extension/src/panel_view.ts:237`, `:268`). |
 | Container | `.block` |
 | Title | `h2`, "LBA program" |
 | Reason | `p.error` |
@@ -2153,11 +2153,11 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 Read plan decisions D8 and D21, the contract rows S7 and S9, the amendments AM2, AM14, and AM27, and the chain claims CC1 and CC3. Read the amendments of the second-pass review that this issue applies: AM38 (the fixed addresses), AM54 (the command prints the address of the quick start and of the fault guide), and AM55 (this issue writes its own part of spec 17.6). Read the amendments of the store waiver that this issue applies (plan section 14): AM65 (no store item), AM66 (the extension ID stays), and AM72 (no gate step S2). Read research CIC-1, CIC-4, CIC-13, TMS-25, and FRE-9 to FRE-12. Read the records of rows K1 (the host through a linked path) and K12 (the extension in the profile files, and the Chrome version from `Info.plist`) of #482 first.
 
 Today `lba` has no command that checks an install (research, CIC-1). The facts that such a command reads are in code that exists:
-- The registration file: `install.File` and the type `manifest` (`internal/install/install.go:39-49`), the folder (`paths.RegistrationDir`, `internal/paths/paths.go:120-123`), and the allowed origin (`install.Origin`, `install.go:33`).
-- Google Chrome: one fixed path (`internal/paths/paths.go:26`, `ChromePath`, `:157-162`). No code checks that Chrome is installed, and `lba register` makes the folder chain of Chrome when Chrome never ran (research, CIC-4).
+- The registration file: `install.File` and the type `manifest` (`internal/install/install.go:39-49`), the folder (`paths.RegistrationDir`, `internal/paths/paths.go:136-139`), and the allowed origin (`install.Origin`, `install.go:33`).
+- Google Chrome: one fixed path (`internal/paths/paths.go:26`, `ChromePath`, `:173-178`). No code checks that Chrome is installed, and `lba register` makes the folder chain of Chrome when Chrome never ran (research, CIC-4).
 - The profiles: `launch.ReadProfiles` reads `profile.info_cache` of `Local State` (`internal/launch/localstate.go:29-63`, `Entries`, `:123-130`). No code reads a file of one profile.
 - The folders: the state folder and the socket folder need the owner and the mode 0700 (`paths.EnsureDir`, `internal/paths/dir.go:23-42`), and the daemon refuses to start with another mode (`internal/daemon/socket.go:40-49`).
-- The socket path: the limit is 103 bytes (`internal/paths/paths.go:27`, `:192-198`). A home folder path over 55 bytes makes `lba mcp` fail at its start (research, TMS-25).
+- The socket path: the limit is 103 bytes (`internal/paths/paths.go:27`, `:197-203`). A home folder path over 55 bytes makes `lba mcp` fail at its start (research, TMS-25).
 - The secrets file and the policy files: `secrets.Path` and the checks of `read` (`internal/secrets/secrets.go:44-63`, `:98-112`), and the four status values of a policy file (`internal/policy/policy.go:18-26`, `internal/policy/file.go:25-31`).
 - The platform: no code checks the system, the CPU, or the macOS version (research, CIC-13).
 
@@ -2213,7 +2213,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
    func CheckDir(path string) error
    ```
    `EnsureDir` keeps its results, and the tests of `internal/paths/dir_test.go` pass with no change.
-5. **`internal/paths/paths.go`.** `func ChromeAppPath() string`: the application folder of `ChromePath()` (`:157-162`), three levels up from the executable. For the fixed path it is `/Applications/Google Chrome.app`. A tagged build with a scratch home gives the same folder, because a scratch Chrome is the real program (`internal/paths/testroot_lbatest.go:16-23`). For the fake Chrome of a test root alone it returns "", and the check `chrome` then prints its `note`.
+5. **`internal/paths/paths.go`.** `func ChromeAppPath() string`: the application folder of `ChromePath()` (`:173-178`), three levels up from the executable. For the fixed path it is `/Applications/Google Chrome.app`. A tagged build with a scratch home gives the same folder, because a scratch Chrome is the real program (`internal/paths/testroot_lbatest.go:16-23`). For the fake Chrome of a test root alone it returns "", and the check `chrome` then prints its `note`.
 6. **`internal/install/install.go`.** A reader beside `Register` (`:60`):
    ```go
    // Registration is what a registration file holds.
@@ -2279,8 +2279,8 @@ Line numbers are for a672bd5. #479 gives the corrections.
    - Row 5 (D29, AM63): the read of `Local State` through `launch.ReadProfiles`. The fault is for `launch.Refused(err)` (#497). The check runs in Terminal, so it sees only the grant of Terminal: a client app with no grant is a recorded limit, and the fix names both apps. A missing file is a `note`, because Chrome makes it at its first start.
    - Row 6: when row 5 has a fault or a note, this row prints one `note`, `the profile list cannot be read (see profiles)`, and no fault. An extension version that differs from the program version prints one more `note`: `the extension is <v> and the program is <v>`. This is no fault, because two versions with one protocol work together (D11). The fix of the fault ends with the value of `version.QuickStart` (AM54). With the value of #484 the fix line is `  fix: Install the LBA extension in Chrome. The quick start has the steps: https://github.com/cleotev/browser_agent#quick-start`. The code reads the constant and holds no second copy of the address.
    - Rows 7 and 8: `paths.StateDir` and `paths.SocketDir` (`paths.go:57-66`), each through `paths.CheckDir`.
-   - Row 9: the length of `paths.SocketPath(99999)`, a pid of five digits, as the count of TMS-25. The error `ErrSocketPathLong` is the fault (`paths.go:192-198`).
-   - Row 10: `paths.ConfigDir` (`:72-83`). When `LBA_HOME` is set in the shell, add one `note`: `LBA_HOME is set. An MCP client entry with another LBA_HOME uses another folder.` The config warnings come from `config.Load(nil, <buffer>)` (`internal/config/config.go:62`, `readFile`, `:120`), which makes no folder.
+   - Row 9: the length of `paths.SocketPath(99999)`, a pid of five digits, as the count of TMS-25. The error `ErrSocketPathLong` is the fault (`paths.go:197-203`).
+   - Row 10: `paths.ConfigDir` (`:72-83`). When `LBA_HOME` is set in the shell, add one `note`: `LBA_HOME is set. An MCP client entry with another LBA_HOME uses another folder.` The config warnings come from `config.Load(nil, <buffer>)` (`internal/config/config.go:64`, `readFile`, `:125`), which makes no folder.
    - Row 11: the path of `secrets.Path(settings.SecretsFile)`, and the result of `secrets.Check`.
    - Rows 12 and 13: `policy.ReadUser(paths.UserPolicyPath())` and `policy.ReadOrganization(paths.OrgPolicyPath())` (`internal/policy/file.go:25-31`), by the four status values `none`, `ok`, `unsafe`, and `too_large`.
 10. **The Chrome version** (row 3). Read the file `Contents/Info.plist` of the application folder and take the string of the key `CFBundleShortVersionString`, with a small reader of an XML property list in the package (`encoding/xml`, no new dependency and no new `NOTICE` entry). A file that is not XML, or that has no such key, gives the `note` of row 3. Do not run the Chrome program for its version: S9 says that the command starts no Chrome. Row K12 of #482 records the form of this file on the gate Chrome (AM14). If the record differs from this text, build on the record.
@@ -2288,7 +2288,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
     1. If the folder `<dir>/Extensions/<ID>/` exists, the extension is installed from the store. The version is the name of its newest sub-folder up to the `_`, for example `0.5.0` from `0.5.0_0`.
     2. Else read `<dir>/Secure Preferences`, then `<dir>/Preferences`. If one of them has the key `extensions.settings.<ID>`, the extension is installed, for example by "load unpacked". If the entry has an absolute `path`, the version is the `version` of `<path>/manifest.json`. If the entry has an absolute `path` and `<path>/manifest.json` cannot be read, the profile gets the `fault` of row 6 for a folder that is gone, because Chrome cannot load a copy with no folder (plan 14.6). Else the version text is `unknown`. The version is the one on the disk: after a new folder and before the reload, Chrome still runs the old one, and the check does not see that.
     3. Else the extension is not installed in that profile.
-    The data folder needs a new function in `internal/paths` (the folder of `LocalStatePath`, `paths.go:117-118`, is not exported today), so a tagged build under `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` reads the scratch home.
+    The data folder comes from the exported `paths.ChromeDataDir` (`paths.go:123-131`; it is the folder of `LocalStatePath`, `:133-134`), so a tagged build under `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` reads the scratch home. This issue adds no function for the data folder.
     Row K12 of #482 records where a profile holds an unpacked extension and its version (AM14). The three cases above are the draft form, from general knowledge. Where the record of K12 differs, build on the record and say so in the PR. K12 runs on a scratch Chrome, so it has no store install, and M5 has no store item (plan AM65): case 1 has only the test of the two readers on files in a temporary folder, and no gate step proves it. The gate row `A8-clean` proves case 2 on the final code.
 12. **`internal/doctor/doctor_test.go`.** One table test of `Report` with fake facts: one case with each check `ok` (exit 0, thirteen names in the order of the table, no line that starts with `fault`), and one case for each `fault` and each `note` of the table (the exact line, the exact `fix:` line, and exit 1 for a fault and 0 for a note). And one test of the two readers of steps 10 and 11 on files in a temporary folder: an XML property list, a profile with `Extensions/<ID>/0.5.0_0/`, a profile with the `Secure Preferences` key and a `path`, a profile with the key and a `path` that has no `manifest.json`, and a profile with neither.
     The table test has the two addresses as literal texts (AM54), so a change of a constant of #484 fails it: the fix line of the `extension` fault ends with `https://github.com/cleotev/browser_agent#quick-start`, and each case with a fault has the last line `The fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md`. The case with each check `ok` and each case with only a `note` have no such line.
@@ -2333,7 +2333,7 @@ Proves: UC5, UC23
 ## Test strategy
 Plan D24 and spec 10.1 apply. The logic is in one layer, Go, so it gets the unit tests of `internal/doctor` and no TypeScript test. The helpers `CheckDir`, `Read`, and `Check` are parts of code with tests, and the table test of `Report` and the tests of their packages cover them.
 
-The gate rows, in `test/acceptance/m5/rows/a8.json`, with the tagged build of the gate (`make gate-lba`, `Makefile:110-112`), which a row names as `$bin/lba`. #481 lets a `cmd` step run only an `lba` below `$bin`, `$root`, or `$home`, and checks its tag. A `cmd` step of the runner gets the environment of the scratch home (`test/gate/gaterun/row.go:716-724`), so `lba doctor` reads the scratch home and the test root, and not the account of the author (AM2). `lba doctor` only reads, also there.
+The gate rows, in `test/acceptance/m5/rows/a8.json`, with the tagged build of the gate (`make gate-lba`, `Makefile:113-115`), which a row names as `$bin/lba`. #481 lets a `cmd` step run only an `lba` below `$bin`, `$root`, or `$home`, and checks its tag. A `cmd` step of the runner gets the environment of the scratch home (`test/gate/gaterun/row.go:797-805`), so `lba doctor` reads the scratch home and the test root, and not the account of the author (AM2). `lba doctor` only reads, also there.
 - `A8-clean` (`g1`): on a scratch Chrome with the extension and the registration of the scratch setup, after one `browser_status` of a client (so the state folder exists). `cmd` `["$bin/lba", "doctor"]` exits 0. The output has `ok program:`, `ok platform:`, `ok chrome: Google Chrome`, `ok registration:`, `ok profiles:`, `ok extension:`, `ok state folder:`, `ok socket folder:`, and `ok socket path:`, and has no `fault`. This row proves the reader of the Chrome version and case 2 of the extension read on a real profile, on the final code. A second `cmd` step runs `["/usr/bin/sandbox-exec", "-f", "$repo/test/gate/sandbox/no-local-state.sb", "$bin/lba", "doctor"]`, which exits 1 with a line that starts with `fault profiles: macOS refuses the read of` (D29, AM63; the profile of #497 gives the error of macOS). If #497 has no profile (row K6), the row has no such step.
 - `A8-faults` (`g1`): a row with its own scratch home. Its `files` write `$root/config/policy.md` with the mode `0666` and `$root/config/accounts.md` with the mode `0644`. A `cmd` step runs `["$bin/lba", "unregister"]`. Then `cmd` `["$bin/lba", "doctor"]` exits 1, and the output has `fault registration: no file at`, the fix line of that fault, `fault secrets file:`, `fault user policy:`, and the last line with `docs/user/FAULTS.md` (AM54). The `cleanup` list has `["$bin/lba", "register"]`.
 G1 runs both rows on the final code. The rows of the install chain are in #498.
@@ -2354,7 +2354,7 @@ Today `lba unregister` removes only the registration file, and it reads no answe
 - `pairing.json` and `pairing.lock` (`paths.go:110-115`). The lock file is never removed by design (`internal/pairing/pairing.go:5-6`), and a write can leave a file `pairing-*.tmp` (`pairing.go:236`).
 - A file `lba.host-*.tmp` in the registration folder, which a stopped `lba register` can leave (`os.CreateTemp`, `internal/install/install.go:78`). `install.Unregister` removes only `lba.host.json` (`install.go:104-114`).
 - `audit.jsonl` (`paths.go:108`), and from #492 `audit.jsonl.1` (`paths.AuditOldPath` of #492).
-- The folder `recordings/` of the GIF files of `record_gif`, which M4 adds (`docs/M4_PROJECT_PLAN.md:195`, `:266`).
+- The folder `recordings/` of the GIF files of `record_gif`, which M4 adds (`docs/M4_PROJECT_PLAN.md:295`, `:366`).
 
 `internal/paths` names each of these paths, so the command needs no new path rule (research, CIC-14). Three facts set the order (research, CIC-15):
 - The native host makes the socket folder again at each start (`host.Run`, `internal/host/relay.go:49-52`). So the registration file goes first: with no file, Chrome starts no new host.
@@ -2408,11 +2408,11 @@ Line numbers are for a672bd5. #479 gives the corrections.
    type Options struct{ RemoveLogs, KeepLogs, Force bool }
    func Run(env Env, o Options) int
    ```
-   `Main` fills `Env` with `paths.RegistrationDir`, `StateDir`, `SocketDir`, `AuditPath`, `AuditOldPath` (#492), `PairingPath`, `PairingLockPath`, `ConfigDir`, and `OrgPolicyPath` (`internal/paths/paths.go:57-123`), and with `os.Executable`. `RecordingsDir` is the path function that M4 added for `<state folder>/recordings` (#479 gives its name), else `filepath.Join(StateDir, "recordings")`. A tagged build under `LBA_TEST_ROOT` gets each path below the root from the same functions (`internal/paths/testroot_lbatest.go:10-23`).
+   `Main` fills `Env` with `paths.RegistrationDir`, `StateDir`, `SocketDir`, `AuditPath`, `AuditOldPath` (#492), `PairingPath`, `PairingLockPath`, `ConfigDir`, and `OrgPolicyPath` (`internal/paths/paths.go:57-139`), and with `os.Executable`. `RecordingsDir` is the path function that M4 added for `<state folder>/recordings` (#479 gives its name), else `filepath.Join(StateDir, "recordings")`. A tagged build under `LBA_TEST_ROOT` gets each path below the root from the same functions (`internal/paths/testroot_lbatest.go:10-23`).
    `Terminal` is true when `unix.IoctlGetTermios(int(os.Stdin.Fd()), unix.TIOCGETA)` returns no error. `golang.org/x/sys` is in `go.mod:8`, so the issue adds no dependency.
 4. **The steps of `Run`**, in this order. A `removed <path>` line goes to stdout for each thing that the command removes. A path that does not exist is no error and prints no line.
    1. **The second run (E4).** "Installed" means that one of these exists: the registration file (`install.File`), the socket folder, `pairing.json`, `pairing.lock`, or a folder `<state>/sock.removed` of a stopped run (AM58). The last one is the state after a run that was stopped between the rename and the removal of step 5. With it the command goes on, so that step 5 removes the folder and step 7 can remove the state folder. A file `lba.host-*.tmp` alone does not count as installed, so it stays: Chrome ignores it, and this is a recorded limit (plan AM62). If none exists, the command asks no question. With `--remove-logs` it removes the logs (the fourth step below) and then the empty state folder. It prints "LBA is not installed for this user." and returns 0. If a log still exists then, it prints one more line: "The audit log and the recordings stay in <state folder>. `lba uninstall --remove-logs` removes them."
-   2. **The live daemon check (E2).** For each file of the socket folder whose name `paths.SocketPID` accepts (`paths.go:144-154`), call `Dial`. A dial that connects counts one live daemon, and the command closes it at once and sends no byte. The daemon sees a link that opens and closes with no hello (`internal/daemon/socket.go:70-88`, `internal/daemon/browsers.go:99-126`), which changes no call. A refused dial or a missing file is a dead socket. With one live daemon or more and no `--force`: print on stderr `lba uninstall: <n> MCP client sessions use LBA now.` and then "Close each MCP client that uses LBA, then run `lba uninstall` again.", remove nothing, and return 1. With `--force`: print the first line and `--force: the command continues.`, and go on.
+   2. **The live daemon check (E2).** For each file of the socket folder whose name `paths.SocketPID` accepts (`paths.go:160-170`), call `Dial`. A dial that connects counts one live daemon, and the command closes it at once and sends no byte. The daemon sees a link that opens and closes with no hello (`internal/daemon/socket.go:70-88`, `internal/daemon/browsers.go:99-126`), which changes no call. A refused dial or a missing file is a dead socket. With one live daemon or more and no `--force`: print on stderr `lba uninstall: <n> MCP client sessions use LBA now.` and then "Close each MCP client that uses LBA, then run `lba uninstall` again.", remove nothing, and return 1. With `--force`: print the first line and `--force: the command continues.`, and go on.
    3. **The registration file (E1, step 1).** `install.Unregister(RegistrationDir)` (`internal/install/install.go:104-114`). A failure prints one line on stderr and returns 1, with nothing else removed: no later step runs while Chrome can still start a host. After the registration file, the step removes each file `lba.host-*.tmp` of the registration folder (AM58), with a `removed` line for each. A stopped `lba register` can leave such a file (`internal/install/install.go:78`), and Chrome does not read it. The step removes no other file of that folder, which also holds the files of other programs.
    4. **The logs (E1, step 2; E3).** The logs are `audit.jsonl` (`AuditPath`), `audit.jsonl.1` (`AuditOldPath`), and the folder `recordings/`. If none exists, skip this step.
       - `--remove-logs`: remove them.
@@ -2490,9 +2490,9 @@ Proves: UC9
 - [ ] `make test-fast` and `make vet` pass. `make test` passes one time before the merge.
 
 ## Test strategy
-Plan D24 and spec 10.1 apply. The logic is in one layer, Go, so it gets the table test of `internal/uninstall` and no TypeScript test. The question needs a terminal on stdin, and a plain `cmd` step of the runner has none (`test/gate/gaterun/row.go:716-724`). So the unit test gives `Terminal` and the input, and the gate rows of this issue use the flags. The row that answers the question on a real terminal, with the `expect` pattern of #481, is in #501.
+Plan D24 and spec 10.1 apply. The logic is in one layer, Go, so it gets the table test of `internal/uninstall` and no TypeScript test. The question needs a terminal on stdin, and a plain `cmd` step of the runner has none (`test/gate/gaterun/row.go:797-805`). So the unit test gives `Terminal` and the input, and the gate rows of this issue use the flags. The row that answers the question on a real terminal, with the `expect` pattern of #481, is in #501.
 
-The gate rows, in `test/acceptance/m5/rows/a9.json`. Each runs the tagged `lba` of the gate (`make gate-lba`, `Makefile:110-112`) as `$bin/lba` in a `cmd` step, which gets `LBA_TEST_ROOT` and the scratch home from the runner (`row.go:716-724`). #481 checks the tag of the file before the command runs. So the command removes files of the scratch home and of the test root only (AM2). No row of the host runs a release build of `lba uninstall`.
+The gate rows, in `test/acceptance/m5/rows/a9.json`. Each runs the tagged `lba` of the gate (`make gate-lba`, `Makefile:113-115`) as `$bin/lba` in a `cmd` step, which gets `LBA_TEST_ROOT` and the scratch home from the runner (`row.go:797-805`). #481 checks the tag of the file before the command runs. So the command removes files of the scratch home and of the test root only (AM2). No row of the host runs a release build of `lba uninstall`.
 - `A9-live` (`g1`): one client is live, and its `browser_status` passes. `cmd` `["$bin/lba", "uninstall", "--keep-logs"]` exits 1, and the output has "Close each MCP client that uses LBA, then run `lba uninstall` again." `file` checks: `$registration` and `$root/state/sock` are present. A second `browser_status` passes.
 - `A9-force` (`g2`): a row with its own scratch home, and `files` that write `$root/config/policy.md`. One client is live. `cmd` `["$bin/lba", "uninstall", "--force", "--keep-logs"]` exits 0. `file` checks: `$registration`, `$root/state/sock`, `$root/state/pairing.json`, and `$root/state/pairing.lock` are absent, and `$root/state/audit.jsonl` and `$root/config/policy.md` are present. Then `browser_status` of the client returns `no_browser`, with `again` for at most 10 seconds, so the host ended. A last `cmd` `["$bin/lba", "uninstall"]` exits 0 with "LBA is not installed for this user." Plan AM28 lets these rows and the rows of #501 have the same entry.
 G1 and G2 run the rows on the final code. The chain rows, with the panel at H1 after 60 seconds and the minimal case, are in #501.
@@ -2509,9 +2509,9 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 Read plan decisions D2, D3, D8, and D21, the contract rows S7, S12, and S13, the rules E6, E7, and E8 (plan 7.1 and 7.2), the amendments AM2 and AM5 (plan 10.1), the amendments AM8, AM14, and AM27 (plan 10.5), and the amendments AM38, AM49, and AM55 (plan 11.3). AM49 changes AM8: the PATH line names one file, `~/.zprofile`. AM38 fixes the quick start address. AM55 rules that #484 owns `TestMakeReleaseArchive`. Read also the amendments of the store waiver that this issue applies (plan section 14): AM66 (the extension ID stays), AM67 (one zip), AM71 (gate step INV-G, with row KS8), and AM72 (no gate step S2).
 
 What exists today (line numbers are for a672bd5, and #479 gives the corrections):
-- The repository has no install script and no release target. `Makefile:6-9` names no such target (research, HB-16 and PNN-17). #484 adds `make release`, which makes the archive `release/lba-<VERSION>-darwin-arm64.tar.gz` and its `.sha256` (S12). #481 adds the gate archives in `test/gate/bin/release/v<version>/` and the route `/release/<tag>/<file>` of the test server.
-- `lba register` (`cmd/lba/main.go:115-130`) takes the folder from `paths.RegistrationDir` (`internal/paths/paths.go:123`) and the program path from `os.Executable()`. It writes `lba.host.json` through a temp file and a rename (`internal/install/install.go:60-100`). It does not resolve a symbolic link (`install.go:51-56`; research, CIC-2).
-- `lba register` makes each absent parent folder with mode 0700 (`install.go:65`). It does not check that Google Chrome is on the computer, and it reports success with no Chrome (research, CIC-4). The path of the Chrome program is one constant (`internal/paths/paths.go:26`), and `paths.ChromePath` gives it (`:157-162`).
+- The repository has no install script and no release target. `Makefile:6-10` names no such target (research, HB-16 and PNN-17). #484 adds `make release`, which makes the archive `release/lba-<VERSION>-darwin-arm64.tar.gz` and its `.sha256` (S12). #481 adds the gate archives in `test/gate/bin/release/v<version>/` and the route `/release/<tag>/<file>` of the test server.
+- `lba register` (`cmd/lba/main.go:115-130`) takes the folder from `paths.RegistrationDir` (`internal/paths/paths.go:139`) and the program path from `os.Executable()`. It writes `lba.host.json` through a temp file and a rename (`internal/install/install.go:60-100`). It does not resolve a symbolic link (`install.go:51-56`; research, CIC-2).
+- `lba register` makes each absent parent folder with mode 0700 (`install.go:65`). It does not check that Google Chrome is on the computer, and it reports success with no Chrome (research, CIC-4). The path of the Chrome program is one constant (`internal/paths/paths.go:26`), and `paths.ChromePath` gives it (`:173-178`).
 - The registration `path` is the path of the program that ran `register`. So a fixed path `~/.local/bin/lba` stays valid after an upgrade, with no new registration (research, HB-8 and CIC-17; rule E8).
 
 The facts that the design rests on:
@@ -2762,7 +2762,7 @@ main "$@"
    	return 0
    ```
 
-   The check reads `paths.ChromePath()`, the one name of the Chrome program in LBA. If #487 is merged, read `paths.ChromeAppPath()` of #487, the application folder that S7 names. A build with the tag `lbatest` under `LBA_TEST_ROOT` reads `<root>/bin/chrome` there (`internal/paths/testroot_lbatest.go:18-23`), so a unit test can give both cases. The stdout line and the exit code do not change, so `test/gate/gaterun/homes.go:179`, `test/acceptance/m1_chrome.sh:566`, `test/acceptance/m1_lifecycle.sh:2133`, `test/investigate/m2/run.sh:248`, and `test/investigate/m22/run.sh:416` keep their result. Each of them runs under a scratch home, where the path is the real Chrome. `install.sh` stops before `lba register` when Chrome is absent, so the warning shows only for a person who runs `lba register` by hand or who built from source.
+   The check reads `paths.ChromePath()`, the one name of the Chrome program in LBA. If #487 is merged, read `paths.ChromeAppPath()` of #487, the application folder that S7 names. A build with the tag `lbatest` under `LBA_TEST_ROOT` reads `<root>/bin/chrome` there (`internal/paths/testroot_lbatest.go:18-23`), so a unit test can give both cases. The stdout line and the exit code do not change, so `test/gate/gaterun/homes.go:176`, `test/acceptance/m1_chrome.sh:566`, `test/acceptance/m1_lifecycle.sh:2133`, `test/investigate/m2/run.sh:248`, and `test/investigate/m22/run.sh:416` keep their result. Each of them runs under a scratch home, where the path is the real Chrome. `install.sh` stops before `lba register` when Chrome is absent, so the warning shows only for a person who runs `lba register` by hand or who built from source.
 
 6. **`cmd/lba/main_test.go`.** `wantOK` fails on any stderr text (`:135-146`), and the register tests run under a root with no `bin/chrome`. So:
    - A new helper `chromeRoot(t)`: `newRoot(t)` (`:88-96`), then an empty file with mode 0755 at `<root>/bin/chrome`. Do not change `newRoot`: other tests need a root with no Chrome program.
@@ -2862,9 +2862,9 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 Read plan decision D3, the contract rows S12 and S14 (plan 7.1), gate step REL (plan 10.3), and the amendments AM7, AM19, and AM27 (plan 10.5). AM7 changes S14, and AM67 changes AM7: `make package` makes one zip, `lba-extension-<VERSION>.zip`, whose manifest keeps `key`. AM19 moves the refresh of the public suffix list to this issue, so that the published build has the new snapshot. AM27 adds an icon set. Read also the amendments AM37 and AM55 (plan 11.3). AM37: gate step REL runs `make package` in the public tree, which has no path of `release/private.txt`. AM55: this issue has a `## Chain` block, and the asset route of #481 does not name a zip. Read also the amendments of the store waiver that this issue applies (plan section 14): AM65 (no store item), AM66 (the extension ID and the `key` stay), AM67 (one zip), and AM73 (UC2).
 
 What exists today (line numbers are for a672bd5, and #479 gives the corrections):
-- The `Makefile` has no package target. `make build` runs only `tsc -p .` in `extension/` (`Makefile:15-22`), and `tsc` does not clean `extension/dist/`. A tree that is not clean can so ship files of modules that are gone: the local `dist/` of 2026-11-30 held `guard.js`, which has no source file (research, PNN-18).
+- The `Makefile` has no package target. `make build` runs only `tsc -p .` in `extension/` (`Makefile:16-23`), and `tsc` does not clean `extension/dist/`. A tree that is not clean can so ship files of modules that are gone: the local `dist/` of 2026-11-30 held `guard.js`, which has no source file (research, PNN-18).
 - `extension/manifest.json` has the `key` field (`:7`) and no `icons` key. `extension/icon128.png` is the sign of the handover notification (`extension/src/notification.ts:11`), a white "!" on red. It is not an icon for the Extensions page or the toolbar.
-- `extension/test/manifest.test.ts` pins that the manifest has no `icons` key (`:91`, with the comment at `:29`), the exact permission list (`:15-28`, `:89`), `minimum_chrome_version` (`:114`), `action` as `{}` (`:113`), and that the manifest version equals the package version (`:117-119`) (research, SWP-21).
+- `extension/test/manifest.test.ts` pins that the manifest has no `icons` key (`:95`, with the comment at `:33`), the exact permission list (`:17-32`, `:93`), `minimum_chrome_version` (`:118`), `action` as `{}` (`:117`), and that the manifest version equals the package version (`:121-123`) (research, SWP-21).
 - An unpacked copy with no `key` gets an ID from its folder path (spec section 14, item 2), and the registration file accepts only the ID `agmbedgicndepfbaimjnlidgbflgijio`, the value of `install.ExtensionID` (AM66). So the zip for "load unpacked" keeps the `key` (AM7, AM67).
 - The test for a dependency with no `NOTICE` entry exists for both sets: `TestNoticeMatchesLinkedModules` (`cmd/lba/build_test.go:196-228`) for the Go modules, and `TestNoticeMatchesLockfile` (`:313-330`) for the npm lockfile, with `noticeEntries` (`:150-169`) (research, PNN-14 and SWP-13). `NOTICE` covers each linked module today (PNN-15), and the built extension holds no npm package (PNN-16).
 - These tests leave four holes (research, PNN-17): (1) the Go standard library entry is checked only by its words, with no Go version (`build_test.go:225-227`, `NOTICE:383-384`); (2) no test ties the key table entry (`NOTICE:439-446`) to `extension/src/keys.ts`; (3) no test checks that a license text follows each entry line; (4) no shipped artifact holds `LICENSE` or `NOTICE`, and no test checks one.
@@ -2885,7 +2885,7 @@ See the epic.
 - The target `make package`: it removes `extension/dist/`, builds, and writes one zip (AM7, AM67).
   - `release/lba-extension-<VERSION>.zip`: a release asset of S12 and the "load unpacked" route. Its manifest keeps `key`.
 - The content of the zip: `manifest.json`, `dist/`, `panel.html`, `prompt.html`, `lba.css`, `icon128.png`, `icons/`, `LICENSE`, and `NOTICE`.
-- An icon set of 16, 48, and 128 pixels in `extension/icons/`, made by a small script, the `icons` key of the manifest, and the changed pin of `extension/test/manifest.test.ts:91` (AM27).
+- An icon set of 16, 48, and 128 pixels in `extension/icons/`, made by a small script, the `icons` key of the manifest, and the changed pin of `extension/test/manifest.test.ts:95` (AM27).
 - A check in `make package` and in `make release`: each artifact holds `LICENSE` and `NOTICE`, each equal to the root file.
 - Four notice tests in `cmd/lba/build_test.go`, one for each hole of PNN-17, and the Go version line of the `NOTICE` entry of the Go standard library.
 - The refresh of the public suffix list snapshot: `extension/src/psl_data.ts` and its entry in `NOTICE` (AM19, ruling R18).
@@ -2893,7 +2893,7 @@ See the epic.
 **Out:**
 - The release archive, its `.sha256`, `VERSION`, the stamp of the manifest version, the pinned Go toolchain, and the build steps of `make release` (#484). `install.sh` (#489).
 - A store ID and a new value of `key` in the repository copy: withdrawn (plan AM66). This issue keeps the `key` line as it is.
-- `activeTab` (withdrawn, plan AM69) and any other change of the permission list. The permission pin (`manifest.test.ts:15-28`) does not change here.
+- `activeTab` (withdrawn, plan AM69) and any other change of the permission list. The permission pin (`manifest.test.ts:17-32`) does not change here.
 - A second zip with no `key`, the folder `release/store/`, a listing, an upload, and a review: withdrawn (plan AM65, AM67).
 - A final design of the icon. The set of this issue is a simple sign, and the person can replace the three files (AM27).
 - `connect-src` in the manifest (#493).
@@ -2909,11 +2909,11 @@ Line numbers are for a672bd5. #479 gives the corrections. `VERSION` and `RELEASE
    - `extension/manifest.json`: add `"icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }` after `"action"` (`:9`). No other line changes. The `key` line stays (`CLAUDE.md`, "State of the project"). `action` stays `{}`, so Chrome also shows the new icon on the toolbar button (from general knowledge of Chrome, not run). The gate presses that button by its name, not by its image.
 
 2. **`extension/test/manifest.test.ts`**:
-   - `:29-30`: the comment becomes "The icon of the handover notification (D65, #254). The `icons` key names the set of `extension/icons/` (spec 17.6, Extension package)."
-   - `:91`: `assert.equal("icons" in manifest(), false);` becomes an assert of the exact `icons` value of step 1.
-   - A new test: each file of the `icons` key is a PNG with the width and the height of its key, with the IHDR read of `:95-100`. No file of the set is byte-equal to `icon128.png`.
+   - `:33-34`: the comment becomes "The icon of the handover notification (D65, #254). The `icons` key names the set of `extension/icons/` (spec 17.6, Extension package)."
+   - `:95`: `assert.equal("icons" in manifest(), false);` becomes an assert of the exact `icons` value of step 1.
+   - A new test: each file of the `icons` key is a PNG with the width and the height of its key, with the IHDR read of `:99-104`. No file of the set is byte-equal to `icon128.png`.
    - A new test: `node extension/scripts/gen_icons.mjs <temp folder>` gives three files that are byte-equal to the committed files (with `spawnSync` and `withTempDir` of `extension/test/support.ts`). So the files come from the script, or the person replaced them and changes this test in the same commit.
-   - `manifestPaths` (`:43-45`) also returns each value of `manifest.icons`, so "every path in manifest.json exists" (`:138-140`) covers the set.
+   - `manifestPaths` (`:47-49`) also returns each value of `manifest.icons`, so "every path in manifest.json exists" (`:142-144`) covers the set.
 
 3. **`Makefile`: the target `package` (AM7, AM67).**
 
@@ -2946,7 +2946,7 @@ Line numbers are for a672bd5. #479 gives the corrections. `VERSION` and `RELEASE
    - The zip has the manifest of the repository, byte for byte, with its `key`.
    - The zip has `manifest.json` at its root and no folder entry. It holds no `package.json`, no `tsconfig.json`, no `src/`, no `scripts/`, no `test/`, and no `node_modules/`.
    - Gate step PUB names each of the four assets in its command, and the zip is one of them (#484). `docs/RELEASE.md` of #484 gets one line for the zip: it is a release asset, and it is the "load unpacked" route.
-   - Add `package` to `.PHONY` (`Makefile:6-9`). `.NOTPARALLEL` (`:13`) stays, because `package` writes `dist/`. `make build` does not change: it does not remove `dist/`.
+   - Add `package` to `.PHONY` (`Makefile:6-10`). `.NOTPARALLEL` (`:14`) stays, because `package` writes `dist/`. `make build` does not change: it does not remove `dist/`.
    - No gate row serves a zip, and the asset route of the test server of #481 does not name a zip (plan AM55). This issue puts no zip in a gate folder `release/v<version>/`.
    - `make package` reads only `extension/`, `LICENSE`, `NOTICE`, and `VERSION`, and the tests of this issue read only these paths, `Makefile`, and `go.mod`. None of them is a path of `release/private.txt`, so the target and the tests give the same result in the public tree of gate step REL (plan AM37).
 
@@ -2976,7 +2976,7 @@ Line numbers are for a672bd5. #479 gives the corrections. `VERSION` and `RELEASE
    - the manifest of the bed still has its `key` after the run, and `<dir>` holds no folder `ext`;
    - a second bed whose files have other times gives the same bytes for the zip.
 
-8. **`cmd/lba/build_test.go`, `TestExtensionFilesTracked` (`:1257-1262`)**: add `extension/panel.html`, `extension/prompt.html`, `extension/lba.css`, `extension/icon128.png`, and the three files of `extension/icons/`, so a package file that is not in git fails a test.
+8. **`cmd/lba/build_test.go`, `TestExtensionFilesTracked` (`:1259-1264`)**: add `extension/panel.html`, `extension/prompt.html`, `extension/lba.css`, `extension/icon128.png`, and the three files of `extension/icons/`, so a package file that is not in git fails a test.
 
 9. **The public suffix list (AM19, ruling R18)**, by the steps of `CLAUDE.md`, "State of the project":
    - Fetch `public_suffix_list.dat` from `https://publicsuffix.org/list/public_suffix_list.dat` into a new, empty folder outside the repository. The request holds no data of the person or of the project.
@@ -3046,7 +3046,7 @@ What exists today (line numbers are for a672bd5, and #479 gives the corrections)
 - So a build with no `## Block tools` section leaves out each item of that section, and the ban does not hold: only the `_skipped` count shows it (research, TMS-27).
 - The token check of `## Ask autocomplete` does not accept `_` (`isTokenByte`, `policy.go:330-333`). A tool name has `_` (TMS-27).
 - The daemon builds the tool table before it reads the files: `newDaemon` calls `buildTools` (`internal/daemon/lifecycle.go:198`), and `run` calls `loadPolicy` after it (`:148`, `:152`; `internal/daemon/policy.go:44-62`). The files are read one time, at the start.
-- `buildTools` leaves out a tool whose setting is off (`internal/daemon/tools.go:199-213`). This is how `screenshot` leaves the list. The MCP server takes its tools from `d.toolNames()` (`internal/daemon/mcp.go:31-34`, `tools.go:236`) when `serve` starts, which is after `loadPolicy` (`lifecycle.go:171`).
+- `buildTools` leaves out a tool whose setting is off (`internal/daemon/tools.go:285-299`). This is how `screenshot` leaves the list. The MCP server takes its tools from `d.toolNames()` (`internal/daemon/mcp.go:31-34`, `tools.go:322`) when `serve` starts, which is after `loadPolicy` (`lifecycle.go:171`).
 - A call of a name that the daemon does not have never reaches a handler: `breakLoop` answers `bad_args` with the message `unknown tool` (`internal/daemon/loop.go:236-240`, `:300-304`). That refusal has the source `builtin`, so it cannot name a policy file (TMS-27).
 - The daemon texts follow one launch rule: `refusals` holds `launch`, and with `launch` false no text names `browser_launch` (`internal/daemon/choice.go:210-212`; `noBrowser` at `:215-226`, `ambiguousAs` at `:237-259`). `d.refusals()` reads only the setting `d.cfg.Settings.Launch` (`:208`). So with a ban of `browser_launch` and the setting on, the fix of `no_browser` is still `Call browser_launch.`, and the model gets `tool_blocked` and then `repeated_failure` (review, F39).
 - `browser_status` and the audit `end` line of each `browser_status` call write one struct, `policy.Summary`, with six values (`internal/policy/policy.go:35-45`; `internal/daemon/tool_status.go:34-35`, `:93`; `internal/audit/audit.go:67-71`; `internal/daemon/loop.go:127-132`, `:187`).
@@ -3128,7 +3128,7 @@ Line numbers are for a672bd5. #479 gives the corrections. `proto.CodeToolBlocked
 - The other callers of `Parse`, `ReadUser`, and `ReadOrganization` are tests (`internal/policy/policy_test.go`, `internal/daemon/policy_test.go`, `internal/daemon/policy_lbatest_test.go`). Each passes `nil` for the names, but for the new tests.
 
 ### The daemon
-- `internal/daemon/tools.go`: the set of the names that an item can have. It reads `toolTable` (`:84-194`) and not `d.tools`, so a ban of a tool that a setting turned off is a valid item.
+- `internal/daemon/tools.go`: the set of the names that an item can have. It reads `toolTable` (`:84-278`) and not `d.tools`, so a ban of a tool that a setting turned off is a valid item.
 
   ```go
   // bannable returns the names that a "## Block tools" item can have: each tool of the
@@ -3148,7 +3148,7 @@ Line numbers are for a672bd5. #479 gives the corrections. `proto.CodeToolBlocked
   - `loadPolicy` (`:48-62`) passes `bannable()` to `policy.ReadUser` and `policy.ReadOrganization`.
   - `dropLists` (`:100-119`): no change of its `switch`. A drop of the lists of a file does not change `blocked` or the two tool counts, because a ban does not travel in a hello (AM10). So a file can show `too_large` with the counts 0 and 0 and a tool count that is not 0. The comment of the function says so.
   - A new method `blockedTool(name string) (proto.ErrorSource, bool)` reads `d.policyNow().blocked`.
-- `internal/daemon/tools.go`, `toolNames` (`:236`): leave out each name that `blockedTool` reports. So `newServer` (`internal/daemon/mcp.go:31-34`) adds no banned tool, and the fix of `unknownTool` (`internal/daemon/loop.go:300-304`) names none. The comment `Fixed after newDaemon` of `d.tools` (`lifecycle.go:100`) stays true: the map does not change.
+- `internal/daemon/tools.go`, `toolNames` (`:322`): leave out each name that `blockedTool` reports. So `newServer` (`internal/daemon/mcp.go:31-34`) adds no banned tool, and the fix of `unknownTool` (`internal/daemon/loop.go:300-304`) names none. The comment `Fixed after newDaemon` of `d.tools` (`lifecycle.go:100`) stays true: the map does not change.
 - `internal/daemon/loop.go`, `breakLoop` (`:236-240`): the ban check comes first, before the check for a known name. So a call of a banned tool is refused in each case, also a call by name of a tool that is not in the list of the client, and also a call of a tool that a setting turned off (E10).
 
   ```go
@@ -3196,9 +3196,9 @@ Line numbers are for a672bd5. #479 gives the corrections. `proto.CodeToolBlocked
 
   - `noBrowserLocked` runs with `d.mu` held (`internal/daemon/browsers.go:114`, `:226`, `internal/daemon/call.go:195`, `internal/daemon/inbound.go:263`, `internal/daemon/lifecycle.go:272`), and `policyNow` takes `d.mu` (`internal/daemon/policy.go:76-80`). So `noBrowserLocked` reads `d.policy` itself and does not call `d.refusals()`, which would wait for its own lock.
   - `pick` calls `d.refusals()` with no lock (`choice.go:63`). The three other callers are in the handler of `browser_launch` (`internal/daemon/tool_launch.go:141`, `:154`, `:331`), which does not run for a banned tool.
-  - The texts of `refusals` do not change. The comment of the type (`choice.go:210-211`) gets the words "or with a ban of browser_launch". `TestRefusalTextRules` (`internal/daemon/result_test.go:516`) already proves that with `launch` false no text of the daemon names `browser_launch`.
+  - The texts of `refusals` do not change. The comment of the type (`choice.go:210-211`) gets the words "or with a ban of browser_launch". `TestRefusalTextRules` (`internal/daemon/result_test.go:519`) already proves that with `launch` false no text of the daemon names `browser_launch`.
   - One other daemon text has the name: the fix of `otherDirOpen`, `... then call browser_launch again.` (`tool_launch.go:447-452`). Only the handler of `browser_launch` returns it (`:353`), so a session with the ban never gets it.
-- `internal/daemon/tool_status.go`: no code change. `statusFields` embeds `policy.Summary` (`:34-35`), so both new keys are in the result, and `loop.go:187` puts them on the audit `end` line. The comment "The six policy values" (`:34`) changes. The pins of the key set change with them: `internal/daemon/tool_status_test.go:25`, `:71`, `:101`, `internal/audit/audit_test.go:238`, `internal/daemon/policy_lbatest_test.go:76-92`, and `cmd/lba/mcp_probe_test.go:958`.
+- `internal/daemon/tool_status.go`: no code change. `statusFields` embeds `policy.Summary` (`:34-35`), so both new keys are in the result, and `loop.go:187` puts them on the audit `end` line. The comment "The six policy values" (`:34`) changes. The pins of the key set change with them: `internal/daemon/tool_status_test.go:25`, `:71`, `:101`, `internal/audit/audit_test.go:238`, `internal/daemon/policy_lbatest_test.go:76-92`, and `cmd/lba/mcp_probe_test.go:965`.
 
 ### The spec
 - `BROWSER_AGENT_SPEC.md`, section 17.6, the part of S15: dated sentences for the decisions of this issue. (1) The ban check comes before each other check of a call. (2) A tool that both files ban counts in both keys. (3) After a drop of the lists of a file (17.4, **Policy files and block lists**, item 7), that file shows `too_large` with its tool count (AM10). (4) A file that is not `ok` at the read gives no ban (17.4, item 6). (5) The organization file on the gate is `unsafe` (17.4, item 12), so the host rows prove the source `user`, a unit test proves the source `organization`, and row KS6 of INV-G proves it in the guest (AM15). (6) With a ban of `browser_launch`, the launch rule of the daemon texts is false, as with the setting `launch` off, so no daemon text names `browser_launch`. A fix text of the extension can still name a banned tool, and the limits page and the user guide record this limit (AM57).
@@ -3243,12 +3243,12 @@ Plan D24 and spec 10.1 apply. The logic is in one layer, the daemon (D15), so it
 Go:
 - `TestParseBlockTools` in `internal/policy/policy_test.go`: the first four criteria. The reader is a package of its own, so its cases are there.
 - `TestLoopBlockedTool` in `internal/daemon/loop_test.go`, on the model of `TestLoopUnknownTool` (`:277-303`): a `bareDaemon` (`:46-57`), `d.policy = newPolicyState(user, organization)` with two `policy.Parse` results (as `TestDropLists` sets it, `internal/daemon/policy_test.go:118-125`), and the chain `d.recordCall(d.breakLoop(s.next))`. This is the test of the source `organization` on the host: the gate cannot give an accepted organization file (spec 17.4, **Policy files and block lists**, item 12; research, TMS-27; AM15). Row KS6 of gate step INV-G runs the ban from an organization file that root owns, in the guest (#512). The same test has the one case of the launch rule (plan AM57): `bareDaemon` with `settingsWithLaunch()` (`:60`) and a user ban of `browser_launch`. The case reads `d.refusals()` and, with `d.mu` held, `d.noBrowserLocked()`. The rule has no gate row and no extension test: it is one condition of the daemon, and D15 keeps the ban out of the extension.
-- `TestMCPToolBan` in `internal/daemon/policy_lbatest_test.go`, on the model of `TestMCPScreenshotSwitch` (`internal/daemon/mcp_lbatest_test.go:336-346`): a real session, the tool list, and `h.wantNoLines`.
+- `TestMCPToolBan` in `internal/daemon/policy_lbatest_test.go`, on the model of `TestMCPScreenshotSwitch` (`internal/daemon/mcp_lbatest_test.go:352-362`): a real session, the tool list, and `h.wantNoLines`.
 
 No test goes through `test/fakeext` or `test/fakechrome`.
 
 The gate rows, in `test/acceptance/m5/rows/a12.json`, each with `own_home: true`, because a policy file is a file of the home. Both use the user file (AM15):
-- `A12-ban` (`g1`, UC20): a `files` entry writes `$root/config/policy.md` with mode `0600` and the text `## Block tools`, `- navigate`, `- no_such_tool`, `- browser_status`. `tab_open` of `$base/m22/counter.html` passes (a tool with no ban works). `navigate` of that tab to `$local/m22/plain-a.html` expects the code `tool_blocked` with the source `user`, and two `cmd` steps with `/bin/test` compare the message and the fix, as `test/acceptance/m22/rows/cc4.json:17-18` does. A `report` check with `count: 0` shows that the page server got no load of `plain-a`. `browser_status` has `user_policy: ok`, `user_policy_rules: 0`, `user_policy_skipped: 2`, `user_policy_tools: 1`, and `organization_policy_tools: 0`. An `audit` check finds the `end` line with `tool: navigate` and `code: tool_blocked`. For the tool list, a `cmd` step runs `$bin/probe` with a call list file of the row (one step, `{"method": "tools/list"}`) and `$bin/lba mcp`, as the rows of #502 do: the output has the name `tab_open` and no tool with the name `navigate`. The runner has no step for `tools/list`, and the probe runs under the same `LBA_TEST_ROOT` (`test/gate/gaterun/row.go:716-722`).
+- `A12-ban` (`g1`, UC20): a `files` entry writes `$root/config/policy.md` with mode `0600` and the text `## Block tools`, `- navigate`, `- no_such_tool`, `- browser_status`. `tab_open` of `$base/m22/counter.html` passes (a tool with no ban works). `navigate` of that tab to `$local/m22/plain-a.html` expects the code `tool_blocked` with the source `user`, and two `cmd` steps with `/bin/test` compare the message and the fix, as `test/acceptance/m22/rows/cc4.json:17-18` does. A `report` check with `count: 0` shows that the page server got no load of `plain-a`. `browser_status` has `user_policy: ok`, `user_policy_rules: 0`, `user_policy_skipped: 2`, `user_policy_tools: 1`, and `organization_policy_tools: 0`. An `audit` check finds the `end` line with `tool: navigate` and `code: tool_blocked`. For the tool list, a `cmd` step runs `$bin/probe` with a call list file of the row (one step, `{"method": "tools/list"}`) and `$bin/lba mcp`, as the rows of #502 do: the output has the name `tab_open` and no tool with the name `navigate`. The runner has no step for `tools/list`, and the probe runs under the same `LBA_TEST_ROOT` (`test/gate/gaterun/row.go:797-803`).
 - `A12-start` (`g1`, UC20, E10): the row starts with no policy file, and a `files` entry writes the same text to `$root/staged/policy.md`. `tab_open` of `$base/m22/counter.html`, then `navigate` of that tab to `$local/m22/plain-a.html`, passes. A `cmd` step copies the staged file to `$root/config/policy.md` with `/bin/cp`. `navigate` to `$local/m22/plain-b.html` still passes: the daemon read the files at its start. Then `call` with `do: exit` and `do: start` for the client, and the same `navigate` call returns `tool_blocked` with the source `user`.
 
 G1 runs these rows on the final code. The far-end rows of the claim, with the minimal file, are in #502 (AM28: a link issue and its chain issue can each have a row with the same entry).
@@ -3307,7 +3307,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
    func AuditOldPath() (string, error) { return child(StateDir, "audit.jsonl.1") }
    ```
 
-   Add the name to the path tables of the tests (`rootLayout`, `internal/paths/testroot_lbatest_test.go:16-36`, and the table of the real layout in `internal/paths/paths_test.go`). #488 blocks on this issue and reads the function for rule E3 (AM14).
+   Add the name to the path tables of the tests (`rootLayout`, `internal/paths/testroot_lbatest_test.go:16-37`, and the table of the real layout in `internal/paths/paths_test.go`). #488 blocks on this issue and reads the function for rule E3 (AM14).
 
 2. **`internal/pairing/pairing.go`**, after `lock` (`:194-204`): an exported use of the lock.
 
@@ -3425,7 +3425,7 @@ The gate row, in `test/acceptance/m5/rows/a13.json`:
   5. `browser_status` of `a` passes.
   6. A `file` check: `$root/state/audit.jsonl.1` is present. A `cmd` step `/usr/bin/find $root/state/audit.jsonl.1 -size +52428800c` prints the path.
   7. `cmd` steps with `/usr/bin/grep -a -c`: `"tool":"tab_list"` is in `audit.jsonl.1` (exit 0) and not in `audit.jsonl` (exit 1).
-  8. A `cmd` step with `grep`: `"tool":"browser_status"` is in `audit.jsonl` (exit 0). The row uses `grep` and not the `audit` check after the rename: that check reads from the size of the log at the row start (`test/gate/gaterun/row.go:181`, `:617-618`), and the new file can be longer than that mark, so a read can start in the middle of a line.
+  8. A `cmd` step with `grep`: `"tool":"browser_status"` is in `audit.jsonl` (exit 0). The row uses `grep` and not the `audit` check after the rename: that check reads from the size of the log at the row start (`test/gate/gaterun/row.go:229`, `:697-698`), and the new file can be longer than that mark, so a read can start in the middle of a line.
   9. `tab_list` of `b` passes. `b` started before the rename. `cmd` steps with `grep`: `"client":"gate-beta"` is in `audit.jsonl.1` and not in `audit.jsonl`.
   10. `call` with `do: exit` and `do: start` for `a` again, and the `find` step of 6 again: the old file still has more than 50 MiB, so the second start made no rename.
 
@@ -3447,7 +3447,7 @@ What exists today (line numbers are for a672bd5, and #479 gives the corrections)
 - `extension/src` has no `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `EventSource`, or `importScripts`, and each import is relative (research, PNN-6). This is a `grep` of the research, not a test (research, TMS-5).
 - The extension stores data only in `chrome.storage.local` and `chrome.storage.session` (PNN-7). Each network effect of the extension is a page load or a download control that a tool call or the person asks for (PNN-8).
 - The manifest has no host permission and no `content_security_policy` key. The default policy of Chrome limits scripts and objects only, so nothing in the manifest stops a later `fetch` from the worker (research, PNN-9).
-- The repository has the test patterns that this issue needs (research, PNN-11): a Go test that runs `go list` (`cmd/lba/build_test.go:196-228`), a TypeScript test that scans each file of `extension/src` (`extension/test/pages.test.ts:214-221`, `:307-311`), and the `cmd` step of the gate table.
+- The repository has the test patterns that this issue needs (research, PNN-11): a Go test that runs `go list` (`cmd/lba/build_test.go:196-228`), a TypeScript test that scans each file of `extension/src` (`extension/test/pages.test.ts:230-237`, `:323-327`), and the `cmd` step of the gate table.
 - No test of today reads the network at the level of the system, and the gate cannot see where a scratch Chrome connects (research, PNN-12). The tap copy of the extension has a host permission and sends requests of its own, so a row of this issue has `tap: false` (PNN-13).
 - M4 adds CDP `Network.*` commands, which read the traffic of a page for the client (research, PNN-22). The source scan must pass on that code. A CDP name such as `"Network.webSocketCreated"`, or the resource type `"WebSocket"` in quotes, is not a network API of the extension.
 
@@ -3497,9 +3497,9 @@ Line numbers are for a672bd5. #479 gives the corrections.
      ```
 
      Fail for each `socketCall` match whose group 2 is not `"unix"`, also when the first argument is not a literal. Fail for each `otherSocket` match. Fail when the walk finds no dial or no listen: today it finds `internal/host/conn.go:32` and `internal/daemon/socket.go:59`. The types `net.Conn`, `net.UnixConn`, `net.UnixAddr`, and `net.ErrClosed` pass.
-   - `TestSocketScanCatches`: the two patterns on fixed lines, as "the scanners catch each bad form" does for the page scan (`extension/test/pages.test.ts:269`). Bad: `net.Dial("tcp", a)`, `net.Dial(kind, a)`, `net.Listen("tcp4", a)`, `net.DialTimeout("udp", a, t)`, `net.DialTCP("tcp", nil, a)`, `net.ListenUnix("unixgram", a)`, `var d net.Dialer`, `net.LookupHost(h)`, `unix.Socket(2, 1, 0)`. Good: the two lines of today, and `var c net.Conn`.
+   - `TestSocketScanCatches`: the two patterns on fixed lines, as "the scanners catch each bad form" does for the page scan (`extension/test/pages.test.ts:285`). Bad: `net.Dial("tcp", a)`, `net.Dial(kind, a)`, `net.Listen("tcp4", a)`, `net.DialTimeout("udp", a, t)`, `net.DialTCP("tcp", nil, a)`, `net.ListenUnix("unixgram", a)`, `var d net.Dialer`, `net.LookupHost(h)`, `unix.Socket(2, 1, 0)`. Good: the two lines of today, and `var c net.Conn`.
 
-2. **`extension/test/pages.test.ts`**, beside "no src file writes to the page" (`:307-311`), with `sourceFiles()` and `read` of that file (`:214-217`). The file holds the rules that are read from the source (`:1-2`).
+2. **`extension/test/pages.test.ts`**, beside "no src file writes to the page" (`:323-327`), with `sourceFiles()` and `read` of that file (`:230-233`). The file holds the rules that are read from the source (`:1-2`).
 
    ```ts
    // The network APIs that the extension must not use (spec 17.6, S18). A form in quotes
@@ -3526,10 +3526,10 @@ Line numbers are for a672bd5. #479 gives the corrections.
    });
    ```
 
-   - Add the cases of the scanner to "the scanners catch each bad form" (`:269-305`). Each of these gives its name: `fetch("x")`, `await self.fetch(u)`, `globalThis["fetch"](u)`, `new XMLHttpRequest()`, `new WebSocket(u)`, `const s: WebSocket = x`, `navigator.sendBeacon(u)`, `new EventSource(u)`, `importScripts("x")`. Each of these gives `[]`: `"Network.enable"`, `"Network.webSocketCreated"`, `type: "WebSocket"`, `"Fetch.enable"`, `"EventSource"`, `Network.eventSourceMessageReceived`, and the comment `// the page makes a fetch of the list`.
+   - Add the cases of the scanner to "the scanners catch each bad form" (`:285-321`). Each of these gives its name: `fetch("x")`, `await self.fetch(u)`, `globalThis["fetch"](u)`, `new XMLHttpRequest()`, `new WebSocket(u)`, `const s: WebSocket = x`, `navigator.sendBeacon(u)`, `new EventSource(u)`, `importScripts("x")`. Each of these gives `[]`: `"Network.enable"`, `"Network.webSocketCreated"`, `type: "WebSocket"`, `"Fetch.enable"`, `"EventSource"`, `Network.eventSourceMessageReceived`, and the comment `// the page makes a fetch of the list`.
    - These patterns ran on 2026-11-30 on the 73 files of `extension/src` at a672bd5 with no match, and they gave the result above for each sample (a `node` run in a scratch folder, not the test). #479 runs them on the merged M4 code. A comment that names an API in a call form fails too. Then change the comment, not the pattern.
    - The scan reads `psl_data.ts` too. It has no call form.
-   - The test of the remote scripts of both pages exists (`:313-315`, `badMarkup` at `:223-232`). Add one assert to "the stylesheet uses system colors and the named tokens only" (`:328`): `lba.css` has no `url(` and no `@import` (research, PNN-6).
+   - The test of the remote scripts of both pages exists (`:329-331`, `badMarkup` at `:239-248`). Add one assert to "the stylesheet uses system colors and the named tokens only" (`:344`): `lba.css` has no `url(` and no `@import` (research, PNN-6).
 
 3. **The sandbox row field of `gaterun` (AM14), only if row K6 passed.** Read the record of K6 in `test/acceptance/M5.md` first. It names the profile that let a session of `lba` run and that ended the control.
    - A new file `test/gate/sandbox/no-network.sb` with the profile of K6. A row names it as `$repo/test/gate/sandbox/no-network.sb`. Row KS7 of gate step INV-G uses the same file: `inv-g.sh stage` of #512 copies it into the stage folder of the guest (plan 10.2, 10.3, and AM32). So the file keeps this path and names no path of the host. The form of AM16:
@@ -3542,9 +3542,9 @@ Line numbers are for a672bd5. #479 gives the corrections.
      (allow network* (remote unix-socket))
      ```
 
-   - `test/gate/gaterun/table.go`, `Row` (`:31-46`): a new field `Sandbox string` with the JSON key `sandbox`: the name of a profile file of `test/gate/sandbox/` with no `.sb`. This issue adds `no-network`, and #497 adds `no-local-state` (AM63). The validation (`test/gate/gaterun/validate.go`) accepts it only with a Chrome, `own_home: true`, and `tap: false`, and it refuses a `browser_launch` call in a row with `no-network`: a Chrome that the daemon starts would get the sandbox too.
-   - For a row with a `sandbox` value, `startDaemon` (`test/gate/gaterun/mcp.go:108-145`) starts `/usr/bin/sandbox-exec -f <profile> <lba> mcp <flags>`, where `<profile>` is `$repo/test/gate/sandbox/<value>.sb`, in place of `<lba> mcp <flags>` (`:132`).
-   - For the host: after the `lba register` of the home (`test/gate/gaterun/homes.go:178-181`), the runner writes a wrapper file in the root of the home (`#!/bin/sh`, then `exec /usr/bin/sandbox-exec -f <profile> <lba> "$@"`, mode 0755) and puts its path in the `path` of the registration file (`$registration` of #481). Chrome then starts the wrapper with the origin as its first argument, and `lba` gets it. A row with a `sandbox` value does not use the client field `program` of #481. `lba register` cannot write that path: it writes the path of the program that runs it (`cmd/lba/main.go:119`).
+   - `test/gate/gaterun/table.go`, `Row` (`:31-49`): a new field `Sandbox string` with the JSON key `sandbox`: the name of a profile file of `test/gate/sandbox/` with no `.sb`. This issue adds `no-network`, and #497 adds `no-local-state` (AM63). The validation (`test/gate/gaterun/validate.go`) accepts it only with a Chrome, `own_home: true`, and `tap: false`, and it refuses a `browser_launch` call in a row with `no-network`: a Chrome that the daemon starts would get the sandbox too.
+   - For a row with a `sandbox` value, `startDaemon` (`test/gate/gaterun/mcp.go:110-147`) starts `/usr/bin/sandbox-exec -f <profile> <lba> mcp <flags>`, where `<profile>` is `$repo/test/gate/sandbox/<value>.sb`, in place of `<lba> mcp <flags>` (`:134`).
+   - For the host: after the `lba register` of the home (`test/gate/gaterun/homes.go:175-178`), the runner writes a wrapper file in the root of the home (`#!/bin/sh`, then `exec /usr/bin/sandbox-exec -f <profile> <lba> "$@"`, mode 0755) and puts its path in the `path` of the registration file (`$registration` of #481). Chrome then starts the wrapper with the origin as its first argument, and `lba` gets it. A row with a `sandbox` value does not use the client field `program` of #481. `lba register` cannot write that path: it writes the path of the program that runs it (`cmd/lba/main.go:119`).
    - `test/README.md`, "One row": one line for the field. Harness code gets no test (spec 10.1, rule 4).
    - If K6 failed (no profile lets a session run, or the profile does not end the control): add no field, no profile file, and no row. Write the K6 record and the limit in spec 17.6: the program has no run under a sandbox, and the two source tests prove UC12 alone (AM16). The issue does not halt. #504 then has no row, row KS7 of #512 has no profile and is `blocked`, and #507 states the limit in the privacy statement.
 
@@ -3557,7 +3557,7 @@ Line numbers are for a672bd5. #479 gives the corrections.
      "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'" },
      ```
 
-     `extension/test/manifest.test.ts`, "manifest.json fields match the contract" (`:108-115`): assert the exact value.
+     `extension/test/manifest.test.ts`, "manifest.json fields match the contract" (`:112-119`): assert the exact value.
    - If K7 shows that only the tap copy breaks (it sends requests to the page server, `test/gate/gaterun/tapcopy.go:71-126`): the product manifest gets the key, and `installTap` puts the origin of the page server in `connect-src` of its copy, at the place where it adds `host_permissions` (`tapcopy.go:112-126`). The same change goes into `tap_install` of `test/acceptance/m1_lifecycle.sh` (`:1030-1032`), because gate step G3 runs it.
    - If K7 shows a break of the product: add no key. `manifest.test.ts` asserts `"content_security_policy" in manifest() === false`, and spec 17.6 records the K7 result as the reason.
    - In each case one assert pins the state, so a later change of the key fails a test.
@@ -3626,11 +3626,11 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 Read the record of #482 first: the rows of the two same-user paths (plan D25), which show the path before this fix, and row K13, which records the arguments that Chrome gives the host (AM14).
 
 What exists today (line numbers are for a672bd5, and #479 gives the corrections):
-- Chrome runs the `path` of the registration file with the origin of the extension as the first argument (spec `:673`). `run` selects host mode for each first argument that starts with `install.OriginPrefix` (`cmd/lba/main.go:39-41`). It does not compare the argument with `install.Origin` (`internal/install/install.go:33`).
+- Chrome runs the `path` of the registration file with the origin of the extension as the first argument (spec `:690`). `run` selects host mode for each first argument that starts with `install.OriginPrefix` (`cmd/lba/main.go:39-41`). It does not compare the argument with `install.Origin` (`internal/install/install.go:33`).
 - `Register` writes one `allowed_origins` entry (`internal/install/install.go:73`). The file has mode 0644, and the same user can change it (research, TMS-20). With a second origin in the file, Chrome starts `lba` for another extension. That extension then gets the daemon hello and the calls of each daemon (research, TMS-8, a read of the code and not a run).
-- The word `host` also selects host mode (`cmd/lba/main.go:43-44`). Spec `:675` says: "`lba host` stays as a mode word beside the origin form." Contract S7 keeps it.
+- The word `host` also selects host mode (`cmd/lba/main.go:43-44`). Spec `:692` says: "`lba host` stays as a mode word beside the origin form." Contract S7 keeps it.
 - These callers start host mode with an origin that is not the allowed origin: `test/fakeext/fakeext.go:29` (`DefaultOrigin = "chrome-extension://fakeext/"`, the default of `ServeHost`, `:328-331`), its users `test/acceptance/chain_launch_test.go:144` and `:160`, `test/acceptance/lifecycle_test.go:243`, and `cmd/lba/mcp_probe_test.go:389`, and the test cases `cmd/lba/main_test.go:211-213`.
-- Before row K13 of #482, no run of the repository records the exact text of the argument that Chrome gives. For `allowed_origins`, the Chrome docs show the origin with a slash at the end and state no rule (spec `:675`).
+- Before row K13 of #482, no run of the repository records the exact text of the argument that Chrome gives. For `allowed_origins`, the Chrome docs show the origin with a slash at the end and state no rule (spec `:692`).
 
 Goal: `lba` starts the native host only for the origin of the LBA extension, so that a registration file with another origin gives another extension no link to a daemon.
 
@@ -3647,11 +3647,11 @@ This issue is the one fix that plan AM6 takes from the research before the threa
 - The fake extension of the tests starts the host with the allowed origin, as Chrome does.
 - One Go unit test, and the pins of the tests that start the host.
 - One gate row with no Chrome.
-- A dated decision at spec `:673`, and the rule in spec 17.6.
+- A dated decision at spec `:690`, and the rule in spec 17.6.
 
 **Out:**
 - The other same-user paths. A program that connects to a daemon socket as a host, a program that runs `lba host` or `lba` with the allowed origin itself, and a program that changes `path` in the registration file stay as they are (research, TMS-8, TMS-9, TMS-20). #509 records each as a limit in `docs/user/SECURITY.md`.
-- The mode word `host`. It does not change (contract S7, spec `:675`). Chrome never starts the host with it. So a program of the same user can pass the check, and #509 records this limit (AM23).
+- The mode word `host`. It does not change (contract S7, spec `:692`). Chrome never starts the host with it. So a program of the same user can pass the check, and #509 records this limit (AM23).
 - The value of the allowed origin. The extension ID stays (plan AM66). This issue reads the constant only.
 - The check of the origin in the registration file by `lba doctor` (#487).
 - A proof of the host to the extension. M5 has no design for it.
@@ -3705,8 +3705,8 @@ This issue is the one fix that plan AM6 takes from the research before the threa
    ```
    Add the import `github.com/cleotev/browser_agent/internal/install`. `ServeHost` (`:323-331`), `test/acceptance/chain_launch_test.go:144` and `:160`, `test/acceptance/lifecycle_test.go:243`, and `cmd/lba/mcp_probe_test.go:389` read the constant, so they follow with no edit.
 6. `test/fakeext/cmd/fakeext/main_test.go:285`: the literal `"chrome-extension://fakeext/"` becomes the JSON text of `fakeext.DefaultOrigin`. The lines `:293` and `:296` and `test/fakeext/host_test.go:139-140` start the fake host of the test itself, not `lba`. They stay.
-7. `test/README.md:734`: the row of the fixed values reads "`install.Origin` | `DefaultOrigin`, the first host argument: the origin of the LBA extension. `lba` refuses each other origin."
-8. `BROWSER_AGENT_SPEC.md:673`: keep the first text. Add after it: "Decision of <date> (M5, section 17.6, plan AM6 and AM23): `lba` starts the host only when the first argument is the origin of the LBA extension, in the form of the record of row K13 (with and with no slash at the end, if K13 has no record). For each other argument with the prefix it writes `lba host: this origin is not the LBA extension` to stderr and exits with code 1, and it makes no folder. The mode word `host` stays. The check binds only a start by Chrome: a program of the same user can give the allowed origin itself (section 14, item 5)." Spec 17.6 gets the same rule as one line under the modes of S7.
+7. `test/README.md:911`: the row of the fixed values reads "`install.Origin` | `DefaultOrigin`, the first host argument: the origin of the LBA extension. `lba` refuses each other origin."
+8. `BROWSER_AGENT_SPEC.md:690`: keep the first text. Add after it: "Decision of <date> (M5, section 17.6, plan AM6 and AM23): `lba` starts the host only when the first argument is the origin of the LBA extension, in the form of the record of row K13 (with and with no slash at the end, if K13 has no record). For each other argument with the prefix it writes `lba host: this origin is not the LBA extension` to stderr and exits with code 1, and it makes no folder. The mode word `host` stays. The check binds only a start by Chrome: a program of the same user can give the allowed origin itself (section 14, item 5)." Spec 17.6 gets the same rule as one line under the modes of S7.
 9. `test/acceptance/m5/rows/a15.json`: one row, with the reference `$bin` of M4 #481 (`docs/M4_ISSUE_DRAFTS.md`, draft A2; #479 confirms it).
 
    ```json
@@ -3742,7 +3742,7 @@ Proves: UC16
 - [ ] `lba host` still runs the host (the case "host word").
 - [ ] `git grep -n 'chrome-extension://fakeext/' -- cmd internal test` returns no match.
 - [ ] `test/gate/bin/gaterun run --table test/acceptance/m5/rows --step g1 --bin test/gate/bin --record M5.md --evidence m5 --dry-run` passes with the row `A15-origin`, and a live run with `--only A15-origin` passes. The row starts no Chrome.
-- [ ] Spec `:673` has the dated decision, and spec 17.6 has the rule.
+- [ ] Spec `:690` has the dated decision, and spec 17.6 has the rule.
 - [ ] `make test-fast` and `make vet` pass. `make test` passes one time before the merge.
 
 ## Test strategy
@@ -3966,7 +3966,7 @@ See the epic.
 ## Concrete changes
 Paths and names of M4 are from draft A7 of `docs/M4_ISSUE_DRAFTS.md`. #479 gives the corrections.
 
-1. `extension/src/tools/fileUpload.ts`: a new first step of the handler, before `refTarget`, before the prompt, and before each CDP command of the handler. The steps of the pipeline that run before each handler (`owner`, `stop`, `state`, `dialog`, `block`, and `site`; spec `:1667`) still come first.
+1. `extension/src/tools/fileUpload.ts`: a new first step of the handler, before `refTarget`, before the prompt, and before each CDP command of the handler. The steps of the pipeline that run before each handler (`owner`, `stop`, `state`, `dialog`, `block`, and `site`; spec `:1691`) still come first.
 
    ```ts
    // The extension has no file access when the person turned off "Allow access to file
@@ -3975,7 +3975,7 @@ Paths and names of M4 are from draft A7 of `docs/M4_ISSUE_DRAFTS.md`. #479 gives
    if (!(await chrome.extension.isAllowedFileSchemeAccess())) throw new ToolError(fileAccessOffError());
    ```
 
-   And the error, on the model of `secretVisibleError` (`extension/src/secrets.ts:38-45`):
+   And the error, on the model of `secretVisibleError` (`extension/src/secrets.ts:40-47`):
 
    ```ts
    export function fileAccessOffError(): ProtocolError {
@@ -3988,8 +3988,8 @@ Paths and names of M4 are from draft A7 of `docs/M4_ISSUE_DRAFTS.md`. #479 gives
    }
    ```
 
-   The `message` is the text of AM11 and the `fix` is the text of S16, each word for word. `ToolError` is in `extension/src/dispatch.ts:122-134`. That `chrome.extension.isAllowedFileSchemeAccess` returns a promise in a service worker is from general knowledge: the gate row proves it.
-2. `extension/test/fake_chrome.ts`, in the `chrome` object (`:1073`), beside `runtime` (`:1080`):
+   The `message` is the text of AM11 and the `fix` is the text of S16, each word for word. `ToolError` is in `extension/src/dispatch.ts:124-136`. That `chrome.extension.isAllowedFileSchemeAccess` returns a promise in a service worker is from general knowledge: the gate row proves it.
+2. `extension/test/fake_chrome.ts`, in the `chrome` object (`:1134`), beside `runtime` (`:1141`):
 
    ```ts
    extension: {
@@ -4101,7 +4101,7 @@ What exists today (`main` at 1306f02; #479 corrects the lines after the merge of
 - Gate step G-C of M3 ran T8 in the real profile. The first profile pick in the side panel showed "LBA could not read the profile list." macOS refused the read of `~/Library/Application Support/Google/Chrome/Local State` by the daemon with "Operation not permitted", because the terminal app that started the client had no Full Disk Access (#465; `test/acceptance/M3.md`, "Real profile", step 7). After the person gave the grant and started a new session, the pick worked.
 - `launch.ReadProfiles` (`internal/launch/localstate.go:29-35`) and `loadProfiles` (`:39-63`) wrap each failure in `ErrLocalState` with `%v`, so the cause of a failed read is lost (`:32`, `:42`).
 - `profileList` (`internal/daemon/hello.go:111-116`) turns each error into an empty list, and the hello carries `profiles: []` (`:60`).
-- The extension keeps the list of the last hello that had one (`upsertClient`, `extension/src/store.ts:529-546`). The panel takes the union over the live clients (`selectBrowser`, `extension/src/browser_view.ts:53-71`). A pick with an empty union shows B8 (`open`, `:185-188`; `showNoList`, `:190-199`): the title, "LBA could not read the profile list." (`NO_LIST`, `:25`), and "Cancel" (M2.1 D49). The pick needs the list, because the daemon accepts only a directory of the list (`internal/daemon/pick.go:59-67`). So with no list the browser stays unpaired.
+- The extension keeps the list of the last hello that had one (`upsertClient`, `extension/src/store.ts:583-600`). The panel takes the union over the live clients (`selectBrowser`, `extension/src/browser_view.ts:53-71`). A pick with an empty union shows B8 (`open`, `:185-188`; `showNoList`, `:190-199`): the title, "LBA could not read the profile list." (`NO_LIST`, `:25`), and "Cancel" (M2.1 D49). The pick needs the list, because the daemon accepts only a directory of the list (`internal/daemon/pick.go:59-67`). So with no list the browser stays unpaired.
 - `browser_launch` with no pairing record reads `Local State` for the last used profile, and a failed read gives `launch_failed` "the Chrome profile data cannot be read" with the fix "Set `profile` by hand." (`internal/daemon/tool_launch.go:160-163`, `localStateFailed`, `:468-471`).
 - No earlier gate saw the fault, because a scratch Chrome keeps its data in a test folder, which macOS does not protect.
 
@@ -4148,10 +4148,10 @@ Goal: When macOS refuses the read of the Chrome profile list, the side panel and
    - `profileList` (`:111-116`) returns the list and the error key: `func profileList() ([]proto.Profile, string)`. For `launch.Refused(err)` it returns `[]proto.Profile{}` and `"no_access"`. For each other error it returns the empty list and `""`, as today.
    - `bind_pick` (`internal/daemon/pick.go:59-67`) does not change. The event goes to each daemon: a daemon whose read is refused drops the pick with "no profile list", and a daemon that can read writes the shared pairing record, which each daemon reads. So with two clients the pick works when one of them can read, and the panel shows the form, because the union of the lists is not empty.
    - The hello fields (`:60`) get the second value, and `helloEnvelope` (`:128-138`) sets `ProfilesError` of #480. An empty value leaves the key out (`omitempty`).
-3. **`internal/daemon/tool_launch.go`.** `localStateFailed` (`:468-471`) gets a parameter `refused bool`. With `true` it returns `launch_failed` with the message "macOS refused the read of the Chrome profile data" and the fix "Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again.", source `builtin` (S20). The call at `:161-163` passes `launch.Refused(err)`. The call at `:165-167` (no last used profile) passes `false`. `internal/daemon/result_test.go:469` lists `localStateFailed()` in `TestRefusalTextRules`: it lists `localStateFailed(false)` and `localStateFailed(true)`, so that the S20 text meets the refusal text rules. With a pairing record, `browser_launch` takes the directory of the record and reads no `Local State` (`:157-159`), so a refused read changes nothing there. With no record and no extension in the profile, the S20 result comes before `extension_missing`: after the grant, the next call gives `extension_missing`. This is stated in spec 17.6 as the order of the two faults. `wantedTarget` (`:172-183`) does not change: with an explicit profile, a failed read still gives the directory to Chrome.
+3. **`internal/daemon/tool_launch.go`.** `localStateFailed` (`:468-471`) gets a parameter `refused bool`. With `true` it returns `launch_failed` with the message "macOS refused the read of the Chrome profile data" and the fix "Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again.", source `builtin` (S20). The call at `:161-163` passes `launch.Refused(err)`. The call at `:165-167` (no last used profile) passes `false`. `internal/daemon/result_test.go:472` lists `localStateFailed()` in `TestRefusalTextRules`: it lists `localStateFailed(false)` and `localStateFailed(true)`, so that the S20 text meets the refusal text rules. With a pairing record, `browser_launch` takes the directory of the record and reads no `Local State` (`:157-159`), so a refused read changes nothing there. With no record and no extension in the profile, the S20 result comes before `extension_missing`: after the grant, the next call gives `extension_missing`. This is stated in spec 17.6 as the order of the two faults. `wantedTarget` (`:172-183`) does not change: with an explicit profile, a failed read still gives the directory to Chrome.
 4. **`extension/src/store.ts`.**
-   - `ClientRecord` (`:95-103`) gets `profiles_error?: "no_access"`, and `HelloFields` (`:117-120`) gets the key `profiles_error`.
-   - `upsertClient` (`:529-546`): a hello that has a list also sets the key from the same hello (the value `"no_access"`, or no key). A hello with no list keeps both, as it keeps the list. A value other than `"no_access"` is no key.
+   - `ClientRecord` (`:108-116`) gets `profiles_error?: "no_access"`, and `HelloFields` (`:130-133`) gets the key `profiles_error`.
+   - `upsertClient` (`:583-600`): a hello that has a list also sets the key from the same hello (the value `"no_access"`, or no key). A hello with no list keeps both, as it keeps the list. A value other than `"no_access"` is no key.
 5. **`extension/src/browser_view.ts`.**
    - `BrowserView` (`:39-44`) gets `profilesRefused: boolean`. `selectBrowser` (`:53-71`) sets it to `true` when a live client has `profiles_error` `"no_access"`.
    - `showNoList` (`:190-199`): with `latest.profilesRefused`, it shows B9 in the place of B8. With an empty list and no key, it shows B8 as today.
@@ -4182,7 +4182,7 @@ Goal: When macOS refuses the read of the Chrome profile list, the side panel and
    (deny file-read* (regex #"/Local State$"))
    ```
    A daemon under it gets "Operation not permitted" for the read of `Local State`, which is the error of #465. Chrome does not run under it, so the scratch Chrome reads its own file. `test/gate/gaterun/table.go`: the field `sandbox` of #493 names a profile file of `test/gate/sandbox/` with no `.sb` (`"no-network"` or `"no-local-state"`). The validation refuses a `browser_launch` call only with `"no-network"`. If #493 added no field because the network profile did not end its control (row K6), this issue adds the field with the code of step 3 of #493 and with the one value `"no-local-state"`. If row K6 shows that no session of `lba` runs under `sandbox-exec`, this issue adds no profile and no row: its unit tests and row K14 are the proof, and spec 17.6 records the limit.
-8. **`BROWSER_AGENT_SPEC.md`, section 17.6** (AM55): #480 writes S19 and S20 into 17.6. This issue adds a dated part "State B9 (D29)" with the copy of B9 and the order of the two faults of step 3. The dated correction at the B8 text (`BROWSER_AGENT_SPEC.md:1213`): "Decision of <date> (section 17.6, D29): with a refused read, the pick shows B9."
+8. **`BROWSER_AGENT_SPEC.md`, section 17.6** (AM55): #480 writes S19 and S20 into 17.6. This issue adds a dated part "State B9 (D29)" with the copy of B9 and the order of the two faults of step 3. The dated correction at the B8 text (`BROWSER_AGENT_SPEC.md:1236`): "Decision of <date> (section 17.6, D29): with a refused read, the pick shows B9."
 
 ## Chain
 Serves: #503.
@@ -4254,7 +4254,7 @@ What exists today (`main` at a672bd5; #479 corrects the lines after the merge of
 - `lba` has four modes and no install path (`cmd/lba/main.go:23`, `:42-55`). The only way to get the program is a build from source (research, CIC-9).
 - `lba register` writes the registration file with the path of the program that ran it (`cmd/lba/main.go:115-130`, `internal/install/install.go:60-100`) and with the origin of the present ID (`internal/install/install.go:25`, `:33`).
 - `browser_status` has no `lba_version` and no `host_version` (`internal/daemon/tool_status.go:27-39`).
-- The runner registers `$bin/lba` for each scratch home (`test/gate/gaterun/homes.go:178-181`), and it starts each row client from that one program (`test/gate/gaterun/mcp.go:387-393`, `test/gate/gaterun/row.go:204-205`). The client field `program` of #481 changes the second.
+- The runner registers `$bin/lba` for each scratch home (`test/gate/gaterun/homes.go:175-178`), and it starts each row client from that one program (`test/gate/gaterun/mcp.go:389-395`, `test/gate/gaterun/row.go:254-255`). The client field `program` of #481 changes the second.
 
 Goal: The gate table holds the rows that prove that the one install command, with no other step, gives a program that Chrome starts as the host and that a client can use, on a home folder with an extension and on an empty home folder.
 
@@ -4263,11 +4263,11 @@ Goal: The gate table holds the rows that prove that the one install command, wit
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -4278,7 +4278,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 
 ## Use cases served
@@ -4312,7 +4312,7 @@ Harness: the rows in `test/acceptance/m5/rows/cc1.json`, run by `gaterun` on a s
 - `test/acceptance/m5/rows/cc1.json` (a new file in the gate table folder of #481): one JSON array with the two rows below.
 - The command of the Entry is the command of the quick start with the base of the gate: `curl -fsSL "$LBA_INSTALL_BASE/install.sh" | sh`, with `LBA_INSTALL_BASE=$base/release/v0.5.0` (plan AM5). The row gives the command only `HOME` and `LBA_INSTALL_BASE`, through the map `env`. `HOME` is the scratch home, because `install.sh` puts the program at `~/.local/bin/lba` (contract S13) and the home of the person must not get it (plan AM2). The install row of #481 runs the file `install.sh` of the archive folder. This chain row keeps the piped form, because the pipe is a part of the one command.
 - The Exit names `0.5.0`. That is the version of the gate archive `v0.5.0`, so the rows hold when `VERSION` gets a later value.
-- `CC1-install` has `own_home: true`, because the install changes the registration file of its home. The runner made that home with the registration of `$bin/lba` (`test/gate/gaterun/homes.go:178-181`). So after the install the row ends the host of `$bin/lba` with `host_term`, and the try of the extension starts the host from the new path (`extension/src/native.ts:77-85`, `:92`). No Chrome start is in the row.
+- `CC1-install` has `own_home: true`, because the install changes the registration file of its home. The runner made that home with the registration of `$bin/lba` (`test/gate/gaterun/homes.go:175-178`). So after the install the row ends the host of `$bin/lba` with `host_term`, and the try of the extension starts the host from the new path (`extension/src/native.ts:77-85`, `:92`). No Chrome start is in the row.
 - The client `inst` has `program: "$home/.local/bin/lba"`, the installed program, and `start: false`, because the program does not exist when the row starts. Its first call is `browser_status` with no `again`, so one `no_browser` fails the row.
 - The origin in the registration file must be the origin of the extension that the home has, `chrome-extension://$ext_id/`. That ID is the present ID `agmbedgicndepfbaimjnlidgbflgijio`, the value of `install.ExtensionID`, and it does not change (plan AM66).
 - `lba doctor` prints one line for each check, and for a fault a second line `fix:`. It exits 0 with no fault (contract S9). The row checks the exit code, and it checks that the output has no line that starts with `fault` and no `fix:`. The word "Default" has the letters of "fault", so the row does not look for the bare word.
@@ -4407,12 +4407,12 @@ The hops (plan 7.3, corrected by AM45). Two paths go to the MCP result:
 The wire order behind the two paths (`main` at a672bd5):
 - The extension sends its hello one time, when the native port opens (`extension/src/native.ts:101-109`). The host keeps no copy. It gives an event with no client only to the sockets that are open at that moment (`route`, `internal/host/relay.go:112-131`).
 - The host hello is the first line on each daemon socket (`open`, `internal/host/conn.go:75-79`). A host with another protocol gets the mark at once (`checkVersion`, `internal/daemon/inbound.go:148-153`), and the first mark of a link stays (`markMismatch`, `internal/daemon/version.go:21-31`). So with an older host the result names the host and not the extension. #485 and spec 17.6 state this rule (plan AM45).
-- After the host hello, the daemon sends its hello and the inner `browser_status` (`greet` and `askStatus`, `internal/daemon/inbound.go:155-169`). The extension reads `v` of the request and the hello of that client (`daemonVersion`, `extension/src/dispatch.ts:393-396`) and answers `protocol_mismatch` (`:712-716`). `onResponse` is the line of the daemon that reads this response and marks the link (`internal/daemon/inbound.go:102-105`).
-- The runner starts the Chrome of a row first and the clients of the row after it (`test/gate/gaterun/row.go:156-166`). So a row with no Chrome step of its own always takes the response path.
+- After the host hello, the daemon sends its hello and the inner `browser_status` (`greet` and `askStatus`, `internal/daemon/inbound.go:155-169`). The extension reads `v` of the request and the hello of that client (`daemonVersion`, `extension/src/dispatch.ts:437-440`) and answers `protocol_mismatch` (`:809-813`). `onResponse` is the line of the daemon that reads this response and marks the link (`internal/daemon/inbound.go:102-105`).
+- The runner starts the Chrome of a row first and the clients of the row after it (`test/gate/gaterun/row.go:204-214`). So a row with no Chrome step of its own always takes the response path.
 
 What exists today (`main` at a672bd5; #479 corrects the lines after the merge of `m4`):
-- The daemon text names two protocol numbers and no release, and its fix says "rebuild" (`internal/daemon/version.go:11-19`). The extension text is another text, and it also says "Rebuild" (`extension/src/dispatch.ts:233-241`; research, CIC-11 and FRE-4).
-- The panel has one fixed line for each host fault and no state for a version fault (`extension/src/panel_view.ts:194`, `:218`).
+- The daemon text names two protocol numbers and no release, and its fix says "rebuild" (`internal/daemon/version.go:11-19`). The extension text is another text, and it also says "Rebuild" (`extension/src/dispatch.ts:266-274`; research, CIC-11 and FRE-4).
+- The panel has one fixed line for each host fault and no state for a version fault (`extension/src/panel_view.ts:237`, `:268`).
 - The check is a strict pin: one link with another protocol refuses each call of that daemon (research, SWP-19).
 - The M1 gate has one step with a newer daemon. It builds an `lba` with the next protocol number through `go build -overlay` (`test/acceptance/m1_lifecycle.sh:2064-2071`) and expects `protocol_mismatch` with both numbers (`:1486-1498`). No gate has an extension with another protocol.
 
@@ -4423,11 +4423,11 @@ Goal: The gate table holds the rows that prove that an extension with a newer pr
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -4438,7 +4438,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 ## Use cases served
 See the epic.
@@ -4487,7 +4487,7 @@ Harness: the four rows in `test/acceptance/m5/rows/cc2.json` (plan AM45), run by
   | `CC2-host-older` | `version mismatch: the host <VERSION> (protocol 5), the daemon 0.6.0 (protocol 6)` | "Ask the user to quit Chrome and to start it again." |
 - The fix must equal the S5 text, so each row compares it with `/bin/test`.
 - "Each tool call": each row sends `browser_status`, `tab_list`, and `tab_open`. The three calls differ, so the loop breaker does not act (rule R5). After the `tab_open`, the row checks that the page server got no load of the page.
-- The panel. `CC2-ext-newer` reads V1, and `CC2-lba-newer` reads V2. Each of the two rows starts Chrome again, so it opens the panel with the `ui` step `panel_open` after that start. V1 and V2 have the reason, the two rows "Extension" and "Program" with a release version each, the step, and the link "Open the fault guide". They have no button "Try again" (plan 8.2). The AX read cuts each text at 200 characters (`test/README.md:1016`), and each text of the rows is shorter. `CC2-ext-newer-response` and `CC2-host-older` do not read the panel.
+- The panel. `CC2-ext-newer` reads V1, and `CC2-lba-newer` reads V2. Each of the two rows starts Chrome again, so it opens the panel with the `ui` step `panel_open` after that start. V1 and V2 have the reason, the two rows "Extension" and "Program" with a release version each, the step, and the link "Open the fault guide". They have no button "Try again" (plan 8.2). The AX read cuts each text at 200 characters (`test/README.md:1252`), and each text of the rows is shorter. `CC2-ext-newer-response` and `CC2-host-older` do not read the panel.
 
 ```json
 [
@@ -4655,9 +4655,9 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 This is the chain issue of chain claim CC3 of the contract (plan 7.3). It owns the claim in far-end terms: a second run of the install command goes in while a session is live, and the next session gets the new version with no other step. It adds its row in the file `test/acceptance/m5/rows/cc3.json`, with step `g2`, and it adds no script, no verdict file, and no test (spec 10.1, rules 3 and 4; plan D24). The hops are the work of #489 (`install.sh` and its rename) and #485 (`host_version`), on the shapes of #480 and the stamp of #484. The real run of the row is gate step G2, after G1. It is not a part of this issue. The amendment of the store waiver AM71 applies: row KS8 is a row of gate step INV-G, and it runs the install command a second time with the same version 0.5.0.
 
 What exists today (`main` at a672bd5; #479 corrects the lines after the merge of `m4`):
-- The documented upgrade is three steps by hand: Reload of the extension, a Chrome start, and a new client session (`docs/DEV_SETUP.md:469-479`; research, CIC-17).
+- The documented upgrade is three steps by hand: Reload of the extension, a Chrome start, and a new client session (`docs/DEV_SETUP.md:573-585`; research, CIC-17).
 - The registration file keeps the path as `lba register` wrote it, and it does not resolve a link (`internal/install/install.go:51-56`). So a new program at the same path needs no new registration.
-- Each daemon has its own socket, named by its pid (`internal/paths/paths.go:125-138`). So an old daemon and a new daemon can run at the same time.
+- Each daemon has its own socket, named by its pid (`internal/paths/paths.go:141-154`). So an old daemon and a new daemon can run at the same time.
 - `browser_status` shows no release version of the program or of the host (`internal/daemon/tool_status.go:27-39`).
 
 Goal: The gate table holds the row that proves that the install command of a newer release, run over a live session, leaves that session at work and gives the new program to the next session and the new host to the next Chrome start, with a registration file that still names a program.
@@ -4667,11 +4667,11 @@ Goal: The gate table holds the row that proves that the install command of a new
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -4682,7 +4682,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 ## Use cases served
 See the epic.
@@ -4798,10 +4798,10 @@ This is the chain issue of chain claim CC4 of the contract (plan 7.3), and it is
 
 What exists today (`main` at a672bd5; #479 corrects the lines after the merge of `m4`):
 - `lba unregister` removes only the registration file, and no mode reads an answer from the person (`cmd/lba/main.go:134-150`, `internal/install/install.go:104-114`; research, CIC-3).
-- The files of an install: the registration file, the state folder with the socket folder, `audit.jsonl`, `pairing.json`, and `pairing.lock` (`internal/paths/paths.go:57-66`, `:108-115`, `:123`; research, CIC-5 and CIC-7).
+- The files of an install: the registration file, the state folder with the socket folder, `audit.jsonl`, `pairing.json`, and `pairing.lock` (`internal/paths/paths.go:57-66`, `:108-115`, `:139`; research, CIC-5 and CIC-7).
 - The native host makes the socket folder at each start (`internal/host/relay.go:49-52`). A live host ends when a scan of the folder fails (`internal/host/watch.go:80-84`). So the order of an uninstall decides if the folder comes back (research, CIC-15).
 - After a port loss, the worker tries the native port again after 1 second and then every 30 seconds (`extension/src/native.ts:17-18`, `:77-85`, `:130-134`).
-- The panel shows one fixed line for each host fault (`extension/src/panel_view.ts:194`, `:218`).
+- The panel shows one fixed line for each host fault (`extension/src/panel_view.ts:237`, `:268`).
 
 Goal: The gate table holds the rows that prove that `lba uninstall` removes each LBA file that is not data of the person, in each state of an install, that nothing makes those files again, and that a new `lba register` brings LBA back.
 
@@ -4810,11 +4810,11 @@ Goal: The gate table holds the rows that prove that `lba uninstall` removes each
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -4825,7 +4825,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 ## Use cases served
 See the epic.
@@ -4872,7 +4872,7 @@ Harness: the rows in `test/acceptance/m5/rows/cc4.json`, run by `gaterun` on a s
 - The E4 text is "LBA is not installed for this user.", with exit 0.
 - `CC4-min` has `chrome: false`. Its `env` moves the root and the Chrome home of each command to new folders under `$root`, so that only a registration file exists there. Its `cleanup` removes both folders.
 - `CC4-daemon`: the first run must exit 1 with the sentence "Close each MCP client that uses LBA, then run `lba uninstall` again." and remove nothing. The row then proves that the daemon still loads a page. After `--force`, the daemon answers `no_browser`. The row then ends the daemon and checks that the socket folder is still absent.
-- `CC4-again`: after the uninstall, the pairing file is gone, so the browser is not paired for the new daemon. `browser_launch` with `profile: "Default"` asks for the bind, and the row presses "Confirm" in the extension window, as the runner does at the first run of a home (`test/gate/gaterun/homes.go:359-399`). The row closes the panel before the bind, so that the prompt shows in the extension window. The `always` answer of the seed for `127.0.0.1` is in the storage of the extension, which the command does not touch (rule E5), so the `tab_open` after the bind must pass with no site prompt.
+- `CC4-again`: after the uninstall, the pairing file is gone, so the browser is not paired for the new daemon. `browser_launch` with `profile: "Default"` asks for the bind, and the row presses "Confirm" in the extension window, as the runner does at the first run of a home (`test/gate/gaterun/homes.go:315-355`). The row closes the panel before the bind, so that the prompt shows in the extension window. The `always` answer of the seed for `127.0.0.1` is in the storage of the extension, which the command does not touch (rule E5), so the `tab_open` after the bind must pass with no site prompt.
 
 ```json
 [
@@ -5024,7 +5024,7 @@ What exists today (`main` at a672bd5; #479 corrects the lines after the merge of
 - `policy.md` has six section kinds, and none names a tool (`internal/policy/policy.go:61-70`).
 - The tool list comes from one table (`internal/daemon/tools.go:82-84`). A config key can take a tool out of the list (`screenshot`, `browser_launch`), and no policy can.
 - `browser_status` has six policy values: one status and two counts for each file (`internal/policy/policy.go:38-45`).
-- On the gate, the organization file is under the scratch root (`internal/paths/paths.go:95-100`). A file there is not owned by root, so the daemon reads it as `unsafe` and takes no rule from it (spec 17.4, Policy files, item 12, `BROWSER_AGENT_SPEC.md:1451`; the M2.2 row `CC4-org`, `test/acceptance/m22/rows/cc4.json:380-398`).
+- On the gate, the organization file is under the scratch root (`internal/paths/paths.go:95-100`). A file there is not owned by root, so the daemon reads it as `unsafe` and takes no rule from it (spec 17.4, Policy files, item 12, `BROWSER_AGENT_SPEC.md:1474`; the M2.2 row `CC4-org`, `test/acceptance/m22/rows/cc4.json:380-398`).
 
 Plan AM15 rules on the last item. The host rows use the user file `$root/config/policy.md`, and they expect the source `user`. The source `organization`, and "the organization wins", have the unit test of #491, which sets the owner, and row KS6 of gate step INV-G (the amendment of the store waiver AM71): a release build in the tart guest, with an organization file that root owns (#512). Row KS6 is a gate step, and it is not a part of this issue.
 
@@ -5035,11 +5035,11 @@ Goal: The gate table holds the rows that prove that a tool that a policy file ba
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -5050,7 +5050,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 ## Use cases served
 See the epic.
@@ -5079,7 +5079,7 @@ Harness: the rows in `test/acceptance/m5/rows/cc5.json`, run by `gaterun` on a s
 ## Concrete changes
 - `test/acceptance/m5/rows/cc5.json` (a new file in the gate table folder of #481): one JSON array with the two rows below.
 - Each row has `own_home: true`, because a `files` entry in a shared root stays for the rows after it.
-- The tool list of a new session. The runner has no step for `tools/list`, so each row reads it with `$bin/probe` in a `cmd` step, as the M4 rows do (`docs/M4_PROJECT_PLAN.md`, AM35). The call list is the file `$root/cc5/list.json` with one step, `{"method": "tools/list"}`. The probe prints the reply line as the JSON string `raw` (`test/README.md:508-509`), so a tool shows there as `\"name\":\"<tool>\"`. Each row expects that form for `tab_open`, so that the absence of `navigate` is not a fault of the form.
+- The tool list of a new session. The runner has no step for `tools/list`, so each row reads it with `$bin/probe` in a `cmd` step, as the M4 rows do (`docs/M4_PROJECT_PLAN.md`, AM35). The call list is the file `$root/cc5/list.json` with one step, `{"method": "tools/list"}`. The probe prints the reply line as the JSON string `raw` (`test/README.md:685-686`), so a tool shows there as `\"name\":\"<tool>\"`. Each row expects that form for `tab_open`, so that the absence of `navigate` is not a fault of the form.
 - The call by name. A row client sends `tools/call` with `navigate` though the list does not have it (rule E10). The expected error has the code `tool_blocked`, the source `user`, the message "the tool navigate is blocked", and the fix "Ask the user. A policy blocks this tool." (contract S15).
 - "The page server gets no request": after the refused `navigate`, the row waits 2 seconds and expects no `load` report of `m22/plain-a.html`.
 - The audit line (plan AM46). An audit `end` line has `source` only for a call that met a prompt (spec 17.4, Audit; `internal/daemon/loop.go:183-186`, `internal/audit/audit.go:59-62`), and a `tool_blocked` refusal meets no prompt. The check of the runner fails on an absent key (`subset`, `test/gate/gaterun/match.go:17-30`). So the audit checks of `CC5-min` and `CC5-full` match `tool` and `code` only, as the `Hands on` line of #491 says ("with no `source` key"). The `call` steps prove the source on the MCP result, with `expect.source`.
@@ -5179,7 +5179,7 @@ What exists today (`main` at a672bd5; #479 corrects the lines after the merge of
 - With no browser, a call returns `no_browser` with the fix "Call browser_launch.", or with the profile in the fix when the client has a choice (`internal/daemon/choice.go:215-223`).
 - `browser_launch` returns `extension_missing` when no browser that it can bind sent a hello in its wait (`internal/daemon/tool_launch.go:310-325`). The fix is "Load the extension in this profile, and run `lba register`." (`:455-458`). It does not say "Ask the user" (research, FRE-2).
 - The daemon cannot tell "no extension" from "no registration file": both give `no_browser` and then `extension_missing` (research, FRE-10). Only the panel can show the second case.
-- The panel shows one fixed line for each host fault: "The LBA host is not set up. Run lba register, then restart Chrome." (`extension/src/panel_view.ts:194`, `:218`). It hides the text of Chrome (research, FRE-5).
+- The panel shows one fixed line for each host fault: "The LBA host is not set up. Run lba register, then restart Chrome." (`extension/src/panel_view.ts:237`, `:268`). It hides the text of Chrome (research, FRE-5).
 - A refused read of `Local State` gives an empty profile list with no reason, so the pick fails and the browser stays unpaired (#465; plan D29, AM63).
 - The worker tries the native port again every 30 seconds (`extension/src/native.ts:17`, `:130-134`), so a registration that comes later needs no Chrome start by a read of the code (research, FRE-6). No run shows it. Row K2 of #482 records it, and row K4 records the text of Chrome for each host fault.
 
@@ -5190,11 +5190,11 @@ Goal: The gate table holds the rows that prove that, with no extension in the pr
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -5205,7 +5205,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 ## Use cases served
 See the epic.
@@ -5238,12 +5238,12 @@ Harness: the rows in `test/acceptance/m5/rows/cc6.json`, run by `gaterun` on a s
 
 ## Concrete changes
 - `test/acceptance/m5/rows/cc6.json` (a new file in the gate table folder of #481): one JSON array with the four rows below.
-- Case (a) on a scratch Chrome. The runner loads the extension in the profile of each row (`test/gate/gaterun/homes.go:155-176`), so a row cannot start in a profile with no extension. `CC6-no-extension` makes one: `scratch second --profile "Profile 1"` runs one more Chrome process, which hands its window to the scratch Chrome, and Chrome makes the new profile (`test/gate/README.md:67`). The extension of the row is an unpacked extension of the profile `Default`, so "Profile 1" has none. The client `b` has the flag `--profile "Profile 1"` and `start: false`, so that it starts after the profile exists. Its first call returns `no_browser` with the fix `Call browser_launch with profile "Profile 1".` (`internal/daemon/choice.go:219`). Its `browser_launch` waits 15 seconds and returns `extension_missing`, because the one browser that is connected has the pairing of `Default` (`internal/daemon/tool_launch.go:297-325`).
+- Case (a) on a scratch Chrome. The runner loads the extension in the profile of each row (`test/gate/gaterun/homes.go:152-173`), so a row cannot start in a profile with no extension. `CC6-no-extension` makes one: `scratch second --profile "Profile 1"` runs one more Chrome process, which hands its window to the scratch Chrome, and Chrome makes the new profile (`test/gate/README.md:71`). The extension of the row is an unpacked extension of the profile `Default`, so "Profile 1" has none. The client `b` has the flag `--profile "Profile 1"` and `start: false`, so that it starts after the profile exists. Its first call returns `no_browser` with the fix `Call browser_launch with profile "Profile 1".` (`internal/daemon/choice.go:219`). Its `browser_launch` waits 15 seconds and returns `extension_missing`, because the one browser that is connected has the pairing of `Default` (`internal/daemon/tool_launch.go:297-325`).
 - The S6 fix is "Ask the user to install the LBA extension in this Chrome profile and to run `lba register`." Each row compares a fix with `/bin/test`, so the row fails on any other text.
 - Case (b). `CC6-register` removes the registration file with `$bin/lba unregister` and ends the host with `host_term`. The worker tries again after 1 second (`extension/src/native.ts:77-85`), and Chrome then gives its fault text. The text of Chrome for a host that it does not find is "Specified native messaging host not found." (from general knowledge of the Chromium source; the record of row K4 of #482 has the text of the gate Chrome, and the row takes that text if it differs).
 - The copy of H1 (plan 8.2), which the row checks word for word: the title "LBA program", the reason "Chrome cannot find the LBA program.", the step "Install LBA with the command from the quick start. If LBA is installed, run this command in Terminal:", the command `lba register`, the button "Try again", the link "Open the fault guide", the note "Chrome says: <the text of Chrome>", and the note "LBA tries again every 30 seconds."
 - "No Chrome start": `CC6-register` has no `chrome_quit` and no `chrome_start` step. It reads the pid that holds the scratch lock with `$bin/scratch pid` before the fault and after the call that passes, and it compares the two outputs.
-- Case (c). `CC6-launch` ends Chrome with `chrome_quit`. Its client then gets `no_browser` with the fix "Call browser_launch." `browser_launch` starts Chrome with the scratch home (`test/gate/README.md:765-767`) and returns `started: true`. The row then checks that a process holds the scratch lock, and it loads a page. Its `cleanup` runs `$bin/scratch adopt`, so that the record of the scratch tool has the new pid and the stop of the row ends that Chrome (`test/gate/README.md:69`). No row of `gaterun` has used `adopt` yet (see `docs/M5_ISSUE_DRAFTS.md`, "Open notes", note 9; plan AM55).
+- Case (c). `CC6-launch` ends Chrome with `chrome_quit`. Its client then gets `no_browser` with the fix "Call browser_launch." `browser_launch` starts Chrome with the scratch home (`test/gate/README.md:802-804`) and returns `started: true`. The row then checks that a process holds the scratch lock, and it loads a page. Its `cleanup` runs `$bin/scratch adopt`, so that the record of the scratch tool has the new pid and the stop of the row ends that Chrome (`test/gate/README.md:73`). No row of `gaterun` has used `adopt` yet (see `docs/M5_ISSUE_DRAFTS.md`, "Open notes", note 9; plan AM55).
 - Case (d) (plan D29, AM63). On a scratch Chrome macOS protects no file of the test folder, so `CC6-no-access` has `sandbox: "no-local-state"` (the field of #493 and the profile of #497): the daemon then gets "Operation not permitted" for the read of `Local State`, which is the error of #465. The row has its own home with no seed and no pairing (`own_home: true`, `profile_seed: false`, `link: false`), so the daemon has no pairing record. With one unpaired browser, `browser_launch` reads `Local State` (`internal/daemon/tool_launch.go:136-163`) and returns the S20 result before it starts a Chrome. The row then opens the pick and reads the reason of B9. The full copy and the image of B9 are in the row `A18-no-access` of #497 (AM28). If row K6 shows that no session runs under `sandbox-exec`, this row is not in the file.
 - `CC6-no-extension` and `CC6-register` have `own_home: true`: the first makes a profile, and the second removes the registration file for a time.
 
@@ -5378,7 +5378,7 @@ What exists today (`main` at a672bd5; #479 corrects the lines after the merge of
 - The code of LBA itself opens only Unix sockets: the daemon listens on one (`internal/daemon/socket.go:40-66`), and the host dials each (`internal/host/conn.go:32`; research, PNN-1).
 - The program links `net/http` and `crypto/tls` through the MCP SDK, so "the binary has no network code" cannot be the proof (research, PNN-3 and PNN-5).
 - No test and no gate runs `lba` under `sandbox-exec` (research, PNN-G2). Row K6 of the investigation (#482) records the profile under which a session runs.
-- Chrome starts the native host with the `path` of the registration file (`internal/install/install.go:38-45`), and the runner starts each client from one program (`test/gate/gaterun/mcp.go:387-393`). #493 gives the runner the row field `sandbox`: with it, the runner starts the daemon under `/usr/bin/sandbox-exec` with the profile `test/gate/sandbox/no-network.sb`, and it puts a wrapper with the same profile in the `path` of the registration file of the home.
+- Chrome starts the native host with the `path` of the registration file (`internal/install/install.go:38-45`), and the runner starts each client from one program (`test/gate/gaterun/mcp.go:389-395`). #493 gives the runner the row field `sandbox`: with it, the runner starts the daemon under `/usr/bin/sandbox-exec` with the profile `test/gate/sandbox/no-network.sb`, and it puts a wrapper with the same profile in the `path` of the registration file of the home.
 
 Plan AM16 sets how a row sees a deny. A plain deny rule of `sandbox-exec` writes no line that `log show` finds (a try of 2026-11-30 on macOS 27.0.1, in the draft of #493). So the profile of #493 has `(deny network* (with send-signal SIGKILL))`: a network operation that is not on a Unix socket ends the process. In this row a deny is an `lba` process that ends, and the row reads it as a call that fails or a tab id that is lost. A control step shows that the profile ends a program that does connect. The amendment of the store waiver AM71 makes row KS7 a row of gate step INV-G.
 
@@ -5389,11 +5389,11 @@ Goal: The gate table holds the row that proves that a session with `navigate` to
 These rules hold for each chain issue of M5 that adds gate rows (#498 to #504):
 
 - The gate table of M5 is the folder `test/acceptance/m5/rows/` (plan D24, #481). Each chain issue adds one file `cc<n>.json` of its own, so no two issues edit one file. The runner is `test/gate/gaterun`. Its flags `--record` and `--evidence` come from M3, and `--only` comes from M4 (`docs/M4_PROJECT_PLAN.md`, D43 and AM26). #479 confirms them on the merged code.
-- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:123`, `:177-186`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:716-722`).
+- Plan AM2: no row runs a release build. In a row, `$bin/lba`, `$bin/lba-next`, and the `lba` of a gate archive are builds with the tag `lbatest`. So each path is under the scratch home and the scratch root. The registration file is `$home/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (`internal/paths/paths.go:139`, `:121-131`), which the reference `$registration` names. The state folder is `$root/state` (`:57-62`), the config folder is `$root/config` (`:72-75`), and the organization policy file is `$root/organization/policy.md` (`:95-100`). A `cmd` step gets `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` of the home of the row (`test/gate/gaterun/row.go:797-803`).
 - Each row uses only the step kinds of the runner (`call`, `ui`, `wait`, `check`, `save`, `cmd`) and the check forms of `test/gate/gaterun/checks.go` (`test/README.md`, "The steps" and "The checks"). It also uses these additions of the M4 test bed (`docs/M4_PROJECT_PLAN.md`, AM12, AM35, AM58): the references `$repo` and `$bin`, the row field `cleanup`, and the `ui` step `host_term`.
 - The rows use these parts of the M5 test bed, #481: the gate archives of `make gate-archive` on the asset route (`$base/release/v0.5.0` and `$base/release/v0.5.1`, each with `install.sh`, the archive, and its checksum); the gate build `$bin/lba-next`, with the next protocol number and the release `0.6.0`; the client fields `program` and `start`; the fields `link` and `ext` of `chrome`; the map `env` of a `cmd` step; and the references `$registration` and `$ext_id`. #504 also uses the row field `sandbox` of #493. If one of these issues gives a part another name, the chain issue uses that name.
 - A client with `program` runs that program in place of `$bin/lba`. A client with `start: false` does not start with the row. A `call` step with `do: "start"` starts it.
-- `$$` gives one `$` (`test/README.md:1022`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
+- `$$` gives one `$` (`test/README.md:1258`). So `$$1` in a `cmd` step is the first argument of a shell, and `$$(cat VERSION)` is a command of a shell.
 - The versions. The program of a gate archive has the version of its archive, `0.5.0` or `0.5.1`. `$bin/lba` and the extension of the tree have the version of the file `VERSION` (contract S1), and a row that needs that text reads the file with a `cmd` step.
 - The command lines of the runner, for each draft:
 
@@ -5404,7 +5404,7 @@ test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evide
 LBA_GATE_OUT=<a new, empty folder> test/gate/bin/gaterun run --table test/acceptance/m5/rows --record M5.md --evidence m5 --step <g1 or g2> --bin test/gate/bin --only <ids>
 ```
 
-  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1045-1055`). The live run with `--only` needs a scratch Chrome, and no person and no model.
+  The dry run needs no macOS grant and no unlocked screen (`test/README.md:1285-1297`). The live run with `--only` needs a scratch Chrome, and no person and no model.
 
 
 ## Use cases served
@@ -5501,7 +5501,7 @@ No new test (spec 10.1, rule 4; plan D24). The chain adds one gate row. The dry 
 ## Context
 Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 14, items 1, 3, 7, and 9, and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D2, D20, D21, S7, S12, S13, E6, E8, chain claim CC8, and the amendments AM7, AM8, AM26, AM38, AM47, AM48, AM49, AM52, AM53, AM54, AM55, and AM60, and the amendments of the store waiver AM65, AM66, AM67, AM68, AM71, AM72, AM73, AM74, and AM75. Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), FRE-13, FRE-14, FRE-22 to FRE-27, CIC-13, HB-5, HB-6, HB-12, HB-14, CWS-8, and TMS-25. Epic: #516. Base check: #479. Intake: #483. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
 
-The repository has no document for a user: no root `README.md`, and no support list (research, FRE-13). The only install text is `docs/DEV_SETUP.md`, which is for the author. It starts with a clone of a private repository (`:13-18`) and a build with Go and Node.js (`:22-32`). Then it gives "Load unpacked" (`:75-83`), `./lba register` (`:91-99`), a Chrome restart (`:101-105`), and a Claude Code entry with a repository path, `"$PWD/lba"` (`:124`). The file says that no run of that entry with `lba` is recorded (`:127`). Its Hermes part (`:145-163`) is stale in four points against the present Hermes documents (research, FRE-25). No file states a minimum macOS version, and spec `:507` leaves it open (research, CIC-13). The manifest has `minimum_chrome_version` 125 (`extension/manifest.json:6`), and `go.mod:3` has `go 1.27`.
+The repository has no document for a user: no root `README.md`, and no support list (research, FRE-13). The only install text is `docs/DEV_SETUP.md`, which is for the author. It starts with a clone of a private repository (`:13-18`) and a build with Go and Node.js (`:22-32`). Then it gives "Load unpacked" (`:75-83`), `./lba register` (`:91-99`), a Chrome restart (`:101-105`), and a Claude Code entry with a repository path, `"$PWD/lba"` (`:124`). The file has the record of a verified run of that entry with `lba` (`:127`: gate step G-C of M3, 2026-12-02). Its Hermes part (`:165-192`) was written again in M3, with the record "Verified 2026-12-01 on `lba` with Hermes `ae2a81c`" (`:167`). It still has the `env` reason for a full path, the `mcp` Python SDK step, and the name `/reload-mcp`, three of the four points that research FRE-25 names as stale against the present Hermes documents, and for the fourth it now says that Hermes dropped no LBA tool. No file states a minimum macOS version, and spec `:512` leaves it open (research, CIC-13). The manifest has `minimum_chrome_version` 125 (`extension/manifest.json:6`), and `go.mod:3` has `go 1.27`.
 
 M5 gives the install command (#489), `lba doctor` (#487), the release zip of the extension (#490), and the verified client entries (#483, from M3 issue #369). This issue writes the two documents that a stranger reads first.
 
@@ -5546,15 +5546,15 @@ See the epic.
    | Heading | Facts | Source |
    |---|---|---|
    | `# Local Browser Agent (LBA)` | LBA is an MCP server that lets an MCP client on this computer drive your real, signed-in Google Chrome. It has no model and no agent loop. The first release is for macOS on Apple silicon and Google Chrome only. The version of the release. | `CLAUDE.md`, "What LBA is"; plan section 1; `VERSION` (S1) |
-   | `## Before you install` | The three needs (Apple silicon, macOS 26 or later, Google Chrome), with a link to `docs/user/SUPPORT.md`. One sentence on the risk, with links to `docs/user/LIMITS.md` and `docs/user/SECURITY.md`: the agent acts in your signed-in browser, and the protections lower the risk and do not remove it. | D21; spec `:194`; UC13 |
+   | `## Before you install` | The three needs (Apple silicon, macOS 26 or later, Google Chrome), with a link to `docs/user/SUPPORT.md`. One sentence on the risk, with links to `docs/user/LIMITS.md` and `docs/user/SECURITY.md`: the agent acts in your signed-in browser, and the protections lower the risk and do not remove it. | D21; spec `:195`; UC13 |
    | `## Quick start` | One sentence: do the six steps in order. The program comes before the extension, so that the extension finds the program at its first start. | CC1 (the hops); CC6, exit (b) |
    | `### 1. Install the program` | The one command. What the script does: it checks the system, gets the archive and its checksum from the same release, checks the SHA-256, puts `lba` at `~/.local/bin/lba`, and runs `lba register`. It uses no `sudo`, and it changes no file of your shell. What it prints. The same step in two commands (download, read, run). The `go install` form for a person who builds from source, with `lba register` after it. | D2; S13; E8; AM8; research, HB-13, HB-14 |
    | `### 2. Put lba on your PATH` | When `~/.local/bin` is not on your PATH, the install command prints one line for zsh. Run that line, then open a new Terminal window. With another shell, add the folder to the PATH in the way of that shell, or use the full path `~/.local/bin/lba` in each command. The check: `lba version`. | AM8; S8; S13 |
    | `### 3. Install the extension` | One route: the release zip (AM74). The README names no store. Then the two commands and the five clicks of step 3 of the changes. The folder `~/lba-extension` must stay. Then the pin of the toolbar icon, and a click on the icon opens the side panel. | D1; S12; AM7; AM47; AM53; AM65; AM74; `docs/DEV_SETUP.md:75-89` |
-   | `### 4. Add LBA to your MCP client` | The entry for Claude Code, for Hermes, and for another client. The server name is `lba` in each entry, and the tool names of a client have it. The client starts `lba mcp` itself. The entry holds the full path of the program. How to check that the client lists the server. | `docs/DEV_SETUP.md:117-127`, `:145-163`; research, FRE-22 to FRE-26; #483; AM26 |
-   | `### 5. Make the first call` | Ask the client to call `browser_status`. The result names `lba_version`, `host_version`, and `extension_version`. Then ask the client to open a page and to read it. What the person sees and answers, in the order of step 4 of the changes: the bind prompt, the tab group with the name of the client, the first site prompt, the debugger bar of Chrome, and the other prompts. In the client, a tool has a prefix, as `mcp__lba__browser_status`. | S4; `docs/DEV_SETUP.md:129`, `:195-209`; `extension/src/prompt_view.ts:83-89`; spec `:375`; research, FRE-22, FRE-27 |
+   | `### 4. Add LBA to your MCP client` | The entry for Claude Code, for Hermes, and for another client. The server name is `lba` in each entry, and the tool names of a client have it. The client starts `lba mcp` itself. The entry holds the full path of the program. How to check that the client lists the server. | `docs/DEV_SETUP.md:117-127`, `:165-192`; research, FRE-22 to FRE-26; #483; AM26 |
+   | `### 5. Make the first call` | Ask the client to call `browser_status`. The result names `lba_version`, `host_version`, and `extension_version`. Then ask the client to open a page and to read it. What the person sees and answers, in the order of step 4 of the changes: the bind prompt, the tab group with the name of the client, the first site prompt, the debugger bar of Chrome, and the other prompts. In the client, a tool has a prefix, as `mcp__lba__browser_status`. | S4; `docs/DEV_SETUP.md:145`, `:239-253`; `extension/src/prompt_view.ts:83-89`; spec `:377`; research, FRE-22, FRE-27 |
    | `### 6. If a step fails` | Run `lba doctor`. It prints one line for each check, and a `fix:` line for each fault. The link to `docs/user/FAULTS.md`. | S9 |
-   | `## Stop the agent` | The three controls: the button "Stop agent" in the side panel, the item "Stop agent" in the menu of the toolbar icon, and the shortcut. A link to `docs/user/GUIDE.md`. | `docs/DEV_SETUP.md:431-435` |
+   | `## Stop the agent` | The three controls: the button "Stop agent" in the side panel, the item "Stop agent" in the menu of the toolbar icon, and the shortcut. A link to `docs/user/GUIDE.md`. | `docs/DEV_SETUP.md:531-535` |
    | `## Upgrade` | Four parts, with the texts of step 8 of the changes. The parts (1) and (2) give both steps of an upgrade in one order (AM68): the install command, the new zip in place of the folder `~/lba-extension`, the reload, and a new start of the client. (1) The program: run the install command again. (2) The extension: Chrome does not update a copy from the release zip. The three steps for such a copy (AM53). After both steps: start a new session of the MCP client. Quit Chrome and start it again, so that Chrome starts the new program. (3) The install command of one given release (AM52). (4) LBA never looks for a new version. The two ways to learn of one, and a link to `CHANGELOG.md` (AM54). A link to the version parts of `docs/user/FAULTS.md`. | S13 ("A second run is the upgrade"); E6; D11; AM52; AM53; AM54; AM68; research, CWS-5 |
    | `## Remove LBA` | `lba uninstall`, and a link to `docs/user/UNINSTALL.md` for the parts that the command does not remove. | D9; E5 |
    | `## Get help or report a fault` | First `lba doctor` and `docs/user/FAULTS.md`. Then the report address `https://github.com/cleotev/browser_agent/issues`, with a pointer to the part "Still not solved" of `docs/user/FAULTS.md` for what a report holds. A security problem does not go to that address: a link to the root `SECURITY.md` (#509). | AM54; AM38 |
@@ -5564,7 +5564,7 @@ See the epic.
 2. **The form of a step.** Each step of the quick start has, in this order: its commands in fenced `sh` blocks or its clicks as a numbered list, and one paragraph that starts with "You see:". A command is complete, with no placeholder that the person must fill, but for the user name in the Hermes entry. Each button has its text in double quotation marks. Reason: the subagent of the stranger test types a command word for word and presses a button by its text, and the judge compares each step of the record with a step of the document (#511). The "You see:" texts:
    - Step 1: the output of the merged `install.sh` of #489 (S13: the version, the absolute path, and the next two steps).
    - Step 2: `lba version` prints `lba <VERSION>` in its first line (S8).
-   - Step 3: the side panel shows "No client is connected." and no block "LBA program" (`extension/src/panel_view.ts:191`; plan 8.1), and `lba doctor` prints no line that starts with `fault`.
+   - Step 3: the side panel shows "No client is connected." and no block "LBA program" (`extension/src/panel_view.ts:234`; plan 8.1), and `lba doctor` prints no line that starts with `fault`.
    - Step 4: `claude mcp list` has a line for `lba`.
    - Step 5: the prompts of step 4 of the changes.
 
@@ -5599,19 +5599,19 @@ See the epic.
    - The names of the commands: `lba doctor`, `lba version`, `lba register`, and `lba uninstall` (S7).
 
 4. **The first prompts (step 5 of the quick start).** The README names each prompt that a first use can show, with its text, its buttons, and what to answer. A prompt shows in the side panel, or in a small extension window when the panel is closed.
-   - The bind prompt. It shows when the client starts Chrome with `browser_launch`. Text: "Record this browser as <label> (<profile folder>) for <client>?" Buttons: "Confirm" and "Decline" (`extension/src/prompt_view.ts:83`, `:88-89`). The README says: click "Confirm". It gives this Chrome profile a name. "Decline" stops no tool (spec `:702`).
-   - The site prompt. Text: "Allow <client> to use <site>?" Buttons: "Allow once", "Allow for this session", "Always allow", and "Decline" (`extension/src/prompt_kinds_view.ts:115-118`). The README says: for a site that you want the agent to use now, click "Allow for this session". The answer holds until Chrome quits. "Always allow" keeps the answer in the profile. A saved answer holds for each MCP client on this computer (`docs/DEV_SETUP.md:198`).
+   - The bind prompt. It shows when the client starts Chrome with `browser_launch`. Text: "Record this browser as <label> (<profile folder>) for <client>?" Buttons: "Confirm" and "Decline" (`extension/src/prompt_view.ts:83`, `:88-89`). The README says: click "Confirm". It gives this Chrome profile a name. "Decline" stops no tool (spec `:719`).
+   - The site prompt. Text: "Allow <client> to use <site>?" Buttons: "Allow once", "Allow for this session", "Always allow", and "Decline" (`extension/src/prompt_kinds_view.ts:121-124`). The README says: for a site that you want the agent to use now, click "Allow for this session". The answer holds until Chrome quits. "Always allow" keeps the answer in the profile. A saved answer holds for each MCP client on this computer (`docs/DEV_SETUP.md:242`).
    - The pick of a profile (D29, AM63). The side panel can say "macOS does not let LBA read the profile list of Chrome.", and `browser_launch` can tell the client that macOS refused the read. The README says: open System Settings > Privacy & Security > Full Disk Access, turn on the app that starts your MCP client (for example Terminal), quit that app and open it again, and start the client again. It links the part "macOS does not let LBA read the profile list" of `docs/user/FAULTS.md` (#506). The macOS version that the step applies to comes from row K14 of #482 and from the M3 record (macOS 27.0.1).
-   - The other prompts, in one sentence each: before a purchase or a sign-up, LBA asks with "Allow" and "Decline" (`prompt_kinds_view.ts:173-174`). A download stays paused, with "Allow download" and "Decline" (`:193-194`). A link to `docs/user/GUIDE.md`.
-   - The debugger bar of Chrome: `"Local Browser Agent" started debugging this browser` (spec `:375`, verified 2026-11-06). The README says: do not press "Cancel" while the agent works. On a new Chrome profile, the bar "Continue where you left off" can show in its place: a link to `docs/user/FAULTS.md`.
+   - The other prompts, in one sentence each: before a purchase or a sign-up, LBA asks with "Allow" and "Decline" (`prompt_kinds_view.ts:196-197`). A download stays paused, with "Allow download" and "Decline" (`:216-217`). A link to `docs/user/GUIDE.md`.
+   - The debugger bar of Chrome: `"Local Browser Agent" started debugging this browser` (spec `:377`, verified 2026-11-06). The README says: do not press "Cancel" while the agent works. On a new Chrome profile, the bar "Continue where you left off" can show in its place: a link to `docs/user/FAULTS.md`.
 
 5. **The client entries.** The table gives the present forms. #483 records the verified forms from M3 issue #369 (TBD-3). Where the record of #483 differs, the README takes the record of #483, and the pull request names the line of the record. The server name stays `lba` in each form: the stranger test calls the tools as `mcp__lba__*` (#511, AM26).
 
    | Client | Present form | Source | State |
    |---|---|---|---|
    | Claude Code | `claude mcp add --scope user lba -- "$HOME/.local/bin/lba" mcp`. The check: `claude mcp list` shows `lba`, and `/mcp` in a session shows its tools. | `docs/DEV_SETUP.md:124` (with `"$PWD/lba"`); research, FRE-22, FRE-23 | The command form is from the Claude Code documents (2026-11-30). No run with `lba` is recorded. #483 confirms. |
-   | Hermes | In `~/.hermes/config.yaml`: the key `mcp_servers`, the server `lba`, `command:` with the full path of the program (no `~` and no variable), and `args: ["mcp", "--client-name", "hermes"]`. The check: `hermes mcp test lba`. The reload in a session: `/reload mcp`. The toolset in a chat: `-t lba`. | `docs/DEV_SETUP.md:149-163`; research, FRE-24, FRE-25, FRE-26 | From the Hermes documents and the M3 task files on `project/13`. The live run is in M3. #483 confirms. |
-   | Another MCP client | A stdio server with the name `lba`, the command `<full path>/lba`, and the one argument `mcp`. A sample in the common JSON form: `{"mcpServers": {"lba": {"command": "/Users/<you>/.local/bin/lba", "args": ["mcp"]}}}`. The flag `--client-name <name>` sets the name that the tab group and the prompts show. | `internal/config/config.go:65-70` (the flags of `lba mcp`); spec 14, item 7 | The JSON form is from general knowledge. The README says so in plain words: "Many clients use this form. Read the documents of your client." |
+   | Hermes | In `~/.hermes/config.yaml`: the key `mcp_servers`, the server `lba`, `command:` with the full path of the program (no `~` and no variable), and `args: ["mcp", "--client-name", "hermes"]`. The check: `hermes mcp test lba`. The reload in a session: `/reload mcp`. The toolset in a chat: `-t lba`. | `docs/DEV_SETUP.md:169-192`; research, FRE-24, FRE-25, FRE-26 | From the Hermes documents and the M3 task files on `project/13`. The live run is in M3. #483 confirms. |
+   | Another MCP client | A stdio server with the name `lba`, the command `<full path>/lba`, and the one argument `mcp`. A sample in the common JSON form: `{"mcpServers": {"lba": {"command": "/Users/<you>/.local/bin/lba", "args": ["mcp"]}}}`. The flag `--client-name <name>` sets the name that the tab group and the prompts show. | `internal/config/config.go:67-73` (the flags of `lba mcp`); spec 14, item 7 | The JSON form is from general knowledge. The README says so in plain words: "Many clients use this form. Read the documents of your client." |
 
    The Hermes text leaves out the four stale points of research FRE-25: the `env` reason for a full path, the `mcp` Python SDK step, the old name `/reload-mcp`, and the claim that Hermes drops an LBA tool.
 
@@ -5624,8 +5624,8 @@ See the epic.
    | `## Tested versions` | Chrome 158. macOS 26 and macOS 27. The Chrome version and the macOS version of the gate runs of record of M5, from `test/acceptance/M5.md`. No run was on a Chrome below 156, so the minimum 125 is the value of the Chrome documents and not of a run. Then, word for word: "Chrome updates itself. A version newer than the tested one is not tested." (AM60). The client versions that #483 records. | D21; AM60; research, CIC-13 |
    | `## Minimum versions` | The four fixed lines below. macOS 26 is the oldest system that a run was on. | D21 |
    | `## Not supported` | A Mac with an Intel processor. Linux and Windows. Another Chromium browser: Chrome Beta, Chrome Canary, Chromium, Brave, and Edge. On a system that is not supported the install command stops with a message and writes nothing. | plan 2.8; UC5; S13; research, CIC-4 |
-   | `## Limits of the computer` | The path of the home folder can have 55 bytes at most. The reason: the socket path `<home>/Library/Application Support/lba/sock/<pid>.sock` has a limit of 103 bytes. The folders `~/Library/Application Support/lba` and its `sock` folder must have the mode 0700, and LBA never changes a folder that exists. `lba doctor` checks both. | `internal/paths/paths.go:27`, `:192-198`; `internal/paths/dir.go:38-40`; research, TMS-25; S9 |
-   | `## The program has no Apple signature` | The program has the ad hoc signature of the Go linker. It is not notarized. The install command gets it with `curl`, which sets no quarantine mark, so macOS starts it. A copy that a browser downloads has the mark, and macOS blocks it. So use the install command. The record of the run that shows this: row K5 of the investigation of #482, in the tart guest. | spec 14, item 3 and open question 3 (`:501`, `:540`); research, HB-5, HB-6; AM3 |
+   | `## Limits of the computer` | The path of the home folder can have 55 bytes at most. The reason: the socket path `<home>/Library/Application Support/lba/sock/<pid>.sock` has a limit of 103 bytes. The folders `~/Library/Application Support/lba` and its `sock` folder must have the mode 0700, and LBA never changes a folder that exists. `lba doctor` checks both. | `internal/paths/paths.go:27`, `:197-203`; `internal/paths/dir.go:38-40`; research, TMS-25; S9 |
+   | `## The program has no Apple signature` | The program has the ad hoc signature of the Go linker. It is not notarized. The install command gets it with `curl`, which sets no quarantine mark, so macOS starts it. A copy that a browser downloads has the mark, and macOS blocks it. So use the install command. The record of the run that shows this: row K5 of the investigation of #482, in the tart guest. | spec 14, item 3 and open question 3 (`:506`, `:545`); research, HB-5, HB-6; AM3 |
    | `## Build from source` | Go 1.27 for `go install` or `make build`. The extension build also needs Node.js: see `docs/DEV_SETUP.md`. | `go.mod:3`; `docs/DEV_SETUP.md:24` |
 
    The four fixed lines, each alone on its line, in the form of the `Extension ID:` line of `docs/DEV_SETUP.md:9`:
@@ -5637,7 +5637,7 @@ See the epic.
    ```
    `SUPPORT.md` names no Homebrew version (research, HB-12): M5 has no Homebrew channel (D2).
 
-7. **The tests.** Four small source-read tests, in the pattern of `TestExtensionIDMatchesDevSetup` (`internal/install/install_test.go:391-403`) and of "DEV_SETUP records the ID the key gives" (`extension/test/manifest.test.ts:166-169`).
+7. **The tests.** Four small source-read tests, in the pattern of `TestExtensionIDMatchesDevSetup` (`internal/install/install_test.go:391-403`) and of "DEV_SETUP records the ID the key gives" (`extension/test/manifest.test.ts:170-173`).
    - `cmd/lba/docs_test.go` (new), `TestUserDocsNameRealModes`. It reads `README.md`. For each code span or code line that starts with `lba ` or with a path that ends in `/lba `, the next word must be a mode. The test takes the mode names from the help text of S7: `run([]string{"no-such-mode"}, &buf)` prints one line for each mode (`cmd/lba/main.go:36-58` after #484). It never runs a mode.
    - `cmd/lba/docs_test.go`, `TestSupportListMatchesTheBuild`. The line `Go version for a build:` equals the `go` line of `go.mod`. The line `Minimum macOS version:` equals the Go value of the platform check of #487 (`internal/doctor`). A test of #489 ties `install.sh` to the same value (AM27). The version in the `go install` line of the README equals the text of `VERSION`. Each address of the README with `lba-extension-` has the version in both places, the tag segment `v<VERSION>` and the zip name `lba-extension-<VERSION>.zip`, each zip name of the file has it too, and each equals the text of `VERSION` (AM53). The command of one given release, with `v<version>`, names `install.sh` and no zip, so the test does not read it.
    - `internal/install/install_test.go`, `TestReadmeNamesTheExtensionID`, beside `TestExtensionIDMatchesDevSetup`. `README.md` has at least one text of 32 letters `a` to `p`, and each such text in the file equals `ExtensionID` (AM47, AM66). So the ID that the person compares on the card is the ID of `allowed_origins`.
@@ -5710,7 +5710,7 @@ Plan D24 and spec 10.1 apply. A document holds no logic, so this issue has no ga
 ## Context
 Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 12.1 (the debugger bar), section 14, items 7 and 10, and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D9, D10, D11, D20, S5, S6, S9, S10, E1 to E5, E8, section 8 (the panel texts and the link target), and the amendments AM8, AM9, AM22, AM38, AM49, AM52, AM53, AM54, AM55, AM56, and AM60, and the amendments of the store waiver AM65, AM66, AM68, AM71, and AM73. Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), FRE-9 to FRE-12, FRE-15, FRE-16, CIC-5 to CIC-7, SWP-6, and TMS-25. Epic: #516. Base check: #479. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
 
-The repository has no fault guide and no uninstall guide (research, FRE-13). The sources that exist are for the author. `docs/DEV_SETUP.md:131-132` has two lines on `no_browser` and `ambiguous_browser`. Its part "Faults of the M2.2 tools" (`:447-467`) has the codes that need the person. Its part "After a new build" (`:469-479`) has `protocol_mismatch` with the word "rebuild". Its last part (`:481-498`) has the removal: `./lba unregister` removes only the registration file, and two more steps are in one sentence. Spec 12.1 has the record of the debugger bar and of the bar that holds it back (`:366-383`). The home folder limit and the folder mode are in no document for a user (research, TMS-25).
+The repository has no fault guide and no uninstall guide (research, FRE-13). The sources that exist are for the author. `docs/DEV_SETUP.md:147-148` has two lines on `no_browser` and `ambiguous_browser`. Its part "Faults of the M2.2 and M4 tools" (`:547-571`) has the codes that need the person. Its part "After a new build" (`:573-585`) has `protocol_mismatch` with no word "rebuild": the word is in the fix text of the code (`extension/src/dispatch.ts:271`). Its last part (`:587-604`) has the removal: `./lba unregister` removes only the registration file, and two more steps are in one sentence. Spec 12.1 has the record of the debugger bar and of the bar that holds it back (`:368-385`). The home folder limit and the folder mode are in no document for a user (research, TMS-25).
 
 M5 adds what the two guides explain: the panel block "LBA program" with a link "Open the fault guide" (#486, #485; plan 8.2), `lba doctor` (#487), and `lba uninstall` (#488). The plan says that the link opens `docs/user/FAULTS.md` of the public repository "at the part of the fault". So each panel state needs one heading in the guide, and a test must hold the two sides together.
 
@@ -5760,20 +5760,20 @@ See the epic.
    | `## The client gets an error` | | Each failure has a `code`, a `message`, and a `fix`. The client follows the `fix`. The parts below are the codes that need the person. `docs/user/REFERENCE.md` has each code. | spec 17.1, Failure form |
    | `### The extension is not connected: no_browser and extension_missing` | | `no_browser`: no Chrome with the extension is open. The client then calls `browser_launch`, which starts Chrome. `extension_missing`: Chrome started, and no extension connected from that profile in 15 seconds. The steps: install the extension in that profile, and run `lba register`. Also: Chrome is open in a profile that has no extension. Two more causes for a copy from the release zip (plan 14.6; from general knowledge of Chrome, and row KS9 of gate step INV-G records both): "Developer mode" is off on the Extensions page, so Chrome turned the copy off (turn it on again); and the folder `~/lba-extension` is moved or removed, so Chrome cannot load the copy (put it back, or get the zip again, and load it). `lba doctor` names a folder that is gone. | `internal/daemon/choice.go:215-226`; S6; research, FRE-9, FRE-10, FRE-11 |
    | `### protocol_mismatch` | | The message form and the four fixes of S5. Which side is older, and the step for each side. After an upgrade, the program that Chrome started stays old until Chrome starts again. The install command of one given release, of step 2 (AM52). | S5; E6; E9; AM52 |
-   | `### ambiguous_browser` | | Two Chrome profiles with the extension are open, and the client made no choice. The steps: close the windows of the other profile, or pick a profile and a label in the side panel ("This browser", "Pick a profile"), or give the client entry the flag `--profile`. | `internal/daemon/choice.go:231-260`; `docs/DEV_SETUP.md:132-141`; research, FRE-12 |
-   | `### A refused site: site_not_allowed and site_blocked` | | `site_not_allowed`: you declined the site prompt. The same call gets the same refusal for 120 seconds with no prompt. Then answer the next prompt with an allow. `site_blocked`: a block list has the site. The source is `user`, `organization`, or `builtin`. With `user`, edit your `policy.md` and start a new client session. | `docs/DEV_SETUP.md:451-452` |
+   | `### ambiguous_browser` | | Two Chrome profiles with the extension are open, and the client made no choice. The steps: close the windows of the other profile, or pick a profile and a label in the side panel ("This browser", "Pick a profile"), or give the client entry the flag `--profile`. | `internal/daemon/choice.go:231-260`; `docs/DEV_SETUP.md:148-157`; research, FRE-12 |
+   | `### A refused site: site_not_allowed and site_blocked` | | `site_not_allowed`: you declined the site prompt. The same call gets the same refusal for 120 seconds with no prompt. Then answer the next prompt with an allow. `site_blocked`: a block list has the site. The source is `user`, `organization`, or `builtin`. With `user`, edit your `policy.md` and start a new client session. | `docs/DEV_SETUP.md:551-552` |
    | `### A tool is blocked: tool_blocked` | | A policy file bans the tool. The source names the file: `user` or `organization`. | S15 |
-   | `### stopped` | | You stopped the agent. Click "Resume agent" in the side panel or in the menu of the toolbar icon. | `docs/DEV_SETUP.md:467` |
-   | `## The debugger bar` | | Chrome shows the bar `"Local Browser Agent" started debugging this browser` while LBA controls a tab. It is a sign of Chrome, and LBA never hides it. | spec `:366-375`; rule R8 |
-   | `### No debugger bar shows` | | The bar comes with the first tool call, not at the start of Chrome. If a call ran and no bar shows, another bar of Chrome holds it back: see the next part. The tab group label and the toolbar badge still show that the agent works. | spec `:379-382` |
-   | `### The bar "Continue where you left off" holds the debugger bar back` | | Chrome shows one such bar at a time. On a new profile, the bar "Continue where you left off" comes first, and the debugger bar and its Cancel wait until you close that bar. Close it with its close button. "Stop agent" works at each moment and does not need the debugger bar. | spec `:377-382` (verified 2026-11-07 and 2026-11-21); T18 |
-   | `### You pressed Cancel on the debugger bar` | | Cancel ends the control of each agent tab. The next call returns `debugger_detached` with the fix "Ask the user whether to go on, then call again." | spec `:372`; `extension/src/cdp_errors.ts:179-186` |
+   | `### stopped` | | You stopped the agent. Click "Resume agent" in the side panel or in the menu of the toolbar icon. | `docs/DEV_SETUP.md:567` |
+   | `## The debugger bar` | | Chrome shows the bar `"Local Browser Agent" started debugging this browser` while LBA controls a tab. It is a sign of Chrome, and LBA never hides it. | spec `:368-377`; rule R8 |
+   | `### No debugger bar shows` | | The bar comes with the first tool call, not at the start of Chrome. If a call ran and no bar shows, another bar of Chrome holds it back: see the next part. The tab group label and the toolbar badge still show that the agent works. | spec `:381-384` |
+   | `### The bar "Continue where you left off" holds the debugger bar back` | | Chrome shows one such bar at a time. On a new profile, the bar "Continue where you left off" comes first, and the debugger bar and its Cancel wait until you close that bar. Close it with its close button. "Stop agent" works at each moment and does not need the debugger bar. | spec `:379-384` (verified 2026-11-07 and 2026-11-21); T18 |
+   | `### You pressed Cancel on the debugger bar` | | Cancel ends the control of each agent tab. The next call returns `debugger_detached` with the fix "Ask the user whether to go on, then call again." | spec `:374`; `extension/src/cdp_errors.ts:208-215` |
    | `## The program does not start` | | The MCP client shows no LBA tool, or it says that the server ended. Run `lba doctor`. | |
    | `### The shell does not find lba` | | The message of zsh is `command not found: lba`. The folder `~/.local/bin` is not on the PATH. Use the full path `~/.local/bin/lba`, or run the PATH line of step 2 of the quick start and open a new Terminal window. | AM8; S13 |
-   | `### The path of the home folder is too long` | | The limit is 55 bytes for the home folder path. The error of `lba mcp` is `paths: socket path over limit: <path> is <n> bytes, the limit is 103`. LBA has no setting for another folder. | `internal/paths/paths.go:27`, `:38`, `:192-198`; research, TMS-25 |
+   | `### The path of the home folder is too long` | | The limit is 55 bytes for the home folder path. The error of `lba mcp` is `paths: socket path over limit: <path> is <n> bytes, the limit is 103`. LBA has no setting for another folder. | `internal/paths/paths.go:27`, `:38`, `:197-203`; research, TMS-25 |
    | `### A folder of LBA has a wrong mode` | | The error names the folder and ends with `has mode <mode>, want 0700`. LBA never changes a folder that exists. The step, word for word: `chmod 700 ~/Library/Application\ Support/lba ~/Library/Application\ Support/lba/sock`. | `internal/paths/dir.go:16-42` |
    | `### macOS blocks the program` | | A copy that a browser downloaded has the quarantine mark. Remove the copy and use the install command of the README. | spec 14, item 3; research, HB-5, HB-6; row K5 of #482 |
-   | `### You moved the program` | | The registration file holds the old path. Run `lba register` from the new place, and change the path in the client entry. | E8; `docs/DEV_SETUP.md:481-488` |
+   | `### You moved the program` | | The registration file holds the old path. Run `lba register` from the new place, and change the path in the client entry. | E8; `docs/DEV_SETUP.md:587-594` |
    | `## Still not solved` | | Where a report goes: the report address `https://github.com/cleotev/browser_agent/issues`. What to put in a report: the output of `lba doctor` and of `lba version`, the Chrome version, and the text of the error. The warning: the output of `lba doctor` names your account (in the path of the home folder) and your Chrome profiles, and the report is public, so cut them before you send it. Do not put a password or a private address in a report. A security problem does not go to that address: a link to `SECURITY.md`. | S8, S9; AM54; AM38 |
 
 2. **The texts that are word for word in `FAULTS.md`.**
@@ -5803,9 +5803,9 @@ See the epic.
    | Heading | Facts | Source |
    |---|---|---|
    | `# Remove LBA` | The steps are in order. Step 1 comes first: a client entry that stays starts `lba mcp` at the next start of the client, and the program then makes its two folders again. | E5; AM22 |
-   | `## 1. Remove the entry in your MCP client` | Claude Code: `claude mcp remove --scope user lba`. Hermes: `hermes mcp remove lba`, or remove the `lba` block of `~/.hermes/config.yaml`. Another client: remove the server `lba` from its config. Then close each MCP client that uses LBA. | `docs/DEV_SETUP.md:487`, `:498`; research, FRE-24, SWP-6; AM22 |
-   | `## 2. Run lba uninstall` | The command in both forms: `lba uninstall` and `~/.local/bin/lba uninstall`. With a live client, the command removes nothing and says: "Close each MCP client that uses LBA, then run `lba uninstall` again." The flag `--force` continues, and each live session then gets `no_browser`. What it removes: the registration file `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json`, the socket folder `~/Library/Application Support/lba/sock`, `pairing.json`, `pairing.lock`, and each `pairing-*.tmp`, and the state folder when it is empty. The question "Remove the audit log and the recordings? [y/N]". The flags `--remove-logs` and `--keep-logs`. With no terminal and no flag, it keeps the logs and prints their paths. A second run asks no question and prints "LBA is not installed for this user." and one line for each log that it kept. A second run with `--remove-logs` removes the logs. The lines of what stays, with the names that the command prints (#488). | D9; E1 to E4; S10; AM22; `internal/paths/paths.go:57-66`, `:108-123` |
-   | `## 3. Remove the extension` | In each Chrome profile that has it: open `chrome://extensions`, find Local Browser Agent, and click Remove. Chrome then removes the stored data of the extension: the saved site answers ("Always allow"), the allowed categories, and the browser ID (from general knowledge of Chrome; step 6). Then remove the folder of the copy from the release zip and the zip (AM53): `rm -r ~/lba-extension`, and remove the file `lba-extension-<version>.zip` from the folder where you ran the download command of the quick start. | UC10; AM53; AM56; research, CIC-7; `extension/src/store.ts:17`, `:40-41` |
+   | `## 1. Remove the entry in your MCP client` | Claude Code: `claude mcp remove --scope user lba`. Hermes: `hermes mcp remove lba`, or remove the `lba` block of `~/.hermes/config.yaml`. Another client: remove the server `lba` from its config. Then close each MCP client that uses LBA. | `docs/DEV_SETUP.md:593`, `:604`; research, FRE-24, SWP-6; AM22 |
+   | `## 2. Run lba uninstall` | The command in both forms: `lba uninstall` and `~/.local/bin/lba uninstall`. With a live client, the command removes nothing and says: "Close each MCP client that uses LBA, then run `lba uninstall` again." The flag `--force` continues, and each live session then gets `no_browser`. What it removes: the registration file `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json`, the socket folder `~/Library/Application Support/lba/sock`, `pairing.json`, `pairing.lock`, and each `pairing-*.tmp`, and the state folder when it is empty. The question "Remove the audit log and the recordings? [y/N]". The flags `--remove-logs` and `--keep-logs`. With no terminal and no flag, it keeps the logs and prints their paths. A second run asks no question and prints "LBA is not installed for this user." and one line for each log that it kept. A second run with `--remove-logs` removes the logs. The lines of what stays, with the names that the command prints (#488). | D9; E1 to E4; S10; AM22; `internal/paths/paths.go:57-66`, `:108-139` |
+   | `## 3. Remove the extension` | In each Chrome profile that has it: open `chrome://extensions`, find Local Browser Agent, and click Remove. Chrome then removes the stored data of the extension: the saved site answers ("Always allow"), the allowed categories, and the browser ID (from general knowledge of Chrome; step 6). Then remove the folder of the copy from the release zip and the zip (AM53): `rm -r ~/lba-extension`, and remove the file `lba-extension-<version>.zip` from the folder where you ran the download command of the quick start. | UC10; AM53; AM56; research, CIC-7; `extension/src/store.ts:18`, `:41-42` |
    | `## 4. Remove the program file` | `rm ~/.local/bin/lba`. After a `go install`: `rm "$(go env GOPATH)/bin/lba"`. Do this step after step 2, because step 2 needs the program. If you ran the PATH line of the quick start, the file `~/.zprofile` has the line `export PATH="$HOME/.local/bin:$PATH"`, and you can remove that line. The file name and the line are those of `install.sh` (AM49). | D2; E5; AM8; AM49 |
    | `## 5. Remove your config folder and your secrets file` | The folder `~/.config/lba` holds `config`, `policy.md`, and `accounts.md`, when you made them. They are your data, so the command never removes them. `accounts.md` holds passwords. If `secrets_file` of the config names another file, that file is the secrets file. If you used `LBA_HOME`, the folder is that path. The command: `rm -r ~/.config/lba`. | D9; E5; `internal/paths/paths.go:72-105`; research, CIC-6 |
    | `## 6. Remove the organization policy file` | The file `/Library/Application Support/lba/policy.md` exists only when an administrator made it. Root owns it. An administrator removes it with `sudo rm`. | E5; `internal/paths/paths.go:30` |
@@ -5814,7 +5814,7 @@ See the epic.
    | `## What stays in Chrome` | LBA worked in your real profile. So Chrome keeps the history of the pages that the agent opened, the files that the agent downloaded with your word, and each sign-in. These are data of Chrome, and you remove them with the tools of Chrome. | spec section 2 (the real, signed-in Chrome); UC10 |
    | `## Check` | One command, with the text "No such file or directory" for each path: `ls -d ~/.local/bin/lba ~/.config/lba ~/Library/Application\ Support/lba ~/Library/Application\ Support/Google/Chrome/NativeMessagingHosts/lba.host.json ~/lba-extension`. The last path is the folder of a copy from the release zip, and the part also names the zip `lba-extension-<version>.zip` (AM53). And the list of the client has no `lba`, for example `claude mcp list`. The five paths are the reads of gate step S1 after the guide (#511, AM73). | CC4, exit; #511; AM53 |
 
-5. **The tests.** Two small source-read tests, in the pattern of `extension/test/manifest.test.ts:166-169` and `internal/install/install_test.go:391-403`.
+5. **The tests.** Two small source-read tests, in the pattern of `extension/test/manifest.test.ts:170-173` and `internal/install/install_test.go:391-403`.
    - `extension/test/user_docs.test.ts` (new), "each fault guide link of the panel opens a heading of FAULTS.md". It reads the anchors that `extension/src/program_view.ts` joins to `FAULT_GUIDE_URL` (#485, #486): each string of the file that starts with `#`, or the exported map if the file holds one. It reads the headings of `docs/user/FAULTS.md` and makes the GitHub anchor of each. The anchors of the code must be the six anchors of step 1, and each must be an anchor of the file.
    - `internal/paths/paths_test.go`, `TestUninstallGuideNamesEachFile`. For each of `RegistrationDir` with `lba.host.json`, `SocketDir`, `PairingPath`, `PairingLockPath`, `AuditPath`, `ConfigPath`, `UserPolicyPath`, `AccountsPath`, and `OrgPolicyPath`, the base name is in `docs/user/UNINSTALL.md`, and the full text of `OrgPolicyPath()` is there too.
    - If `cmd/lba/docs_test.go` of #505 exists, add `docs/user/FAULTS.md` and `docs/user/UNINSTALL.md` to the file list of `TestUserDocsNameRealModes`. If it does not exist yet, this issue makes the test with these two files.
@@ -5884,9 +5884,9 @@ Plan D24 and spec 10.1 apply. A document holds no logic, so this issue has no ga
 ## Context
 Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 6 (items 2.4, 2.7, 3, 8, and 12.8), sections 12.1 and 12.5, section 14 (item 6), section 17.4 (Recorded limits, and Teardown and failure), and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D13, D14, D16, D17, D18, D20, S16, S17, S18, E12, AM11, AM16, AM19, AM20, AM25, AM53, AM54, AM56, and AM57, and the amendments of the store waiver AM65, AM68, AM69, AM70, AM71, and AM74. Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), PNN-2, PNN-7, PNN-8, PNN-19 to PNN-22, CWS-10, CWS-13, CWS-15, SWP-2, SWP-3, SWP-16 to SWP-18, TMS-6, TMS-16, TMS-17, TMS-23, FRE-17, FRE-19, and FRE-20. Epic: #516. Base check: #479. Intake: #483. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
 
-The repository has no privacy statement and no limits page (research, FRE-13). The privacy statement has one source sentence, spec `:504`: "No telemetry. The audit log stays on the computer. A document states that no data leaves the computer." That last sentence is too wide: page content goes to the MCP client, and the client can send it to a hosted model (D18; research, section 1C, item 9). `PRIVACY.md` is the privacy statement, and it is not the policy of a store item (AM74).
+The repository has no privacy statement and no limits page (research, FRE-13). The privacy statement has one source sentence, spec `:509`: "No telemetry. The audit log stays on the computer. A document states that no data leaves the computer." That last sentence is too wide: page content goes to the MCP client, and the client can send it to a hosted model (D18; research, section 1C, item 9). `PRIVACY.md` is the privacy statement, and it is not the policy of a store item (AM74).
 
-The limits are in places that a stranger does not read: spec 17.4, "Recorded limits" (`:1682-1700`, 18 items), spec 12.5 (`:427-441`), and `docs/DEV_SETUP.md`, "Limits of M2.2" (`:413-423`). The spec says in eight places that the M5 documents must state something (research, FRE-19, SWP-2). Step 3 of the changes maps each place to a heading.
+The limits are in places that a stranger does not read: spec 17.4, "Recorded limits" (`:1706-1724`, 18 items), spec 12.5 (`:429-443`), and `docs/DEV_SETUP.md`, "Limits of M2.2" (`:494-504`). The spec says in eight places that the M5 documents must state something (research, FRE-19, SWP-2). Step 3 of the changes maps each place to a heading.
 
 Two facts change with M5. First, a stranger updates the extension by hand, with a new folder and a reload (AM68), and the reload empties `chrome.storage.session`, so a Stop, each session answer, and each mask end (research, TMS-23). Second, the audit log gets a cap (#492). This issue states both.
 
@@ -5913,7 +5913,7 @@ See the epic.
 - A handler for an update of the extension and the panel state V3: withdrawn (plan AM70). The runs of the rows KS4 and KS7 (#512, gate step INV-G). A record of row KS4 or of row KS7 that differs from a statement of step 8 becomes a defect issue of the gate with the label `found-by:UC10` or `found-by:UC12`, and that issue corrects the statement (AM56, AM71).
 - The launch rule of the daemon texts for a banned `browser_launch` (#491, AM57). This issue does not block on #491, so `LIMITS.md` states only the limit of the extension texts. The upgrade steps of a copy from the release zip (#505, the README part "Upgrade"; AM53).
 - `activeTab`: withdrawn (plan AM69). The manifest does not change, and this issue writes the statement of AM69 on the file access switch.
-- The dated decision beside spec `:504` that corrects "no data leaves the computer" (#515, AM19, with the text of D18).
+- The dated decision beside spec `:509` that corrects "no data leaves the computer" (#515, AM19, with the text of D18).
 - A store listing and its texts: withdrawn (plan AM65, AM74).
 - The managed preference (UC21, deferred by D28). `LIMITS.md` names it as not in this release.
 
@@ -5923,60 +5923,60 @@ See the epic.
    | Heading | Facts | Source |
    |---|---|---|
    | `# Privacy statement` | The statement is for the program `lba` and the extension Local Browser Agent. The release version and the date. | D18; AM74 |
-   | `## In short` | Four sentences. LBA has no server, no account, and no telemetry. LBA starts no network connection of its own. LBA stores its data only on this computer. The content of the pages that the agent reads goes to your MCP client, and your client can send it to a hosted model. | spec `:504`; D18; UC12 |
+   | `## In short` | Four sentences. LBA has no server, no account, and no telemetry. LBA starts no network connection of its own. LBA stores its data only on this computer. The content of the pages that the agent reads goes to your MCP client, and your client can send it to a hosted model. | spec `:509`; D18; UC12 |
    | `## What "of its own" means` | LBA starts no connection that a tool call or the person did not ask for. A tool call makes Chrome load a page, and that load is a connection of Chrome. Chrome also keeps its own traffic: its updates, its sync, and the pages. The extension talks to the program over the native port of Chrome, and the program talks to the MCP client over standard input and output. Both stay on this computer. | D18; research, PNN-2, PNN-8 |
-   | `## What goes to your MCP client` | Each result of a tool: the address and the title of a page, its text, the names of its controls, a screenshot when screenshots are on, and with the developer tools the console text and the request list of a page. A secret of the secrets file never goes to the client. LBA does not control what the client does with a result. A client with a hosted model sends it to the provider of the model: read the privacy terms of your client. | D18; `internal/daemon/result.go:51-60`; spec section 6, item 5; research, PNN-22 |
+   | `## What goes to your MCP client` | Each result of a tool: the address and the title of a page, its text, the names of its controls, a screenshot when screenshots are on, and with the developer tools the console text and the request list of a page. A secret of the secrets file never goes to the client. LBA does not control what the client does with a result. A client with a hosted model sends it to the provider of the model: read the privacy terms of your client. | D18; `internal/daemon/result.go:51-62`; spec section 6, item 5; research, PNN-22 |
    | `## Files that LBA writes` | One table row for each file, with its path, its content, its mode, and how to remove it. The rows of step 2. | research, CIC-5, CIC-7, PNN-19, PNN-21 |
-   | `## Files that LBA reads and never writes` | `~/.config/lba/config`, `policy.md`, and `accounts.md` (or the path of `secrets_file`, or the folder of `LBA_HOME`), the organization file `/Library/Application Support/lba/policy.md`, and the file `Local State` of Chrome, for the profile names and the last used profile. macOS lets LBA read `Local State` only when the app that starts the MCP client has Full Disk Access (the M3 record, macOS 27.0.1; row K14 of #482; plan D29). LBA reads no other file of Chrome but the preference files of `lba doctor`. You make the first three. | research, CIC-6; `internal/paths/paths.go:30`, `:72-105`, `:118` |
-   | `## What the audit log holds` | Two lines for each tool call, 4096 bytes at most each. The keys of a `start` line and of an `end` line. What LBA masks before the write: each query value, a fragment, the user part of an address, and each argument that is not on the list of its tool. What stays in the file: the scheme, the host, the port, and the path of each address, the names of the query keys, the name and the program path of the client, the site of a prompt, and the key name of a secret. A token in a path or in a host stays. The file has the mode 0600. At 50 MiB the file becomes `audit.jsonl.1`, and LBA keeps one old file. The check runs only at the start of a client session, and a session that is live keeps its file. So two sessions that are live for a long time can make the two files larger than 100 MiB together. LBA never sends the file. | `internal/audit/audit.go:29-72`, `:84-96`; `internal/daemon/auditmask.go:24-66`; spec `:174-175`; S17; AM20; research, PNN-20 |
-   | `## What the extension stores in Chrome` | In `chrome.storage.local`, which stays in the profile: `browser_id`, `site_always`, and `category_allow`. In `chrome.storage.session`, which Chrome empties at its end and at a reload of the extension: each other key of the table of step 2. The extension uses no `chrome.storage.sync`, so no value goes to a Google account through the storage sync. | `extension/src/store.ts:16-49`; research, CIC-7, PNN-7 |
-   | `## Secrets` | The secrets file is a plain file of yours. LBA reads a value at a `type_secret` call and sends it only to the extension, which types it only on its site. The value is in no result, in no audit line, and in no log. | spec section 6, item 5; `docs/DEV_SETUP.md:352-393` |
+   | `## Files that LBA reads and never writes` | `~/.config/lba/config`, `policy.md`, and `accounts.md` (or the path of `secrets_file`, or the folder of `LBA_HOME`), the organization file `/Library/Application Support/lba/policy.md`, and the file `Local State` of Chrome, for the profile names and the last used profile. macOS lets LBA read `Local State` only when the app that starts the MCP client has Full Disk Access (the M3 record, macOS 27.0.1; row K14 of #482; plan D29). LBA reads no other file of Chrome but the preference files of `lba doctor`. You make the first three. | research, CIC-6; `internal/paths/paths.go:30`, `:72-105`, `:134` |
+   | `## What the audit log holds` | Two lines for each tool call, 4096 bytes at most each. The keys of a `start` line and of an `end` line. What LBA masks before the write: each query value, a fragment, the user part of an address, and each argument that is not on the list of its tool. What stays in the file: the scheme, the host, the port, and the path of each address, the names of the query keys, the name and the program path of the client, the site of a prompt, and the key name of a secret. A token in a path or in a host stays. The file has the mode 0600. At 50 MiB the file becomes `audit.jsonl.1`, and LBA keeps one old file. The check runs only at the start of a client session, and a session that is live keeps its file. So two sessions that are live for a long time can make the two files larger than 100 MiB together. LBA never sends the file. | `internal/audit/audit.go:29-72`, `:84-96`; `internal/daemon/auditmask.go:24-66`; spec `:175-176`; S17; AM20; research, PNN-20 |
+   | `## What the extension stores in Chrome` | In `chrome.storage.local`, which stays in the profile: `browser_id`, `site_always`, and `category_allow`. In `chrome.storage.session`, which Chrome empties at its end and at a reload of the extension: each other key of the table of step 2. The extension uses no `chrome.storage.sync`, so no value goes to a Google account through the storage sync. | `extension/src/store.ts:17-59`; research, CIC-7, PNN-7 |
+   | `## Secrets` | The secrets file is a plain file of yours. LBA reads a value at a `type_secret` call and sends it only to the extension, which types it only on its site. The value is in no result, in no audit line, and in no log. | spec section 6, item 5; `docs/DEV_SETUP.md:399-440` |
    | `## The proof` | How the statement "no connection of its own" is proved (AM16). Two source tests: `TestNoNetworkImports` and `TestSocketsAreUnixOnly` of `cmd/lba/egress_test.go` (no package of LBA imports `net/http` or `crypto/tls`, and each dial and each listen is a Unix socket), and the extension test "no src file uses a network API" (no `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon`, `EventSource`, or `importScripts`). One run: the gate row `A14-sandbox` runs a session under a `sandbox-exec` profile that ends a process at a network operation, and no `lba` process ends. The part says that this run uses a test build. So the part states the proof of M5 with its source, the two source tests and the run of the gate row, and it makes no statement on a run of the release build (AM56). The same run with the release build is row KS7 of gate step INV-G (AM71). If row K6 of #482 failed, no sandbox row exists: the part then says that the two source tests are the proof, and `LIMITS.md`, "Not in this release", has the line "No run under a network sandbox". One honest sentence: the program file holds network code of the MCP library, which LBA never calls. The names are those of the merged code of #493. | D17; S18; AM16; AM56; AM71; research, PNN-1, PNN-3, PNN-6 |
    | `## Data that LBA handles` | The kinds of data: LBA handles website content, web browsing activity, authentication information, and form data. It handles them on this computer, for the one purpose of the extension. The author gets none of them. LBA does not sell them and does not use them for another purpose. | research, CWS-10 |
    | `## How to remove your data` | A link to `docs/user/UNINSTALL.md`. | UC10 |
    | `## Changes and questions` | A change of this statement comes with a release and is in `CHANGELOG.md`. Questions go to the issues of the repository. | D4 |
 
 2. **The rows of the two tables of `PRIVACY.md`.**
-   - Files that LBA writes: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (the registration, mode 0644, the only file outside the folders of LBA); `~/Library/Application Support/lba/` (the state folder, mode 0700); `sock/<pid>.sock` (one socket for each live client, mode 0600, removed at its end); `audit.jsonl` and `audit.jsonl.1`; `pairing.json` (`browser_id`, the label, and the profile folder of each paired browser) and `pairing.lock`; `recordings/<UTC time>-tab<id>.gif` (one file for each `record_gif`, mode 0600, never removed by LBA); and `~/.config/lba/` (the folder only, made with the mode 0700 when it is absent). Sources: `internal/paths/paths.go:57-66`, `:108-123`; `internal/install/install.go:49`; M4 plan D27; research, CIC-5.
-   - Keys of the extension: one row for each value of `STORAGE_KEYS` (`extension/src/store.ts:16-49`, with the keys that M4 adds; #479 confirms the list). Each row has the key in a code span, its area (`local` or `session`), and its content in one line. Sample rows: `site_always`, local, the sites that you allowed with "Always allow"; `call_ring`, session, the last 200 calls for the log of the side panel; `stopped`, session, the Stop state.
+   - Files that LBA writes: `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` (the registration, mode 0644, the only file outside the folders of LBA); `~/Library/Application Support/lba/` (the state folder, mode 0700); `sock/<pid>.sock` (one socket for each live client, mode 0600, removed at its end); `audit.jsonl` and `audit.jsonl.1`; `pairing.json` (`browser_id`, the label, and the profile folder of each paired browser) and `pairing.lock`; `recordings/<UTC time>-tab<id>.gif` (one file for each `record_gif`, mode 0600, never removed by LBA); and `~/.config/lba/` (the folder only, made with the mode 0700 when it is absent). Sources: `internal/paths/paths.go:57-66`, `:108-139`; `internal/install/install.go:49`; M4 plan D27; research, CIC-5.
+   - Keys of the extension: one row for each value of `STORAGE_KEYS` (`extension/src/store.ts:17-59`, with the keys that M4 adds; #479 confirms the list). Each row has the key in a code span, its area (`local` or `session`), and its content in one line. Sample rows: `site_always`, local, the sites that you allowed with "Always allow"; `call_ring`, session, the last 200 calls for the log of the side panel; `stopped`, session, the Stop state.
 
 3. **The places where the spec asks the M5 documents for a statement, and their headings.** `rg -n 'M5' BROWSER_AGENT_SPEC.md` gives the list (research, FRE-19, FRE-20, SWP-2).
 
    | Spec place | What the documents must state | Heading |
    |---|---|---|
-   | `:130` (section 6, item 2.4) | The patterns miss an icon button with no name, another language, and a checkout with several steps. They also hit false. A hostile page can rename a button. The financial category mode is the second layer. | `LIMITS.md`, "Protected actions" |
-   | `:136` (item 2.7) and `:449` (12.6, item 1) | A page with a neutral name and a neutral path from its first load has no signal. The financial category mode is the next layer. | `LIMITS.md`, "Protected actions" |
-   | `:139` (item 3) | A client with a shell or file tool can reach the browser around LBA. The audit log covers LBA calls only. | `LIMITS.md`, "What your MCP client can do around LBA" |
-   | `:194` (item 12.8) | The residual risk: 23.6% and 11.2%. The layers reduce the risk and do not remove it. | `LIMITS.md`, "The risk that stays" |
-   | `:382` (12.1, item 5) | Chrome shows one such bar at a time, and Cancel can wait behind "Continue where you left off" until the person closes that bar. | `LIMITS.md`, "The debugger bar"; `FAULTS.md` (#506) |
-   | `:1768` (section 18) | The bubbles of Chrome that LBA does not see, for example "Save password?" after a `type_secret`. | `LIMITS.md`, "What Chrome shows that LBA cannot see" |
-   | `:1636` (17.4, Teardown, row "Extension reload") | What a reload or an update of the extension ends. "Until M5" only the author met it. | `LIMITS.md`, "What ends when the extension updates or Chrome starts again" |
-   | `:504` (section 14, item 6) | No telemetry, the audit log stays on the computer, and what leaves the computer. | `PRIVACY.md`, "In short" and "What goes to your MCP client" |
-   | `:138` (item 3) | A managed preference is "a later option for M5". | `LIMITS.md`, "Not in this release" (D28) |
-   | `:505`, `:507`, `:508` (section 14, items 7, 9, 10) | The quick start, the fault page, the uninstall guide, and the support list. | #505 and #506 (Out) |
-   | `:501`, `:540` (section 14, item 3; open question 3) | No signed and notarized download. | `SUPPORT.md` (#505); `LIMITS.md`, "Not in this release" |
+   | `:131` (section 6, item 2.4) | The patterns miss an icon button with no name, another language, and a checkout with several steps. They also hit false. A hostile page can rename a button. The financial category mode is the second layer. | `LIMITS.md`, "Protected actions" |
+   | `:137` (item 2.7) and `:451` (12.6, item 1) | A page with a neutral name and a neutral path from its first load has no signal. The financial category mode is the next layer. | `LIMITS.md`, "Protected actions" |
+   | `:140` (item 3) | A client with a shell or file tool can reach the browser around LBA. The audit log covers LBA calls only. | `LIMITS.md`, "What your MCP client can do around LBA" |
+   | `:195` (item 12.8) | The residual risk: 23.6% and 11.2%. The layers reduce the risk and do not remove it. | `LIMITS.md`, "The risk that stays" |
+   | `:384` (12.1, item 5) | Chrome shows one such bar at a time, and Cancel can wait behind "Continue where you left off" until the person closes that bar. | `LIMITS.md`, "The debugger bar"; `FAULTS.md` (#506) |
+   | `:2186` (section 18) | The bubbles of Chrome that LBA does not see, for example "Save password?" after a `type_secret`. | `LIMITS.md`, "What Chrome shows that LBA cannot see" |
+   | `:1660` (17.4, Teardown, row "Extension reload") | What a reload or an update of the extension ends. "Until M5" only the author met it. | `LIMITS.md`, "What ends when the extension updates or Chrome starts again" |
+   | `:509` (section 14, item 6) | No telemetry, the audit log stays on the computer, and what leaves the computer. | `PRIVACY.md`, "In short" and "What goes to your MCP client" |
+   | `:139` (item 3) | A managed preference is "a later option for M5". | `LIMITS.md`, "Not in this release" (D28) |
+   | `:510`, `:512`, `:513` (section 14, items 7, 9, 10) | The quick start, the fault page, the uninstall guide, and the support list. | #505 and #506 (Out) |
+   | `:506`, `:545` (section 14, item 3; open question 3) | No signed and notarized download. | `SUPPORT.md` (#505); `LIMITS.md`, "Not in this release" |
 
 4. **`docs/user/LIMITS.md` (new).** The headings, in this order. A statement on what Chrome does that no run of record shows names its source in its sentence: the Chrome documents, the Chromium source, or general knowledge of Chrome. No sentence has the words "not tested" (AM56).
 
    | Heading | Facts | Source |
    |---|---|---|
-   | `# Limits: what LBA does not protect` | LBA lowers the risk of an agent in your signed-in browser. It does not remove it. | spec `:186`, `:194` |
-   | `## The risk that stays` | In its test of August 2025, Anthropic reported an attack success rate of 23.6% without defenses and 11.2% with them, for Claude in Chrome. LBA follows the same layers. LBA has no measured rate of its own. | spec `:194` |
-   | `## Hostile page text` | LBA marks page text as data, and it cannot make a model obey that mark. The detector uses fixed patterns and no model. On the fixed test set it found 37 of 55 hostile texts (0.67) and marked 13 of 53 harmless texts (0.25). It scans the result of a call that passed, not the page of a failure. A node of size zero or outside the screen is not found as hidden. | spec `:190`, `:275`; 17.4, Recorded limits, item 11; research, TMS-3, TMS-6, SWP-3 |
-   | `## Protected actions` | The two rows of step 3. Also: a name that the page changed to a purchase word after the last read, and a history move to a target that you declined, get no prompt. The focus can move between the check and a key. | spec `:130`, `:136`, `:449`; Recorded limits, items 7, 9, 10 |
-   | `## The site categories` | The three built-in lists (financial services, adult content, pirated content) are a first set from general knowledge. A site that is not on a list gets no "ask before each action". You can add a site with `## Category financial` in `policy.md`. | `docs/DEV_SETUP.md:223`; `extension/src/categories.ts:1-10`; research, SWP-3 |
+   | `# Limits: what LBA does not protect` | LBA lowers the risk of an agent in your signed-in browser. It does not remove it. | spec `:187`, `:195` |
+   | `## The risk that stays` | In its test of August 2025, Anthropic reported an attack success rate of 23.6% without defenses and 11.2% with them, for Claude in Chrome. LBA follows the same layers. LBA has no measured rate of its own. | spec `:195` |
+   | `## Hostile page text` | LBA marks page text as data, and it cannot make a model obey that mark. The detector uses fixed patterns and no model. On the fixed test set it found 37 of 55 hostile texts (0.67) and marked 13 of 53 harmless texts (0.25). It scans the result of a call that passed, not the page of a failure. A node of size zero or outside the screen is not found as hidden. | spec `:191`, `:277`; 17.4, Recorded limits, item 11; research, TMS-3, TMS-6, SWP-3 |
+   | `## Protected actions` | The two rows of step 3. Also: a name that the page changed to a purchase word after the last read, and a history move to a target that you declined, get no prompt. The focus can move between the check and a key. | spec `:131`, `:137`, `:451`; Recorded limits, items 7, 9, 10 |
+   | `## The site categories` | The three built-in lists (financial services, adult content, pirated content) are a first set from general knowledge. A site that is not on a list gets no "ask before each action". You can add a site with `## Category financial` in `policy.md`. | `docs/DEV_SETUP.md:267`; `extension/src/categories.ts:1-10`; research, SWP-3 |
    | `## Site permissions` | A saved answer ("Always allow" or "Allow for this session") holds for each MCP client on this computer, not only for the client that asked. A site is a registered domain by a list with a date: the snapshot date, in the fixed line of step 5. A newer suffix can make two sites count as one. The first request of a tab that an agent tab opens can load a blocked site one time through a redirect. | research, TMS-16; `extension/src/perm_store.ts:1-5`; Recorded limits, items 2, 3, 16 |
-   | `## Secrets` | The secrets file is a plain file. A program that runs as you can read it. A value of fewer than 6 characters is not replaced in later results. The memory of the typed values belongs to one client session. A key with no "password" in its name, for example `PIN`, goes into each text field on its site. | spec `:503`; research, TMS-17; Recorded limits, items 5, 12, 17 |
+   | `## Secrets` | The secrets file is a plain file. A program that runs as you can read it. A value of fewer than 6 characters is not replaced in later results. The memory of the typed values belongs to one client session. A key with no "password" in its name, for example `PIN`, goes into each text field on its site. | spec `:508`; research, TMS-17; Recorded limits, items 5, 12, 17 |
    | `## Downloads` | A download that started before a restart of the extension worker can pass with no prompt. A held download stays paused after an extension update, and only `chrome://downloads` ends it. | Recorded limits, items 4, 8, 13 |
-   | `## What your MCP client can do around LBA` | The row of spec `:139` of step 3. Also: the client entry sets the flags of `lba mcp` and the config folder, so `screenshots` off and `launch = false` are choices of the client entry and not protections against a client. A tool ban of a policy file binds only the real `lba` program. A fix text of the extension can still name a banned tool, for example "Call read_page again.", because the extension does not know the ban. A link to `SECURITY.md`. | spec `:139`; research, TMS-14, TMS-28; D15; AM57; `extension/src/cdp_errors.ts:54`, `:67` |
-   | `## A program on your computer` | LBA cannot stop a program that runs as you. Such a program can read the secrets file, the pairing file, and the audit log, and it can start its own `lba mcp` with any client name. A link to `SECURITY.md`. | spec `:503` |
-   | `## What Chrome shows that LBA cannot see` | The row of spec `:1768` of step 3. LBA never hides a dialog or a bubble of Chrome and never changes a Chrome setting to hide one. A native permission prompt of Chrome goes to you as a handover. | spec `:1768` |
-   | `## The debugger bar` | The row of spec `:382` of step 3. LBA cannot see the bars of Chrome, so it gives no sign for a held bar. Stop works without the bar. | spec `:377-382` |
-   | `## What a site can still see` | LBA puts no mark in a page. A site can still see: a smaller viewport while the debugger bar shows, a navigation that looks like a cross-site load, input with a regular pace, and the speed of the requests. LBA has no CAPTCHA solver. | spec 12.5 (`:427-441`); rule R8 |
-   | `## What ends when the extension updates or Chrome starts again` | The list of step 6. When it happens: Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours, a new folder and a press of the reload control, and the part "Upgrade" of the README has the steps (AM53, AM68). That reload ends the states of the list, and a Chrome restart ends the same states (AM70; research, TMS-23). The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (from general knowledge of Chrome). | E12; AM25; AM53; AM56; AM68; AM70; spec `:1636`; research, TMS-23, CWS-5, SWP-16 to SWP-18 |
+   | `## What your MCP client can do around LBA` | The row of spec `:140` of step 3. Also: the client entry sets the flags of `lba mcp` and the config folder, so `screenshots` off and `launch = false` are choices of the client entry and not protections against a client. A tool ban of a policy file binds only the real `lba` program. A fix text of the extension can still name a banned tool, for example "Call read_page again.", because the extension does not know the ban. A link to `SECURITY.md`. | spec `:140`; research, TMS-14, TMS-28; D15; AM57; `extension/src/cdp_errors.ts:54`, `:67` |
+   | `## A program on your computer` | LBA cannot stop a program that runs as you. Such a program can read the secrets file, the pairing file, and the audit log, and it can start its own `lba mcp` with any client name. A link to `SECURITY.md`. | spec `:508` |
+   | `## What Chrome shows that LBA cannot see` | The row of spec `:2186` of step 3. LBA never hides a dialog or a bubble of Chrome and never changes a Chrome setting to hide one. A native permission prompt of Chrome goes to you as a handover. | spec `:2186` |
+   | `## The debugger bar` | The row of spec `:384` of step 3. LBA cannot see the bars of Chrome, so it gives no sign for a held bar. Stop works without the bar. | spec `:379-384` |
+   | `## What a site can still see` | LBA puts no mark in a page. A site can still see: a smaller viewport while the debugger bar shows, a navigation that looks like a cross-site load, input with a regular pace, and the speed of the requests. LBA has no CAPTCHA solver. | spec 12.5 (`:429-443`); rule R8 |
+   | `## What ends when the extension updates or Chrome starts again` | The list of step 6. When it happens: Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours, a new folder and a press of the reload control, and the part "Upgrade" of the README has the steps (AM53, AM68). That reload ends the states of the list, and a Chrome restart ends the same states (AM70; research, TMS-23). The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (from general knowledge of Chrome). | E12; AM25; AM53; AM56; AM68; AM70; spec `:1660`; research, TMS-23, CWS-5, SWP-16 to SWP-18 |
    | `## file_upload and the file access switch` | `file_upload` needs the Chrome setting "Allow access to file URLs" of the extension. A copy of the extension from the release zip has that access by default, and Chrome shows the switch for it on the Extensions page (from the Chromium source). When the switch is off, `file_upload` returns `file_access_off`, and the fix of that error names the setting. A change of the switch can make Chrome load the extension again, which ends the states of the part above (from general knowledge of Chrome). | S16; AM11; AM25; AM56; AM69; research, CWS-15 |
    | `## The tools for files, the clipboard, and developers` | The limits of the M4 tools, from the part "Limits of M4" of `docs/DEV_SETUP.md` (M4 issue #424; #479 confirms the text): a hard link to a credential file and a change of the file between the check and the read of Chrome; the agent and you share one clipboard; `network_read` masks the value of `Authorization` and of the cookie headers, and no other header; the request list and a recording end at a restart of the worker. | M4 plan D20, D22, D35, D38; research, TMS-32 |
-   | `## The audit log` | The log has the calls of LBA only. It has no line for what the client did with another tool. With the cap of 50 MiB and one old file, the oldest lines go. The cap holds at the start of a client session only, so two sessions that are live for a long time can make the two files larger than 100 MiB together. The log is a plain file of yours, with no guard against a change. | spec `:139`; S17; AM20; research, TMS-18 |
+   | `## The audit log` | The log has the calls of LBA only. It has no line for what the client did with another tool. With the cap of 50 MiB and one old file, the oldest lines go. The cap holds at the start of a client session only, so two sessions that are live for a long time can make the two files larger than 100 MiB together. The log is a plain file of yours, with no guard against a change. | spec `:140`; S17; AM20; research, TMS-18 |
    | `## Not in this release` | No signed and notarized download. No Intel Mac, Linux, Windows, or other Chromium browser. No managed preference for the organization policy. No secure store for the secrets. No relay. The program does not update itself, and LBA never looks for a new version: the part "Upgrade" of the README says how to learn of one (AM54). | plan 2.8; D28; spec 14.1; AM54 |
 
 5. **The fixed lines of `LIMITS.md`.** Each alone on its line, in the form of the `Extension ID:` line of `docs/DEV_SETUP.md:9`, so that a test can read them:
@@ -5993,7 +5993,7 @@ See the epic.
    - `extension/test/user_docs.test.ts` (the file of #506, or new): "PRIVACY.md names each storage key". For each value of `STORAGE_KEYS`, `docs/user/PRIVACY.md` has the key in a code span.
    - `extension/test/site_key.test.ts`, beside the `NOTICE` test at `:100`: the line `Public suffix list snapshot:` of `docs/user/LIMITS.md` equals `PSL_VERSION.slice(0, 10)`.
    - `internal/paths/paths_test.go`, `TestPrivacyNamesEachFile`: the base name of each path of the list of `TestUninstallGuideNamesEachFile` (#506) is in `docs/user/PRIVACY.md`. If #506 merged first, use its list. Else make the list here.
-   - `internal/daemon/detect_test.go`, beside `TestInjectionSetRates` (`:214-232`): the two detector lines of `docs/user/LIMITS.md` equal the counts that the test computes from `internal/daemon/testdata/injection_set.jsonl`.
+   - `internal/daemon/detect_test.go`, beside `TestInjectionSetRates` (`:225-243`): the two detector lines of `docs/user/LIMITS.md` equal the counts that the test computes from `internal/daemon/testdata/injection_set.jsonl`.
 
 8. **The statements that a row of gate step INV-G measures (AM56, AM71).** This issue is in milestone M-B, and INV-G runs after gate step S1. A user document states a fact with its source and has no words "not tested" (AM56). So each statement below names its source in its sentence, and the gate record has the proof. The owner of a correction is a defect issue of the gate, with the label of the row (AM71).
 
@@ -6047,12 +6047,12 @@ Plan D24 and spec 10.1 apply. A document holds no logic, so this issue has no ga
 ## Context
 Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 5 (the tool surface), section 6 (items 1, 2, 3, 5, 9, and 11), section 14, item 7, the error texts of sections 17.4 and 17.5, and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D8, D15, D20, S4, S7 to S10, S15, S16, and E10, and the amendments AM5, AM9, AM10, AM11, and AM57, and the amendments of the store waiver AM68 and AM69. Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), SWP-11, FRE-15, and FRE-28. Epic: #516. Base check: #479. Intake: #483. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
 
-A stranger has no document for the use of the safety features and no list of the tools, the config keys, and the error codes. The texts exist, but for the author. `docs/DEV_SETUP.md` has the parts "Config file" (`:165-183`), "Site permissions" (`:185-229`), "Policy file" (`:231-350`), "Secrets file" (`:352-398`), "Hand over" (`:400-411`), "Stop and Resume" (`:425-445`), and "Faults of the M2.2 tools" (`:447-467`). Each sentence there cites a plan decision or a ruling (for example "(D19)", "(R12)"), which a stranger cannot read. The M2.1 review gave the user document for Stop and Resume to M5, and no use case had the guide before UC24 (research, SWP-11).
+A stranger has no document for the use of the safety features and no list of the tools, the config keys, and the error codes. The texts exist, but for the author. `docs/DEV_SETUP.md` has the parts "Config file" (`:204-226`), "Site permissions" (`:228-276`), "Policy file" (`:278-397`), "Secrets file" (`:399-445`), "Hand over" (`:447-458`), "Stop and Resume" (`:523-545`), and "Faults of the M2.2 and M4 tools" (`:547-571`). Each sentence there cites a plan decision or a ruling (for example "(D19)", "(R12)"), which a stranger cannot read. The M2.1 review gave the user document for Stop and Resume to M5, and no use case had the guide before UC24 (research, SWP-11).
 
 The facts of the reference are in the code:
-- The tools: `toolTable` (`internal/daemon/tools.go:84-193`), with the field `enabled` for a tool that a setting turns on (`:32`, `:89`, `:166`), and `buildTools` (`:199-213`). It has fourteen tools now. M4 adds eight: `form_fill`, `file_upload`, `downloads_list`, `clipboard`, `console_read`, `network_read`, `record_gif`, and `eval_js` (`docs/M4_PROJECT_PLAN.md`, section 2.1).
-- The config keys: the `switch` of `setKey` (`internal/config/config.go:173-199`), five keys now. M4 adds `dev_tools` and `eval_js`. The flags of `lba mcp`: `--profile`, `--quiet-ms`, `--screenshots`, and `--client-name` (`:65-70`), and from M4 `--dev-tools`.
-- The error codes: `errorCodes` (`internal/proto/envelope.go:166-201`) and the schema list `error_code` (`schema/messages.schema.json:46`), 34 codes now. M4 adds `script_off`, `not_recording`, and `clipboard_denied` (`docs/M4_CONTRACT_APPENDIX.md`, section 1). M5 adds `tool_blocked` and `file_access_off` (S15, S16; #480).
+- The tools: `toolTable` (`internal/daemon/tools.go:84-277`), with the field `enabled` for a tool that a setting turns on (`:32`, `:89`, `:188`), and `buildTools` (`:285-299`). It has fourteen tools now. M4 adds eight: `form_fill`, `file_upload`, `downloads_list`, `clipboard`, `console_read`, `network_read`, `record_gif`, and `eval_js` (`docs/M4_PROJECT_PLAN.md`, section 2.1).
+- The config keys: the `switch` of `setKey` (`internal/config/config.go:178-208`), five keys now. M4 adds `dev_tools` and `eval_js`. The flags of `lba mcp`: `--profile`, `--quiet-ms`, `--screenshots`, and `--client-name` (`:67-73`), and from M4 `--dev-tools`.
+- The error codes: `errorCodes` (`internal/proto/envelope.go:172-210`) and the schema list `error_code` (`schema/messages.schema.json:47`), 34 codes now. M4 adds `script_off`, `not_recording`, and `clipboard_denied` (`docs/M4_CONTRACT_APPENDIX.md`, section 1). M5 adds `tool_blocked` and `file_access_off` (S15, S16; #480).
 
 The lists of the shipped build are TBD-1 of the plan: #483 records them after the M4 epic #425 closes. So this issue writes the reference from the merged code, and a test fails when the code and the reference differ.
 
@@ -6085,25 +6085,25 @@ See the epic.
    | Heading | Facts | Source |
    |---|---|---|
    | `# User guide` | LBA works only in its own tab group, and it asks you before it uses a site, before a purchase or a sign-up, and before a download. | spec section 6, items 1 and 2 |
-   | `## What you see while the agent works` | The tab group with the name of the client. The toolbar badge and its states `ON`, `?`, `!`, and `STOP`, in the order STOP, `?`, `!`, ON. The side panel with the client, the calls, the saved sites, and the categories. You can close the side panel: the prompts then open in a small extension window. The debugger bar of Chrome. LBA puts no mark in a web page. | spec section 6, items 7 and 10; `docs/DEV_SETUP.md:193`, `:405`; spec `:375` |
-   | `## Site permissions` | The agent reads or changes a page only on a site that you allow. Which calls ask, and which ask nothing. The four lines of the prompt. The delay of 500 ms before a button takes a press. The four choices and what each does. A closed prompt window counts as "Decline". What a site is: the registered domain, with the rule for `localhost` and for an IP address. A frame of another site asks one more time. | `docs/DEV_SETUP.md:187-213`, with the M4 tools from the same part after M4 issue #424 |
-   | `### Saved sites and categories` | The block "Sites" with "Remove". The block "Categories" with its three lines and their states. A site in a category that is not allowed asks before each action. Only the side panel can allow a category. | `docs/DEV_SETUP.md:215-223` |
-   | `## Other prompts` | The protected action, with what starts it. The download that stays paused. The tab picker of `tab_add`. The upload of a file, with the file path and the size. The read of the clipboard, and the paste key. | `docs/DEV_SETUP.md:225-229`; M4 plan 8.2, Q5 to Q7 |
-   | `## The policy file` | What the file can do and cannot do: it only adds rules. Where your file and the file of an organization are. The daemon reads them at the start of a client session. The form: sections and items. The table of the seven sections, with `## Block tools`. A sample. The file checks and the limits. How to check a rule after an edit, with `browser_status`. | `docs/DEV_SETUP.md:231-350`; S15; E10 |
+   | `## What you see while the agent works` | The tab group with the name of the client. The toolbar badge and its states `ON`, `?`, `!`, and `STOP`, in the order STOP, `?`, `!`, ON. The side panel with the client, the calls, the saved sites, and the categories. You can close the side panel: the prompts then open in a small extension window. The debugger bar of Chrome. LBA puts no mark in a web page. | spec section 6, items 7 and 10; `docs/DEV_SETUP.md:237`, `:452`; spec `:377` |
+   | `## Site permissions` | The agent reads or changes a page only on a site that you allow. Which calls ask, and which ask nothing. The four lines of the prompt. The delay of 500 ms before a button takes a press. The four choices and what each does. A closed prompt window counts as "Decline". What a site is: the registered domain, with the rule for `localhost` and for an IP address. A frame of another site asks one more time. | `docs/DEV_SETUP.md:230-257`, with the M4 tools from the same part after M4 issue #424 |
+   | `### Saved sites and categories` | The block "Sites" with "Remove". The block "Categories" with its three lines and their states. A site in a category that is not allowed asks before each action. Only the side panel can allow a category. | `docs/DEV_SETUP.md:259-267` |
+   | `## Other prompts` | The protected action, with what starts it. The download that stays paused. The tab picker of `tab_add`. The upload of a file, with the file path and the size. The read of the clipboard, and the paste key. | `docs/DEV_SETUP.md:269-276`; M4 plan 8.2, Q5 to Q7 |
+   | `## The policy file` | What the file can do and cannot do: it only adds rules. Where your file and the file of an organization are. The daemon reads them at the start of a client session. The form: sections and items. The table of the seven sections, with `## Block tools`. A sample. The file checks and the limits. How to check a rule after an edit, with `browser_status`. | `docs/DEV_SETUP.md:278-397`; S15; E10 |
    | `### Block a tool` | An item of `## Block tools` is a tool name. The tool leaves the tool list, and a call returns `tool_blocked` with the source `user` or `organization`. `browser_status` cannot be banned. An unknown name counts as a left-out item. `browser_status` shows the count of the tool items of each file, and a tool item is in no other count. The ban counts from the next client session. An older `lba` does not know the section and leaves it out with no error. One limit (AM57): a fix text of the extension can still name a banned tool, for example "Call read_page again.", because the extension does not know the ban. The client then gets `tool_blocked` when it follows that fix. A link to `LIMITS.md`. | S15; E10; D15; AM10; AM57; research, TMS-27; `extension/src/cdp_errors.ts:54`, `:67` |
-   | `## The secrets file` | What `type_secret` does, and that the model never sees the value. Where the file is, and `secrets_file`. A sample. How the reader takes a section and an entry. The heading is a host, with the port for a local page. The modes: 0700 for the folder and 0600 for the file, with the two `chmod` commands. The limits of use: only on the site of the section, two password fills for each site in one browser session, and the `***` in a read after a fill. The two rules: an ASCII host, and a key with "password" only into a password field. | `docs/DEV_SETUP.md:352-398` |
-   | `## Hand over` | When a step goes to you: a CAPTCHA, or a `hand_over` of the agent. LBA has no CAPTCHA solver. The alert and its button "Done". What shows with the side panel closed, and the notification "LBA needs you". How the handover ends. The alert of a page that may hold instructions, and its button "Clear". | `docs/DEV_SETUP.md:400-411` |
-   | `## Stop and Resume` | What Stop ends. The three controls. What shows while the agent is stopped. How to resume. The shortcut, and what to do when it has no key. | `docs/DEV_SETUP.md:425-445` |
+   | `## The secrets file` | What `type_secret` does, and that the model never sees the value. Where the file is, and `secrets_file`. A sample. How the reader takes a section and an entry. The heading is a host, with the port for a local page. The modes: 0700 for the folder and 0600 for the file, with the two `chmod` commands. The limits of use: only on the site of the section, two password fills for each site in one browser session, and the `***` in a read after a fill. The two rules: an ASCII host, and a key with "password" only into a password field. | `docs/DEV_SETUP.md:399-445` |
+   | `## Hand over` | When a step goes to you: a CAPTCHA, or a `hand_over` of the agent. LBA has no CAPTCHA solver. The alert and its button "Done". What shows with the side panel closed, and the notification "LBA needs you". How the handover ends. The alert of a page that may hold instructions, and its button "Clear". | `docs/DEV_SETUP.md:447-458` |
+   | `## Stop and Resume` | What Stop ends. The three controls. What shows while the agent is stopped. How to resume. The shortcut, and what to do when it has no key. | `docs/DEV_SETUP.md:523-545` |
    | `## Page scripts` | The tool `eval_js` runs a script in a page. It needs two words of you: the config key `eval_js = true`, and the switch "Page scripts" in the side panel. The switch turns off at Stop and when Chrome quits. | M4 plan D17 and 8.2, board W; `docs/DEV_SETUP.md`, the part "Page scripts" of M4 issue #424 |
-   | `## The profile of this browser` | With two Chrome profiles, pick a profile and give it a label in the block "This browser". The label is a name. It gives no access and takes none. | `docs/DEV_SETUP.md:134-141`; spec `:702` |
+   | `## The profile of this browser` | With two Chrome profiles, pick a profile and give it a label in the block "This browser". The label is a name. It gives no access and takes none. | `docs/DEV_SETUP.md:150-157`; spec `:719` |
    | `## More` | Links to `REFERENCE.md`, `FAULTS.md`, `LIMITS.md`, and `PRIVACY.md`. | D20 |
 
 2. **The texts that are word for word in `GUIDE.md`.** Each is a text of the extension, so the guide has it in double quotation marks:
-   - The site prompt: "Allow <client> to use <site>?", "Allow <client> to use <frame site> in a frame of <top site>?", "The agent can read this site and act on it in its own tabs. It asks again before a purchase, a sign-up, or a download.", and "A saved answer holds for every client on this computer." (`docs/DEV_SETUP.md:195-198`).
-   - The controls: "Allow once", "Allow for this session", "Always allow", "Decline" (`extension/src/prompt_kinds_view.ts:115-118`); "Allow" (`:173`); "Allow download" (`:193`); "Add tab" (`:220`); "Remove", "Ask again" (`extension/src/sites_view.ts:74`, `:96`); "Done", "Clear" (`extension/src/alert_view.ts:52`); "Stop agent", "Resume agent" (`extension/src/stop.ts:16-17`); "Pick a profile", "Change", "Save" (`extension/src/browser_view.ts:16-19`); and "Turn on", "Turn off" of board W (M4).
-   - The handover texts of `docs/DEV_SETUP.md:406-408` and `:411`, and the Stop texts of `:441` and `:445`.
+   - The site prompt: "Allow <client> to use <site>?", "Allow <client> to use <frame site> in a frame of <top site>?", "The agent can read this site and act on it in its own tabs. It asks again before a purchase, a sign-up, or a download.", and "A saved answer holds for every client on this computer." (`docs/DEV_SETUP.md:239-242`).
+   - The controls: "Allow once", "Allow for this session", "Always allow", "Decline" (`extension/src/prompt_kinds_view.ts:121-124`); "Allow" (`:196`); "Allow download" (`:216`); "Add tab" (`:243`); "Remove", "Ask again" (`extension/src/sites_view.ts:74`, `:96`); "Done", "Clear" (`extension/src/alert_view.ts:52`); "Stop agent", "Resume agent" (`extension/src/stop.ts:17-18`); "Pick a profile", "Change", "Save" (`extension/src/browser_view.ts:16-19`); and "Turn on", "Turn off" of board W (M4).
+   - The handover texts of `docs/DEV_SETUP.md:453-455` and `:458`, and the Stop texts of `:541` and `:545`.
    - The upload and clipboard prompts of M4 plan 8.2: "<client> wants to upload <file name> to <site>.", "The file leaves this computer.", "<client> wants to read the clipboard on <site>.", and "The clipboard can hold data from outside the browser."
-   - The two `chmod` commands of `docs/DEV_SETUP.md:383-384`, and the policy sample of `:255-269` with one more section:
+   - The two `chmod` commands of `docs/DEV_SETUP.md:430-431`, and the policy sample of `:302-316` with one more section:
      ```markdown
      ## Block tools
      - eval_js
@@ -6115,14 +6115,14 @@ See the epic.
    |---|---|---|
    | `# Reference` | The release version, and the protocol version. | `VERSION`; S1 |
    | `## Commands` | One heading `` ### `lba <mode>` `` for each mode: `mcp`, `register`, `unregister`, `version`, `doctor`, `uninstall`, and `host`. For each: what it does, its flags, what it prints, and its exit codes. `lba host` is the mode that Chrome starts, and a person never runs it. A wrong first word prints one line for each mode and exits 2. | S7 to S10; `cmd/lba/main.go:36-58` |
-   | `### Flags of lba mcp` | A table. The first cell of each row is the flag in a code span. | `internal/config/config.go:65-70`; M4 for `--dev-tools` |
-   | `## Tools` | One heading `` ### `<tool>` `` for each tool of the tool table. For each: what it does, a table of its fields (the name in a code span, the kind, the limits, required or not), when the tool is in the tool list, if it asks for the site, and the codes that only this tool returns. | `internal/daemon/tools.go:84-193`; `docs/DEV_SETUP.md:143`, `:189-191`; M4 plan D12 |
-   | `## Config file` | Where the file is, and the line form. A table. The first cell of each row is the key in a code span. Then the flag, the default, and the meaning. The order: the argument of a call, then the flag, then the file, then the default. | `docs/DEV_SETUP.md:167-183`; `internal/config/config.go:173-199` |
+   | `### Flags of lba mcp` | A table. The first cell of each row is the flag in a code span. | `internal/config/config.go:67-73`; M4 for `--dev-tools` |
+   | `## Tools` | One heading `` ### `<tool>` `` for each tool of the tool table. For each: what it does, a table of its fields (the name in a code span, the kind, the limits, required or not), when the tool is in the tool list, if it asks for the site, and the codes that only this tool returns. | `internal/daemon/tools.go:84-277`; `docs/DEV_SETUP.md:161`, `:232-235`; M4 plan D12 |
+   | `## Config file` | Where the file is, and the line form. A table. The first cell of each row is the key in a code span. Then the flag, the default, and the meaning. The order: the argument of a call, then the flag, then the file, then the default. | `docs/DEV_SETUP.md:206-226`; `internal/config/config.go:178-208` |
    | `## Environment variables` | `LBA_HOME`: an absolute path that moves the config folder, and only that folder. `LBA_INSTALL_BASE`: the base address of the assets for `install.sh`. | `internal/paths/paths.go:72-83`; AM5 |
-   | `## Files` | The path of each file of LBA, in one table, with a link to `PRIVACY.md` for the content. | `internal/paths/paths.go:57-123` |
-   | `## The result of a call` | Each success starts with a header: the browser, the tab, the address, and the title. Each text that a page controls is in a `page` block with `untrusted: true`. A failure has `code`, `message`, `fix`, and `source` (`builtin`, `user`, or `organization`). After 3 identical failed calls, the next one returns `repeated_failure`. | spec section 3, R1, R2, R5, R6; spec 17.1, Failure form; `internal/daemon/result.go:58-60`; `internal/daemon/loop.go:292-297` |
-   | `## The keys of browser_status` | Each key of the `browser` block and of the `result` block, with `lba_version`, `host_version`, `extension_version`, `protocol_version`, `permissions`, the policy status keys, the four count keys of the rules, and the two count keys of the tool items, `user_policy_tools` and `organization_policy_tools` (AM10). | S4; S15; `internal/daemon/tool_status.go:27-39`; `docs/DEV_SETUP.md:129` |
-   | `## Error codes` | One heading `` ### `<code>` `` for each code of the build. For each: the message, the fix, the source, and for a code that needs the person a line "What you do:". A code with several texts has each text. | spec 17.4, Error codes (`:1551-1567`); spec 17.5 and 17.6; `docs/DEV_SETUP.md:447-467` |
+   | `## Files` | The path of each file of LBA, in one table, with a link to `PRIVACY.md` for the content. | `internal/paths/paths.go:57-139` |
+   | `## The result of a call` | Each success starts with a header: the browser, the tab, the address, and the title. Each text that a page controls is in a `page` block with `untrusted: true`. A failure has `code`, `message`, `fix`, and `source` (`builtin`, `user`, or `organization`). After 3 identical failed calls, the next one returns `repeated_failure`. | spec section 3, R1, R2, R5, R6; spec 17.1, Failure form; `internal/daemon/result.go:60-62`; `internal/daemon/loop.go:292-297` |
+   | `## The keys of browser_status` | Each key of the `browser` block and of the `result` block, with `lba_version`, `host_version`, `extension_version`, `protocol_version`, `permissions`, the policy status keys, the four count keys of the rules, and the two count keys of the tool items, `user_policy_tools` and `organization_policy_tools` (AM10). | S4; S15; `internal/daemon/tool_status.go:27-39`; `docs/DEV_SETUP.md:145` |
+   | `## Error codes` | One heading `` ### `<code>` `` for each code of the build. For each: the message, the fix, the source, and for a code that needs the person a line "What you do:". A code with several texts has each text. | spec 17.4, Error codes (`:1575-1591`); spec 17.5 and 17.6; `docs/DEV_SETUP.md:547-571` |
    | `## The audit codes` | The audit log also has the codes `ok` and `protocol_error`, which no client gets. | `internal/audit/audit.go:26-27` |
 
 4. **The texts that are word for word in `REFERENCE.md`.** The message and the fix of each error code are the texts of the merged code. The issue copies them from the code, not from this body. The M5 texts are in the plan: `tool_blocked` (S15: "the tool <name> is blocked", "Ask the user. A policy blocks this tool."), `file_access_off` (S16 and AM11: the message "the LBA extension has no access to file URLs", and the fix "Ask the user to turn on \"Allow access to file URLs\" for the LBA extension on the Extensions page of Chrome."), `extension_missing` (S6), and `protocol_mismatch` (S5, AM9, and AM68: the message form with the fixed order of the sides, and the four fixes). The M4 texts are in `docs/M4_PROJECT_PLAN.md`, section 7.1: `path_blocked`, `script_off`, `not_recording`, and `clipboard_denied`. The four lines of `lba version` are in S8, and the line form of `lba doctor` is in S9.
@@ -6175,12 +6175,12 @@ Plan D24 and spec 10.1 apply. A document holds no logic, so this issue has no ga
 ## B5. Title: `P15-lba-m5: The threat model: docs/user/SECURITY.md and the three spec texts`
 
 ## Context
-Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 14, item 5 (`:503`), section 6 (items 3, 7.4, and 12), section 7, section 17.1 (Browser choice at `:687-690`, Bind at `:701-702`), and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D15, D19, D25, S15, AM6, AM23, AM27, AM37, AM54, and AM55, the amendments of the store waiver AM65, AM66, AM68, and AM70, and gate step PUB (section 10.3). Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), TMS-1 to TMS-32 and the gaps TMS-G1 to TMS-G11. Epic: #516. Base check: #479. Investigation: #482. Intake: #483. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
+Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 14, item 5 (`:508`), section 6 (items 3, 7.4, and 12), section 7, section 17.1 (Browser choice at `:704-707`, Bind at `:718-719`), and section 17.6, the M5 contract (#480). Plan: [`docs/M5_PROJECT_PLAN.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_PROJECT_PLAN.md), D15, D19, D25, S15, AM6, AM23, AM27, AM37, AM54, and AM55, the amendments of the store waiver AM65, AM66, AM68, and AM70, and gate step PUB (section 10.3). Research: [`docs/M5_RESEARCH_NOTES.md`](https://github.com/cleotev/browser_agent/blob/m5/docs/M5_RESEARCH_NOTES.md), TMS-1 to TMS-32 and the gaps TMS-G1 to TMS-G11. Epic: #516. Base check: #479. Investigation: #482. Intake: #483. Work from the branch that `project-orc` gives (base `m5`, plan D23). M5 has no feature switch.
 
 Spec 14, item 5, asks for a security review before the release: a threat model for a hostile web page, a hostile local program, and a hostile MCP client, with a review of the socket rules and of the defense against hostile page text. No such document exists. The research read the code for each attacker (TMS-1 to TMS-32) and left eleven open points (TMS-G1 to TMS-G11). Three facts carry the most weight:
 - A same-user program can speak to a daemon socket as a host, because the daemon takes each peer with the same user id as a host link (`internal/daemon/socket.go:70-88`), and `lba` enters host mode for each first argument that starts with `chrome-extension://` (`cmd/lba/main.go:39-41`). The research has this from a read of the code, not from a run (TMS-8, TMS-G7).
 - The extension trusts what speaks on the native port. A program that reaches the port with its own host, through a changed registration file, skips each protection that only the daemon has: the argument checks, the loop breaker, the audit log, the detector, and the rule that only the daemon adds a secret (TMS-9).
-- The spec disagrees with itself in three places (TMS-31): `:503` calls the prompts "the defense that remains" against a same-user program and says in the same item that this program can "talk to the browser through its own extension"; `:702` still gives "M1 has no site permissions" as the reason that a bind decline stops no tool; and `:702` ("only a name map") with `:690` ("paired or not") shows that the pairing is no access control, which no document says in plain words.
+- The spec disagrees with itself in three places (TMS-31): `:508` calls the prompts "the defense that remains" against a same-user program and says in the same item that this program can "talk to the browser through its own extension"; `:719` still gives "M1 has no site permissions" as the reason that a bind decline stops no tool; and `:719` ("only a name map") with `:707` ("paired or not") shows that the pairing is no access control, which no document says in plain words.
 
 The investigation of #482 runs the two same-user paths and the storage-file question (TMS-G1) on a scratch Chrome (D19, D25). #494 closes the one path that a small change closes: `lba host` refuses a first argument that is not the allowed origin (AM6). This issue writes the document from the research and from those records, and it settles the three spec texts.
 
@@ -6220,20 +6220,20 @@ See the epic.
 
    | Heading | Facts | Source |
    |---|---|---|
-   | `# Security: the threat model of LBA` | The release version and the date of the review. The document is the security review of the first public release. | spec `:503`; D19 |
+   | `# Security: the threat model of LBA` | The release version and the date of the review. The document is the security review of the first public release. | spec `:508`; D19 |
    | `## What LBA protects` | Four assets: your signed-in sessions in Chrome, your secrets file, the content of your pages, and your word before a site is used, before a purchase or a sign-up, and before a download. | spec section 6, items 1, 2, and 5 |
-   | `## The parts and the links` | The five parts and the four links, in one text diagram: the MCP client, the daemon `lba mcp`, the host `lba host`, the extension, and the agent tabs. Which checks run in the daemon: the argument check, the loop breaker, the audit log, the detector, the read of the secrets file, the tool list, and the tool ban. Which run in the extension: the tab owner check, Stop, the handover state, the block lists, the site prompt, the protected prompts, and the site check and the mask of a secret. | `CLAUDE.md`, "Architecture"; `extension/src/checks/pipeline.ts:54`; research, TMS-9 |
+   | `## The parts and the links` | The five parts and the four links, in one text diagram: the MCP client, the daemon `lba mcp`, the host `lba host`, the extension, and the agent tabs. Which checks run in the daemon: the argument check, the loop breaker, the audit log, the detector, the read of the secrets file, the tool list, and the tool ban. Which run in the extension: the tab owner check, Stop, the handover state, the block lists, the site prompt, the protected prompts, and the site check and the mask of a secret. | `CLAUDE.md`, "Architecture"; `extension/src/checks/pipeline.ts:56`; research, TMS-9 |
    | `## Attacker 1: a hostile web page` | What the attacker controls: each text, each name, the title, and the address of a page that the agent reads. The claims W1 to W5 of step 2, as a table with the columns "Claim", "Enforced in", and "Tested by". | research, TMS-1 to TMS-5 |
    | `### Limits against a hostile page` | The list of research TMS-6, each with a link to its heading in `LIMITS.md`: the pattern misses, the renamed button, the page with no signal, the hidden node that the tree does not show as hidden, the detector rates, the residual risk, and the traces that a site still sees. | research, TMS-6; #507 |
-   | `## Attacker 2: a hostile program on this computer` | Two cases with two answers. | spec `:198-199`, `:503` |
+   | `## Attacker 2: a hostile program on this computer` | Two cases with two answers. | spec `:199-200`, `:508` |
    | `### A program of another user` | The claims L1 and L2 of step 2. | research, TMS-7, TMS-10 |
-   | `### A program that runs as you` | LBA cannot stop it. What it can do, each with its record: read the secrets file, the pairing file, and the audit log; start its own `lba mcp` with any client name; speak to a daemon socket as a host; reach the extension through its own host with a changed registration file; change the storage files of the extension; change the files of the extension in the folder of the copy from the release zip, which Chrome loads from that folder at each start (from general knowledge of Chrome; plan AM65 makes this folder the one route); and move the config folder of a client with `LBA_HOME`. What a fake host gets and what it skips. What #494 closes and what it does not close: the mode word `host` still starts the host with no origin check, so a same-user program can pass the check (AM23). What still limits such a program when it works through the real program and the real extension: only the prompts that you answer. | spec `:503`; research, TMS-8 to TMS-11, TMS-13, TMS-20, TMS-G1, TMS-G2, TMS-G7; the records of the rows K9, K10, and K13 of #482; #494; AM23 |
+   | `### A program that runs as you` | LBA cannot stop it. What it can do, each with its record: read the secrets file, the pairing file, and the audit log; start its own `lba mcp` with any client name; speak to a daemon socket as a host; reach the extension through its own host with a changed registration file; change the storage files of the extension; change the files of the extension in the folder of the copy from the release zip, which Chrome loads from that folder at each start (from general knowledge of Chrome; plan AM65 makes this folder the one route); and move the config folder of a client with `LBA_HOME`. What a fake host gets and what it skips. What #494 closes and what it does not close: the mode word `host` still starts the host with no origin check, so a same-user program can pass the check (AM23). What still limits such a program when it works through the real program and the real extension: only the prompts that you answer. | spec `:508`; research, TMS-8 to TMS-11, TMS-13, TMS-20, TMS-G1, TMS-G2, TMS-G7; the records of the rows K9, K10, and K13 of #482; #494; AM23 |
    | `## Attacker 3: a hostile MCP client` | What the attacker controls: each tool call and its arguments, its own name, and its own entry (the flags and the environment of `lba mcp`). The claims C1 to C4 of step 2. A client with a shell tool is also attacker 2. | research, TMS-14, TMS-15 |
    | `### Limits against a hostile client` | The client entry sets `--screenshots`, `--profile`, `--client-name`, and `LBA_HOME`, so `screenshots` off and `launch = false` are choices of the entry and not protections. A saved site answer serves each client. The limits of the secret path. The audit log is a plain file with no guard. The block lists of one client bind each live client. | research, TMS-14, TMS-16 to TMS-19 |
    | `## The release and the update` | The release build has no test hook, and gate step REL checks it. The SHA-256 check of `install.sh` finds a damaged download, and it does not prove the origin, because the checksum comes from the same release. The program has no Apple signature. The registration file is a file of yours with the mode 0644, and it limits which extension can start the program, not which program the extension gets. Chrome does not update a copy of the extension from the release zip. An update is a step of the person, a new folder and a reload, and the reload ends the session state (a link to `LIMITS.md`). The extension ID comes from a public key, and the registration accepts each extension with that ID. | research, TMS-12, TMS-20, TMS-23, TMS-24; AM66; AM68; AM70; S13 |
    | `## The organization policy` | The organization file binds only a real `lba`: the lists and the tool ban reach the extension only through the hello of the daemon, and the extension holds no organization rule of its own. A person who runs another program gets no ban. So the ban is a control for a cooperative install. A managed preference of Chrome is not in this release. | D15; D28; research, TMS-26 to TMS-28 |
    | `## The tools for files, the clipboard, and developers` | `eval_js` needs a config key and the switch "Page scripts", which an extension update also turns off. `file_upload` has the path check of the daemon and a prompt for each file, with the limits of a hard link and of a change between the check and the read. `network_read` masks the value of `Authorization` and of the cookie headers. A read of the clipboard and the paste key ask each time. | research, TMS-32; M4 plan D17, D20, D22, D25, D32, D34 |
-   | `## Pairing is not access control` | The pairing gives a profile a name. An unpaired browser runs each tool. A decline of the pairing stops no tool. The site permission is the access control. | spec `:690`, `:702`; research, TMS-31 |
+   | `## Pairing is not access control` | The pairing gives a profile a name. An unpaired browser runs each tool. A decline of the pairing stops no tool. The site permission is the access control. | spec `:707`, `:719`; research, TMS-31 |
    | `## Open questions` | One table row for each of TMS-G1 to TMS-G11: the question, the result, and its record, or the words "not established" with the reason. | step 4 |
    | `## Review record` | One table row for each finding: an ID, the finding in one sentence, the attacker, and the status. | step 5 |
    | `## Report a security problem` | Use the private vulnerability report of GitHub: the tab "Security" of the repository, then "Report a vulnerability". The repository is the public repository `cleotev/browser_agent` (AM37). Do not open a public issue for a security problem. Put no secret, no password, and no private address in a report. Then the three statements of AM54. (1) A fix goes only into the newest release, and an older release gets no fix. (2) LBA promises no answer time. (3) How a fix reaches users: a new release, whose entry in `CHANGELOG.md` has the mark of a security release; the copy of the extension from the release zip gets the new zip by the part "Upgrade" of the README; and the person runs the install command again for `lba`. LBA never looks for a new version, so the part names the releases of the repository as the place to watch. | AM27; AM37; AM54; gate step PUB |
@@ -6242,18 +6242,18 @@ See the epic.
 
    | ID | Claim | Enforced in | Tested by | Research |
    |---|---|---|---|---|
-   | W1 | The extension leaves no mark that a page can find: no content script, no host permission, no `web_accessible_resources`, no `externally_connectable`. | `extension/manifest.json:11` | `extension/test/manifest.test.ts:8`, `:15-28`, `:84-92`; T17 | TMS-1 |
-   | W2 | Each check that limits what page text can cause runs in the extension, in one order: owner, stop, state, dialog, block, site, protected. | `extension/src/checks/pipeline.ts:54`, `:62-64`, `:74-81`; `extension/src/checks/site.ts:22` | the rows of `test/acceptance/m22/rows/cc1.json` to `cc9.json` | TMS-2 |
-   | W3 | Each text that a page controls is data: it is in a `page` block with `untrusted: true`, the `instructions` text of the server is fixed, and only the daemon sets the mode "ask each action", which no control message can turn off. | `internal/daemon/result.go:52-60`; `internal/daemon/mcp.go:9-10`, `:26-27`; `extension/src/tab_mode.ts:46-49` | `TestInjectionSetRates` (`internal/daemon/detect_test.go:214`); the T24 rows of the M2.2 table | TMS-3 |
-   | W4 | A secret goes only to a field on its site, and the model never gets the value. | `internal/secrets/secrets.go:80-93`; `internal/daemon/tool_secret.go:79-112` | `internal/daemon/tool_secret_lbatest_test.go`; `test/acceptance/m22/rows/cc5.json`, the rows `CC5-login`, `CC5-mask`, `CC5-other-host`, and `CC5-frame` | TMS-4 |
+   | W1 | The extension leaves no mark that a page can find: no content script, no host permission, no `web_accessible_resources`, no `externally_connectable`. | `extension/manifest.json:11` | `extension/test/manifest.test.ts:8`, `:17-32`, `:88-96`; T17 | TMS-1 |
+   | W2 | Each check that limits what page text can cause runs in the extension, in one order: owner, stop, state, dialog, block, site, protected. | `extension/src/checks/pipeline.ts:56`, `:66-68`, `:79-91`; `extension/src/checks/site.ts:27` | the rows of `test/acceptance/m22/rows/cc1.json` to `cc9.json` | TMS-2 |
+   | W3 | Each text that a page controls is data: it is in a `page` block with `untrusted: true`, the `instructions` text of the server is fixed, and only the daemon sets the mode "ask each action", which no control message can turn off. | `internal/daemon/result.go:52-62`; `internal/daemon/mcp.go:9-10`, `:26-27`; `extension/src/tab_mode.ts:46-49` | `TestInjectionSetRates` (`internal/daemon/detect_test.go:225`); the T24 rows of the M2.2 table | TMS-3 |
+   | W4 | A secret goes only to a field on its site, and the model never gets the value. | `internal/secrets/secrets.go:80-93`; `internal/daemon/tool_secret.go:79-108` | `internal/daemon/tool_secret_lbatest_test.go`; `test/acceptance/m22/rows/cc5.json`, the rows `CC5-login`, `CC5-mask`, `CC5-other-host`, and `CC5-frame` | TMS-4 |
    | W5 | The pages of the extension write each page text and each client text as text, with no HTML sink, and the extension has no network call. | `extension/src/view_parts.ts:4`, `:14-15` | `extension/test/pages.test.ts:55-62`; the extension test of #493 | TMS-5 |
    | L1 | Another user cannot open a socket of LBA or read its state: the two folders must be real folders of this user with the mode 0700, the socket has the mode 0600, and the daemon closes a peer with another user id. | `internal/paths/dir.go:23-42`; `internal/daemon/socket.go:40-66`, `:70-88`; `internal/peer/peer.go:22-44`; `internal/host/relay.go:49-52` | `internal/peer/peer_test.go:44-96`; `internal/paths/dir_test.go:49-132`; `internal/daemon/socket_lbatest_test.go` | TMS-7 |
    | L2 | LBA does not read a secrets file or a policy file that another user can change: the owner and the mode checks. The organization file needs root as the owner. | `internal/safefile/safefile.go:35-69`; `internal/secrets/secrets.go:30-32`; `internal/policy/file.go:13-40` | the tests of `internal/safefile`, `internal/secrets`, and `internal/policy` | TMS-10 |
    | L3 | `lba` starts the host from an origin argument only when the argument is the allowed origin. The mode word `host` is outside this claim, and it is a recorded limit. | #494 | the test of #494 | TMS-8; AM6; AM23 |
-   | C1 | A call with a wrong argument stops in the daemon with `bad_args`, before any message to the browser. A `secret` that a client sends is an unknown field. | `internal/daemon/args.go`; `internal/daemon/tool_secret.go:79-112` | `TestAuditSecretFromClient` (`internal/daemon/audit_lbatest_test.go:481`) | TMS-15 |
-   | C2 | A client reaches only the tabs of its own group: a tab of another client or of the person gives `unknown_tab`, which names no other tab. | `extension/src/checks/pipeline.ts:74-77` | `test/acceptance/m22/rows/cc8.json`, the rows `CC8-pick` and `CC8-decline` | TMS-15 |
+   | C1 | A call with a wrong argument stops in the daemon with `bad_args`, before any message to the browser. A `secret` that a client sends is an unknown field. | `internal/daemon/args.go`; `internal/daemon/tool_secret.go:79-108` | `TestAuditSecretFromClient` (`internal/daemon/audit_lbatest_test.go:481`) | TMS-15 |
+   | C2 | A client reaches only the tabs of its own group: a tab of another client or of the person gives `unknown_tab`, which names no other tab. | `extension/src/checks/pipeline.ts:79-82` | `test/acceptance/m22/rows/cc8.json`, the rows `CC8-pick` and `CC8-decline` | TMS-15 |
    | C3 | The environment of a client cannot move Chrome or the state folders in a release build: `browser_launch` gives Chrome one flag and a fixed environment, and the home folder comes from the user record. | `internal/launch/start.go:22-40`, `:58`; `internal/paths/paths.go:42-54` | `internal/launch/start_test.go`; gate step REL (no `lbatest` tag) | TMS-12, TMS-13 |
-   | C4 | After 3 identical failed calls the daemon refuses the next one, a decline counts as a failure, and Stop ends each call of each client. | `internal/daemon/loop.go:292-297`; `extension/src/checks/pipeline.ts:79-81` | the loop tests of `internal/daemon/loop_test.go`; T18 | TMS-15 |
+   | C4 | After 3 identical failed calls the daemon refuses the next one, a decline counts as a failure, and Stop ends each call of each client. | `internal/daemon/loop.go:292-297`; `extension/src/checks/pipeline.ts:87-91` | the loop tests of `internal/daemon/loop_test.go`; T18 | TMS-15 |
 
 3. **The review of the parts that the research did not read (TMS-G9, TMS-G11).** The issue reads `extension/src/downloads.ts`, `extension/src/prompt_router.ts`, `extension/src/grants.ts`, and `extension/src/checks/protected.ts` against spec 17.4 (Site permission, Protected actions, Downloads, and Hand over), and the orphan code of `extension/src/group.ts` (`:330`, `:405-408`). For each file it writes one row in the review record: "read, no finding", or the finding. The question of TMS-G11 has its own row: can a new socket file with the number of a gone client take the tab group of that client.
 
@@ -6281,9 +6281,9 @@ See the epic.
    The rows that the research gives now, each with the status `limit` unless a record of #482 shows a small fix: the fake host on a daemon socket (TMS-8, the part that #494 does not close); the mode word `host`, which starts the host with no origin check (AM23); the changed registration file (TMS-9, TMS-20); the client name as a label (TMS-11); the config file with no owner check and `LBA_HOME` (TMS-10, TMS-14, TMS-19); the saved site answer for each client (TMS-16); the limits of the secret path (TMS-17); the audit log with no guard (TMS-18); the session state that an extension update ends (TMS-23); and the strength of the organization ban (TMS-28).
 
 6. **The three spec texts (TMS-31).** The repository rule holds: keep the first text, and add a dated decision beside it. `<date>` is the date of the merge.
-   - `BROWSER_AGENT_SPEC.md:503`, after the sentence "The site permissions and the protected-action prompts are the defense that remains against that program.": "Decision of `<date>` (M5 threat model, `docs/user/SECURITY.md`): this sentence holds only for a program that works through the real `lba` and the real extension. A same-user program that reaches the browser in another way meets no prompt of LBA: its own extension, a shell or file tool of a client (section 6, item 3), a host of its own behind a changed registration file, or a host link to a daemon socket. `<one sentence with the result of the same-user rows and of the storage row of #482>`. `lba host` refuses an origin that is not the allowed origin (#494)."
-   - `BROWSER_AGENT_SPEC.md:702` (17.1, Bind, item 1), after "Decline does not stop tools, because M1 has no site permissions, and the prompt text says what it records.": "Decision of `<date>` (M5 threat model): the reason of M1 is gone, and the rule stays. From M2.2 the site permission of the extension decides each page call (section 17.4, Site permission). A bind is a name for a profile and gives no access, so a decline of the bind still stops no tool."
-   - `BROWSER_AGENT_SPEC.md:690` (17.1, Browser choice, rule 3), after "One connected browser with no choice: use it, paired or not.": "Decision of `<date>` (M5 threat model): the pairing is no access control. An unpaired browser runs each tool, and the site permission is the access control. No user document presents the pairing as a protection (`docs/user/SECURITY.md`, 'Pairing is not access control')."
+   - `BROWSER_AGENT_SPEC.md:508`, after the sentence "The site permissions and the protected-action prompts are the defense that remains against that program.": "Decision of `<date>` (M5 threat model, `docs/user/SECURITY.md`): this sentence holds only for a program that works through the real `lba` and the real extension. A same-user program that reaches the browser in another way meets no prompt of LBA: its own extension, a shell or file tool of a client (section 6, item 3), a host of its own behind a changed registration file, or a host link to a daemon socket. `<one sentence with the result of the same-user rows and of the storage row of #482>`. `lba host` refuses an origin that is not the allowed origin (#494)."
+   - `BROWSER_AGENT_SPEC.md:719` (17.1, Bind, item 1), after "Decline does not stop tools, because M1 has no site permissions, and the prompt text says what it records.": "Decision of `<date>` (M5 threat model): the reason of M1 is gone, and the rule stays. From M2.2 the site permission of the extension decides each page call (section 17.4, Site permission). A bind is a name for a profile and gives no access, so a decline of the bind still stops no tool."
+   - `BROWSER_AGENT_SPEC.md:707` (17.1, Browser choice, rule 3), after "One connected browser with no choice: use it, paired or not.": "Decision of `<date>` (M5 threat model): the pairing is no access control. An unpaired browser runs each tool, and the site permission is the access control. No user document presents the pairing as a protection (`docs/user/SECURITY.md`, 'Pairing is not access control')."
 
 7. **The root `SECURITY.md` (new).** A short file, so that GitHub shows it as the security policy of the repository. It has three parts: how to report (the same text as the part "Report a security problem" of step 1, with the private vulnerability report of GitHub and with the three statements of AM54 on a fix), a link to `docs/user/SECURITY.md` for the threat model, and a link to `docs/user/LIMITS.md` for the limits. It holds no claim of its own on the product. The report channel is the private vulnerability report of the new public repository `cleotev/browser_agent` (AM37). The person turns it on at gate step PUB, when that repository is made, and the part "PUB" of `docs/RELEASE.md` of #484 has that step (plan 10.3). The present repository gets the name `cleotev/browser_agent-dev` and stays private, so it is no report channel. The file is a part of each release commit and of each document commit of the public `main` (`make public-tree DOCS_ONLY=1` copies it; AM48). So it names no private path of `release/private.txt` and no issue of the private repository.
 
@@ -6321,7 +6321,7 @@ Proves: UC16
 - [ ] The root `SECURITY.md` and the part "Report a security problem" of `docs/user/SECURITY.md` each have the three statements of AM54: a fix goes only into the newest release, no answer time is promised, and how a fix reaches users (a new release with its changelog entry, the new zip of the extension by the part "Upgrade" of the README, and the install command again for `lba`).
 - [ ] The two files name the repository of the report only as `cleotev/browser_agent`, and they cite no private path (AM37): `rg -n 'browser_agent-dev|_PROJECT_PLAN|_ISSUE_DRAFTS|_RESEARCH_NOTES|_REVIEW_NOTES|_CONTRACT_APPENDIX|research/|prototypes/|SPEC_SUMMARY' SECURITY.md docs/user/SECURITY.md` returns no match.
 - [ ] The two files hold no issue number, because the issues are in the private repository (AM62): `rg -n '#[0-9]+' SECURITY.md docs/user/SECURITY.md` returns no match.
-- [ ] Spec `:503`, `:702`, and `:690` each have the dated decision of step 6 after the first text, and `git diff m5 -- BROWSER_AGENT_SPEC.md` removes no line.
+- [ ] Spec `:508`, `:719`, and `:707` each have the dated decision of step 6 after the first text, and `git diff m5 -- BROWSER_AGENT_SPEC.md` removes no line.
 - [ ] `rg -n -i 'pairing' README.md docs/user` shows no sentence that presents the pairing as a protection. The pull request lists the matches.
 - [ ] `TestSecurityCitesRealTestsAndRows` passes. It fails when the document cites a test name that does not exist: the pull request shows that failed run.
 - [ ] `SECURITY.md` links `LIMITS.md` for each limit of a user and copies no part of it.
@@ -6534,13 +6534,13 @@ The hops (plan 7.3, as plan AM73 states them: the quick start -> `install.sh` ->
 The public repository is the new repository `cleotev/browser_agent`, which gets one commit for each release (plan AM37). The present repository becomes `cleotev/browser_agent-dev` and stays private. The stranger test reads only the public one.
 
 What exists today (`main` at 1306f02, with M3; #479 and #483 correct the lines after the merge of M4):
-- The gate harness proves only a build with the tag `lbatest`, on a scratch Chrome that a flagged setup run prepared (`test/gate/README.md:63`, `:755-768`; research, STE-1). A stranger has a release `lba` and the extension of the release zip.
+- The gate harness proves only a build with the tag `lbatest`, on a scratch Chrome that a flagged setup run prepared (`test/gate/README.md:67`, `:792-805`; research, STE-1). A stranger has a release `lba` and the extension of the release zip.
 - A macOS guest (tart 2.42.0, macOS 26.6.2) is on this computer and ran LBA gates with no person. Its image has SIP off and the grants that `uidrive` needs, so `uidrive check` passes through `tart exec` (research, STE-3 to STE-6). A clone of the cached image costs no download (STE-10). Apple allows two macOS guests at a time on one Mac, and one runs now (STE-8).
 - The guest that runs now is not clean: it has a used Chrome profile, Go, node, Claude Code, and the repository of the author as a share (STE-21).
-- `uidrive click-on` gives trusted events on a button of a web page, and `uidrive press` works on a control of the own window of Chrome (`test/gate/README.md:337-345`, `:405-441`; STE-15). A forced install by policy is no stand-in, and it hides the debugger bar (STE-12).
+- `uidrive click-on` gives trusted events on a button of a web page, and `uidrive press` works on a control of the own window of Chrome (`test/gate/README.md:343-351`, `:417-453`; STE-15). A forced install by policy is no stand-in, and it hides the debugger bar (STE-12).
 - The T8 tools are on `main` since the merge of M3 (plan 4.1): the task file `test/acceptance/m3/tasks/t8.json` (five tasks, each with one prompt and with checks on the report of the page server), the pages `test/pages/m3/t8/`, the page server `test/server`, and the Claude Code line of `test/acceptance/m3/clients/claude/client.json` (STE-18). #483 closes TBD-3 for them.
 - The M3 runner `clientrun` cannot run the T8 tasks in the guest. It has the tag `lbatest`, it starts a scratch Chrome, and it gives the client an entry of its own with `LBA_TEST_ROOT` (`test/gate/clientrun/main.go:1-8`, `test/acceptance/m3/clients/claude/mcp.json`). It would replace two hops of this chain: the release program and the client entry of the quick start. The mode for a real profile of #368 is not on `project/13` (STE-19). Plan AM26 rules: the stranger test does not use `clientrun`.
-- A check of `t8.json` has the form of a `report` check of `gaterun` (`what`, `match`, `count`), and `gaterun` reads the server log of a run with no Chrome from `$LBA_GATE_OUT/server.log` (`test/gate/gaterun/engine.go:251`; `test/README.md:1000`, `:1090`).
+- A check of `t8.json` has the form of a `report` check of `gaterun` (`what`, `match`, `count`), and `gaterun` reads the server log of a run with no Chrome from `$LBA_GATE_OUT/server.log` (`test/gate/gaterun/engine.go:255`; `test/README.md:1233`, `:1342`).
 - The repository has no user document (research, FRE-13). `README.md` is the work of #505, and the uninstall guide is the work of #506.
 
 Goal: A gate subagent can run the stranger test in a new tart guest from this recipe and the public documents only, a T8 run passes or fails by the report of the page server, and a second subagent can decide from the record if a step came from outside the documents.
@@ -6671,7 +6671,7 @@ Harness: the written recipe `test/acceptance/m5/STRANGER.md`, with the guest hel
    - The zip of gate step S1. "Load unpacked" uses `lba-extension-<V>.zip` of the release. Its manifest keeps `key`, so the unpacked copy has the extension ID `agmbedgicndepfbaimjnlidgbflgijio` and the registration file of the install command accepts it (plan AM7, AM66).
    - The pid of Chrome: `$G /usr/bin/pgrep -x "Google Chrome"`. Each `uidrive` call names that pid.
    - An address: `"$S/uidrive" activate <pid>`, `key <pid> cmd+l`, `type <pid> <address>`, `key <pid> return`.
-   - A button of a web page (for example a button of an LBA prompt): `"$S/uidrive" list <pid> --role AXButton --name "<text>"`, and then `click-on` with the same select (`test/gate/README.md:337-345`).
+   - A button of a web page (for example a button of an LBA prompt): `"$S/uidrive" list <pid> --role AXButton --name "<text>"`, and then `click-on` with the same select (`test/gate/README.md:343-351`).
    - A control of the own window of Chrome (for example a toolbar button): `"$S/uidrive" press <pid> --role AXButton --name "<text>"`.
    - A file panel (S1, "load unpacked"): `key <pid> cmd+shift+g`, `type <pid> <folder>`, and `key <pid> return` two times.
    - An image before and after each click: `"$S/uidrive" shot <pid> "$O/img/<nn>-<name>.png"`.
@@ -6699,7 +6699,7 @@ Harness: the written recipe `test/acceptance/m5/STRANGER.md`, with the guest hel
      --table test/acceptance/m5/stranger --step g1 --bin test/gate/bin --record "$STEP-t8.md" --evidence "$STEP-t8"
    ```
 
-   The runner prints `PASS` or `FAIL` for each of the ten rows, and it exits 1 when a row fails. The bar of T8 is the bar of the spec, 90 percent (plan AM26): T8 passes when at least 9 of the ten rows have `PASS` and each of the five tasks has `PASS` for one run or more. So one failed run still passes T8, and a task with two failed runs does not. The subagent reads the ten lines of the record for this, and not the exit code. The flags `--record` and `--evidence` are those of the M3 runner (`origin/project/13:test/gate/gaterun/main.go:31`), and #479 confirms them on the merged code.
+   The runner prints `PASS` or `FAIL` for each of the ten rows, and it exits 1 when a row fails. The bar of T8 is the bar of the spec, 90 percent (plan AM26): T8 passes when at least 9 of the ten rows have `PASS` and each of the five tasks has `PASS` for one run or more. So one failed run still passes T8, and a task with two failed runs does not. The subagent reads the ten lines of the record for this, and not the exit code. The flags `--record` and `--evidence` are those of the M3 runner (`origin/project/13:test/gate/gaterun/main.go:33`), and #479 confirms them on the merged code.
 
    **Part 5. The uninstall guide.** This part is the end of gate step S1, in the guest of the parts 2 to 4 (plan AM73). After T8, the subagent does each step of the uninstall guide (`docs/user/UNINSTALL.md`, UC10) in the order of the document. Then these reads must find nothing:
 
@@ -6797,7 +6797,7 @@ Harness: the written recipe `test/acceptance/m5/STRANGER.md`, with the guest hel
 
    `--allowedTools "mcp__lba__*"` needs the server name `lba` in the client entry. If the quick start of #505 gives another name, the helper takes the name from `LBA_STRANGER_SERVER`, and the issue adds that variable.
 
-3. **`test/acceptance/m5/stranger/t8.json`** (a new file): one JSON array with ten rows. The folder is not `test/acceptance/m5/rows/`, so gate steps G1 and G2 do not run these rows. Each row has `chrome: false`. Its first step adds the log lines of one run to the server log of the check run, so that the `report` checks of the row see only that run (`test/README.md:994`). Its other steps are the checks of the task, copied from `test/acceptance/m3/tasks/t8.json`. The step name `g1` is only the name that the runner needs.
+3. **`test/acceptance/m5/stranger/t8.json`** (a new file): one JSON array with ten rows. The folder is not `test/acceptance/m5/rows/`, so gate steps G1 and G2 do not run these rows. Each row has `chrome: false`. Its first step adds the log lines of one run to the server log of the check run, so that the `report` checks of the row see only that run (`test/README.md:1227`). Its other steps are the checks of the task, copied from `test/acceptance/m3/tasks/t8.json`. The step name `g1` is only the name that the runner needs.
 
 ```json
 [
@@ -7464,10 +7464,10 @@ Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md
 This issue follows the last issue of M4 (#424, draft C2 of `docs/M4_ISSUE_DRAFTS.md`). It is the last issue of milestone M-B, and it lands before gate step PUB, so that the public repository has true documents (AM19).
 
 Several documents state facts of an earlier milestone as the present state. These are the texts at a672bd5, and #424 changes some of them first, so #479 gives the true lines:
-- `CLAUDE.md:7`: "This repository holds LBA (Local Browser Agent) through M2.2". `CLAUDE.md:13`: "Until M5, the extension is installed with "load unpacked" and the program is built from source." `CLAUDE.md:64`: "one executable `lba` with no cgo and four modes". `CLAUDE.md:69`: "`protocol_version` is 3 on every link".
-- `BROWSER_AGENT_SPEC.md:493`: "M5, packaging for others: section 14. Result: a stranger can install and use LBA.", with no record. Section 14 (`:496-509`) has eleven items with no record of what M5 built, and the open questions 2 and 3 (`:539-540`) are open. Item 6 (`:504`) says "A document states that no data leaves the computer.", which D18 changes.
-- `docs/DEV_SETUP.md:13`: "The repository is private". `:490-498` gives only `./lba unregister` to remove LBA.
-- `SPEC_SUMMARY.html:241` still has "signed and notarized binary" in M5, and `:260-264` lists "Which license" and "Who pays for the Apple developer account" as open for M5 (research, SWP-26).
+- `CLAUDE.md:7`: "This repository holds LBA (Local Browser Agent) through M2.2". `CLAUDE.md:15`: "Until M5, the extension is installed with "load unpacked" and the program is built from source." `CLAUDE.md:78`: "one executable `lba` with no cgo and four modes". `CLAUDE.md:83`: "`protocol_version` is 3 on every link".
+- `BROWSER_AGENT_SPEC.md:498`: "M5, packaging for others: section 14. Result: a stranger can install and use LBA.", with no record. Section 14 (`:501-514`) has eleven items with no record of what M5 built, and the open questions 2 and 3 (`:544-545`) are open. Item 6 (`:509`) says "A document states that no data leaves the computer.", which D18 changes.
+- `docs/DEV_SETUP.md:13`: "The repository is private". `:596-604` gives only `./lba unregister` to remove LBA.
+- `SPEC_SUMMARY.html:243` still has "signed and notarized binary" in M5, and `:263-267` lists "Which license" and "Who pays for the Apple developer account" as open for M5 (research, SWP-26).
 - `README.md` (#505) links the eight files of `docs/user/`, which five issues write. No test opens each link.
 - Five issues put a fixed address of the public repository in a shipped file: the panel link (#486), `version.DocsBase` and `version.QuickStart` (#484, printed by #487 and #488), `GUIDE` of `install.sh` (#489), and the report address (#505, #506). No file lists them, and no test and no target reads them (AM38).
 - `CLAUDE.md:7` and `docs/DEV_SETUP.md:13` name one repository. From gate step PUB there are two: the private repository `cleotev/browser_agent-dev` for the development, and the new public repository `cleotev/browser_agent` with one commit for each release (AM37).
@@ -7488,7 +7488,7 @@ The snapshot part of UC25 is in #490 (AM19). This issue has the text part.
 
 ## Scope
 **In:**
-- Spec section 13, item 5, and section 14, items 1 to 11 and the open questions 2 and 3: a dated record of what M5 built, with the dated decision of D18 at item 6 (`:504`).
+- Spec section 13, item 5, and section 14, items 1 to 11 and the open questions 2 and 3: a dated record of what M5 built, with the dated decision of D18 at item 6 (`:509`).
 - The store waiver (ruling P9, AM65): the spec, `CLAUDE.md`, `docs/DEV_SETUP.md`, and `SPEC_SUMMARY.html` say that the store submittal is waived for now and that the extension is installed from the release zip with "load unpacked".
 - Spec section 17.6, the part "Gate records" of #480: a check against plan 10.3 and 14.4, with the place of each record.
 - `CLAUDE.md`: the state of the project, the two repositories (AM37), the commands with `docs/RELEASE.md` (AM54), the modes, the tools, `protocol_version` 5, the channel, and the rules that M5 changed.
@@ -7510,7 +7510,7 @@ The snapshot part of UC25 is in #490 (AM19). This issue has the text part.
 - The investigation records (#482) and the guest kit (#512).
 - The user documents: `README.md` and `docs/user/` (#505 to #509). This issue only points to them and tests their links. A link that the test finds broken is corrected here, with no other change of the document.
 - The corrections from the INV-G record. The gate files a defect issue for a record that differs from a user document (AM71). M5 makes no version 0.5.1 (AM72).
-- The texts of `protocol_mismatch` in `docs/DEV_SETUP.md:479` (#485). The key section of `docs/DEV_SETUP.md` does not change, because the extension ID and the manifest `key` stay (AM66).
+- The texts of `protocol_mismatch` in `docs/DEV_SETUP.md:585` (#485). The key section of `docs/DEV_SETUP.md` does not change, because the extension ID and the manifest `key` stay (AM66).
 - The record form `test/acceptance/M5.md` itself (#481), the judge form of S1 (#511), and the part "INV-G" (#512).
 - The plans, the drafts, and the reports of M1 to M4. They stay as records.
 - UC21 and each item of plan 2.8. This issue names them only as deferred.
@@ -7518,68 +7518,68 @@ The snapshot part of UC25 is in #490 (AM19). This issue has the text part.
 ## Concrete changes
 Line numbers are for a672bd5. #479 gives the corrections, also for the lines that #424 moved.
 
-1. `BROWSER_AGENT_SPEC.md`, section 17.6, the part "Gate records" (#480 made it, on the model of section 17.4, `:1718-1739`). Check it against plan 10.3 and 14.4 and complete it, so that it has one row for each record below with the columns `Record`, `From`, `Place`, and `Status`:
+1. `BROWSER_AGENT_SPEC.md`, section 17.6, the part "Gate records" (#480 made it, on the model of section 17.4, `:1742-1763`). Check it against plan 10.3 and 14.4 and complete it, so that it has one row for each record below with the columns `Record`, `From`, `Place`, and `Status`:
 
    | Record | From | Place |
    |---|---|---|
    | The start of the board: the date, and the commit of `m5` after the merge of `origin/main` | START (the person, AM39; #479 checks it) | `test/acceptance/M5.md`, a copy of the correction list of #479 |
    | The rows K1 to K14 and the fallback of each failed row | INV (`make investigate-m5`, #482) | section 17.6, "Investigation records" |
-   | The result of G1 and G2: the date, the commit, the Chrome version, and the result of each row | G1 (`make acceptance-m5`), G2 (`make acceptance-m5-lifecycle`) | this part, and a dated line in section 13, item 5 (`:493`) |
+   | The result of G1 and G2: the date, the commit, the Chrome version, and the result of each row | G1 (`make acceptance-m5`), G2 (`make acceptance-m5-lifecycle`) | this part, and a dated line in section 13, item 5 (`:498`) |
    | The verdict of the image judge for the panel states H1, H2, H3, V1, and V2 (AM21), for the image `cc4-h1` of #501 (AM59), and for the image `b9` of #497 (AM63) | IMG, after G1 and after G2 | this part |
    | The result of each earlier target on the M5 code | G3 (the M1, M2.1, M2.2, and M4 targets, and `make acceptance-m3-rows`) | this part, and a dated line in section 13, item 5 |
-   | The size of each tool list | SIZE (`make toolsize`) | section 5, rule 7 (`:110`) |
+   | The size of each tool list | SIZE (`make toolsize`) | section 5, rule 7 (`:111`) |
    | The output of `make vulncheck` (AM43), the public tree as one local commit with the local tag (AM37), `make test` in that tree, the same bytes from two builds, no `lbatest` tag, `lba version`, the files of each archive, and the notices | REL (`make vulncheck`, `make public-tree PUBLIC_DIR=<dir>`, then `make test`, `make release`, and `make package` in the public tree) | this part, and section 14, items 1 and 11 |
    | The date of the two repositories, the public commit, the tag, the result of `make check-addresses`, the release with its assets, and the compare of each asset with the REL record (AM37, AM38) | PUB (the part "PUB" of `docs/RELEASE.md`) | this part, and section 14, item 1 |
    | The stranger test with "load unpacked", and the uninstall guide (AM73) | S1 (`test/acceptance/m5/STRANGER.md`, the parts 1 to 5, then the check command of part 4 and the judge of part 7; #511) | `test/acceptance/M5.md`, written by the gate step (AM19) |
    | The rows KS4, KS6, KS7, and KS8 (AM71) | INV-G (`test/acceptance/m5/guest/INV-G.md`, #512), after S1 | `test/acceptance/M5.md`, written by the gate step |
 
    For `Status`, read `test/acceptance/M5.md`: a step with a record there gets the status of that record, and each other step gets `not run`. Write no value of a run in this pull request. The order of the rows is the order of plan 10.3 and 14.4, with START first and INV-G last (AM59, AM71). START ran before each issue of the board: its line is a copy of the date and the commits that the correction list of #479 has, and no new value.
-2. `BROWSER_AGENT_SPEC.md`, section 13, item 5 (`:493`): keep the line. Add a dated line: "M5 has the install script, the extension zip for "load unpacked", the modes `version`, `doctor`, and `uninstall`, `protocol_version` 5, `## Block tools`, the audit log cap, and the user documents (section 17.6). The submittal to the Chrome Web Store is waived for now (ruling of the person of 2026-12-06, M5 plan P9 and AM65). The places of the records are in section 17.6, Gate records, and in `test/acceptance/M5.md`."
-3. `BROWSER_AGENT_SPEC.md`, section 14 (`:499-509`): keep each item. Add one dated record after each, from the merged code and the plan decision:
+2. `BROWSER_AGENT_SPEC.md`, section 13, item 5 (`:498`): keep the line. Add a dated line: "M5 has the install script, the extension zip for "load unpacked", the modes `version`, `doctor`, and `uninstall`, `protocol_version` 5, `## Block tools`, the audit log cap, and the user documents (section 17.6). The submittal to the Chrome Web Store is waived for now (ruling of the person of 2026-12-06, M5 plan P9 and AM65). The places of the records are in section 17.6, Gate records, and in `test/acceptance/M5.md`."
+3. `BROWSER_AGENT_SPEC.md`, section 14 (`:504-514`): keep each item. Add one dated record after each, from the merged code and the plan decision:
    - Item 1: `install.sh` (D2, S13), and "load unpacked" from `lba-extension-<VERSION>.zip`, the one route of the extension (AM7, AM65, AM67). The record says that the submittal to the Chrome Web Store is waived for now (ruling P9 of 2026-12-06).
    - Item 2: the extension ID stays (AM66). The ID is `agmbedgicndepfbaimjnlidgbflgijio`, and the `key` of `extension/manifest.json` and `allowed_origins` do not change. The ID of a store item (D5) is deferred (plan 2.8, AM65).
    - Item 3: no signed and notarized download in M5 (plan 2.8), and the quarantine records of INV, with their marks.
    - Item 4: M5 has no review by the Chrome Web Store. The submittal is waived for now (ruling P9 of 2026-12-06, AM65), and the item is deferred (plan 2.8).
    - Item 5: `docs/user/SECURITY.md` (#509) and the one fix of AM6 (#494).
-   - Item 6 (`:504`): "Decision of 2026-11-30 (M5, D18): the statement is "LBA starts no connection of its own": no connection that a tool call or the person did not ask for. Chrome keeps its own traffic. Page content goes to the MCP client and can go to a hosted model, so "no data leaves the computer" does not hold as written. `docs/user/PRIVACY.md` lists each file and each stored value, and it is the privacy statement of LBA. The proof of the claim is D17 (section 17.6, "No connection of its own")."
+   - Item 6 (`:509`): "Decision of 2026-11-30 (M5, D18): the statement is "LBA starts no connection of its own": no connection that a tool call or the person did not ask for. Chrome keeps its own traffic. Page content goes to the MCP client and can go to a hosted model, so "no data leaves the computer" does not hold as written. `docs/user/PRIVACY.md` lists each file and each stored value, and it is the privacy statement of LBA. The proof of the claim is D17 (section 17.6, "No connection of its own")."
    - Item 7: `README.md` and the eight files of `docs/user/` (D20), and the link test of step 13.
    - Item 8: the texts of S5, with `lba_version` in each hello (D11).
    - Item 9: `docs/user/SUPPORT.md` (D21).
    - Item 10: `lba uninstall` (D9, E1 to E5).
    - Item 11: the notices in each artifact (#490).
-   - Open question 2 (`:539`): "Decided on 2026-11-30 (M5 plan D2) and on 2026-12-06 (M5 plan P9, AM65): an install script, and the extension from the release zip with "load unpacked". The submittal to the Chrome Web Store is waived for now. No Homebrew tap in M5." Open question 3 (`:540`): "No change in M5 (plan 2.8)."
-4. `CLAUDE.md:5-13` ("State of the project"): the M5 state. Take each fact from the merged code:
+   - Open question 2 (`:544`): "Decided on 2026-11-30 (M5 plan D2) and on 2026-12-06 (M5 plan P9, AM65): an install script, and the extension from the release zip with "load unpacked". The submittal to the Chrome Web Store is waived for now. No Homebrew tap in M5." Open question 3 (`:545`): "No change in M5 (plan 2.8)."
+4. `CLAUDE.md:5-15` ("State of the project"): the M5 state. Take each fact from the merged code:
    - The two repositories (AM37). The text states the state from gate step PUB on, with the words "from the release 0.5.0", because this issue merges before PUB and the public reader comes after it. Development is in the private repository `cleotev/browser_agent-dev`, on the branch `m5` (GitHub project P15). The public repository `cleotev/browser_agent` gets one commit for each release, and document commits (`make public-tree DOCS_ONLY=1`, AM48). The work of milestone M-C stays on `m5`. No branch of the private repository goes to the public repository, so the merge of `m5` into `main` is not the release path: the release path is `docs/RELEASE.md`. The merge of `m5` into `main` of the private repository stays with the person (D23). Correct each sentence of `CLAUDE.md` that says something else. The repository holds LBA through M5. M6 is the next part.
    - One sentence for the public reader (the recorded limit of AM37): `CLAUDE.md` and the spec name plan documents, `SPEC_SUMMARY.html`, and issue numbers that the public repository does not have.
    - The tools: read `toolTable`. M5 adds no tool. The M4 text of #424 on the tools stays, and one sentence says that a tool that `## Block tools` of a policy file names leaves the tool list (S15).
    - Section 17.6 is the M5 contract, and the M5 plan is `docs/M5_PROJECT_PLAN.md` with D1 to D29 and the amendments AM1 to AM76 (there is no AM33; AM55). Section 14 of the plan is the store waiver (ruling P9, AM65 to AM76). `test/acceptance/M5.md` is the record form of the gate steps of plan 10.3 and 14.4, with START, IMG after G1 and after G2, S1, and INV-G (AM59, AM71).
-   - `CLAUDE.md:13`: in the place of "Until M5, …": the submittal to the Chrome Web Store is waived for now (ruling P9 of 2026-12-06, AM65). The extension is installed from the release zip `lba-extension-<VERSION>.zip` with "load unpacked", and the program comes from `install.sh` or from a build (D2, AM7, AM67). The `key` of `extension/manifest.json` fixes the extension ID `agmbedgicndepfbaimjnlidgbflgijio`: keep it (AM66). `make package` makes one zip, and its manifest keeps `key` (AM67). The version is the file `VERSION` (S1). The repository has no CI (D12).
+   - `CLAUDE.md:15`: in the place of "Until M5, …": the submittal to the Chrome Web Store is waived for now (ruling P9 of 2026-12-06, AM65). The extension is installed from the release zip `lba-extension-<VERSION>.zip` with "load unpacked", and the program comes from `install.sh` or from a build (D2, AM7, AM67). The `key` of `extension/manifest.json` fixes the extension ID `agmbedgicndepfbaimjnlidgbflgijio`: keep it (AM66). `make package` makes one zip, and its manifest keeps `key` (AM67). The version is the file `VERSION` (S1). The repository has no CI (D12).
    - The line on the public suffix list: the snapshot date of #490, and the same steps.
-5. `CLAUDE.md:15-47` ("Commands"): add `make release` and `make package` (D3), `make investigate-m5`, `make acceptance-m5` (G1 of M5), and `make acceptance-m5-lifecycle` (G2 of M5, after G1), with the folder `test/acceptance/m5/rows/` and the flags `--record M5.md --evidence m5` of the runner. Add the rule of AM2: no gate row on the host runs `install.sh`, `lba register`, or `lba uninstall` of a release build. Name the guest kit (`test/acceptance/m5/guest/`) and the steps that run in a tart guest (S1 and INV-G). Name `docs/RELEASE.md` as the steps of a release for the author: the gate steps REL and PUB, and the part "A later release" (AM54, AM72). Add the release targets `make public-tree PUBLIC_DIR=<dir>` with `DOCS_ONLY=1` (AM37, AM48), `make vulncheck` (AM43), and `make check-addresses` (AM38, step 16), and say that the last two open network connections and are no part of `make test`. Name the gate steps of plan 10.3 and 14.4 that have no target of their own (AM59): START, the step of the person that starts the board; and IMG, after G1 and after G2. Take each name from the merged `Makefile`.
-6. `CLAUDE.md:53-75` ("Architecture"):
-   - `:64`: seven modes: `host`, `mcp`, `register`, `unregister`, `version`, `doctor`, and `uninstall` (S7). `lba doctor` only reads (S9).
-   - `:69`: `protocol_version` is 5 on every link. Each hello of the daemon and of the host has `lba_version`, and each side reads the version fields of a hello first (S2, S3, AM13).
+5. `CLAUDE.md:17-61` ("Commands"): add `make release` and `make package` (D3), `make investigate-m5`, `make acceptance-m5` (G1 of M5), and `make acceptance-m5-lifecycle` (G2 of M5, after G1), with the folder `test/acceptance/m5/rows/` and the flags `--record M5.md --evidence m5` of the runner. Add the rule of AM2: no gate row on the host runs `install.sh`, `lba register`, or `lba uninstall` of a release build. Name the guest kit (`test/acceptance/m5/guest/`) and the steps that run in a tart guest (S1 and INV-G). Name `docs/RELEASE.md` as the steps of a release for the author: the gate steps REL and PUB, and the part "A later release" (AM54, AM72). Add the release targets `make public-tree PUBLIC_DIR=<dir>` with `DOCS_ONLY=1` (AM37, AM48), `make vulncheck` (AM43), and `make check-addresses` (AM38, step 16), and say that the last two open network connections and are no part of `make test`. Name the gate steps of plan 10.3 and 14.4 that have no target of their own (AM59): START, the step of the person that starts the board; and IMG, after G1 and after G2. Take each name from the merged `Makefile`.
+6. `CLAUDE.md:67-97` ("Architecture"):
+   - `:78`: seven modes: `host`, `mcp`, `register`, `unregister`, `version`, `doctor`, and `uninstall` (S7). `lba doctor` only reads (S9).
+   - `:83`: `protocol_version` is 5 on every link. Each hello of the daemon and of the host has `lba_version`, and each side reads the version fields of a hello first (S2, S3, AM13).
    - New lines: the host starts only for the origin of the LBA extension (#494). `browser_status` has `lba_version` and `host_version`, and `permissions` is `"site permissions"` (S4). The codes `tool_blocked` and `file_access_off` (S15, S16). The audit log moves to `audit.jsonl.1` over 50 MiB (S17). The panel block "LBA program" with the states H1 to H4, V1, and V2 (plan section 8).
-7. `CLAUDE.md:77-90` ("Design rules"): in R8, check the permission list against `extension/manifest.json`, and name the `icons` key of S14. The manifest gets no `activeTab` (AM69), so rule R8 gets no `activeTab`. Add no rule that the code does not have.
-8. `CLAUDE.md:92-94` ("Milestones"): M5 has no test of spec section 10 of its own. Its criteria are the registry and section 14 (plan 10.4).
+7. `CLAUDE.md:99-112` ("Design rules"): in R8, check the permission list against `extension/manifest.json`, and name the `icons` key of S14. The manifest gets no `activeTab` (AM69), so rule R8 gets no `activeTab`. Add no rule that the code does not have.
+8. `CLAUDE.md:114-116` ("Milestones"): M5 has no test of spec section 10 of its own. Its criteria are the registry and section 14 (plan 10.4).
 9. `docs/DEV_SETUP.md` (D20: it stays for developers and keeps its `Extension ID:` line):
    - `:3`: one sentence at the start: a person who only uses LBA reads `README.md` and `docs/user/`.
    - `:11-18` ("Clone"), the two repositories (AM37): from the release 0.5.0, development is in the private repository `cleotev/browser_agent-dev`, on the branch `m5`, and a developer needs a GitHub account with access. The clone line names that repository and that branch, in the place of the branch that the guide names. The public repository `cleotev/browser_agent` gets one commit for each release, and document commits. The work of milestone M-C stays on `m5`. Correct each sentence of the guide that gives the merge of `m5` into `main` as the release path.
    - One sentence after it: `docs/RELEASE.md` has the steps of a release (AM54).
    - One dated sentence at the step that loads the extension: the submittal to the Chrome Web Store is waived for now (ruling P9 of 2026-12-06, AM65), so a person who only uses LBA installs the extension from the release zip `lba-extension-<VERSION>.zip` with "load unpacked", as `README.md` says. The steps of the guide for a developer do not change.
-   - "After a new build" (`:469-479`): `lba version` prints the version, the commit, and the protocol version (S8). The sentence on the protocol versions gets the value 5 for M5 and 4 for M4. Do not change the mismatch texts of #485.
-   - "After a move, or to remove LBA" (`:481-498`): name `lba doctor` for a fault and `lba uninstall` for the removal (S9, S10), with a pointer to `docs/user/UNINSTALL.md`. `./lba unregister` stays, because the gate harness calls it (D8).
-   - The parts "Limits of M2.2" (`:413`) and "Limits of M4": one line that the limits for users are in `docs/user/LIMITS.md`.
+   - "After a new build" (`:573-585`): `lba version` prints the version, the commit, and the protocol version (S8). The sentence on the protocol versions gets the value 5 for M5 and 4 for M4. Do not change the mismatch texts of #485.
+   - "After a move, or to remove LBA" (`:587-604`): name `lba doctor` for a fault and `lba uninstall` for the removal (S9, S10), with a pointer to `docs/user/UNINSTALL.md`. `./lba unregister` stays, because the gate harness calls it (D8).
+   - The parts "Limits of M2.2" (`:494`) and "Limits of M4": one line that the limits for users are in `docs/user/LIMITS.md`.
 10. `SPEC_SUMMARY.html`: it is a summary of draft 0.1 (`:73`). Keep each mark that is there. The file is a private path of `release/private.txt`, so it stays in `cleotev/browser_agent-dev` and is not in the public tree (AM37).
-    - `:241` (M5): a dated note "M5 (<date of the merge>): an install script, and the extension from the release zip with "load unpacked". The submittal to the Chrome Web Store is waived for now (ruling of 2026-12-06). No signed and notarized binary (decision of 2026-11-03)."
-    - `:260-264` ("To decide for M5"): a dated note at "Which license" ("Closed on 2026-11-03: Apache-2.0") and at "Who pays for the Apple developer account" ("Not needed: no notarized download until real users ask").
+    - `:243` (M5): a dated note "M5 (<date of the merge>): an install script, and the extension from the release zip with "load unpacked". The submittal to the Chrome Web Store is waived for now (ruling of 2026-12-06). No signed and notarized binary (decision of 2026-11-03)."
+    - `:263-267` ("To decide for M5"): a dated note at "Which license" ("Closed on 2026-11-03: Apache-2.0") and at "Who pays for the Apple developer account" ("Not needed: no notarized download until real users ask").
     - One dated M5 note in the parts on the tools, on safety, and on the milestones, with the facts of step 2. Mark a fact "verified" only when a record of a gate step shows it, else "unverified".
 11. `test/README.md`:
-    - A part `test/acceptance/m5/rows` after the part of the M4 rows (the M2.2 part starts at `:808`): the files of the M5 table (one file for each draft that adds rows, and `runner.json` last), the targets, the gate archives and the asset route of the test server (#481, AM5), and the rule of AM2.
+    - A part `test/acceptance/m5/rows` after the part of the M4 rows (the M2.2 part starts at `:985`): the files of the M5 table (one file for each draft that adds rows, and `runner.json` last), the targets, the gate archives and the asset route of the test server (#481, AM5), and the rule of AM2.
     - The kit of INV (#482) and the guest kit `test/acceptance/m5/guest/` (#512), each with its dry run. If #481, #482, or #512 wrote these texts, check them against the merged files and correct them.
-    - "Not run live yet" (`:1156-1169`): take out each entry that a run of record passed, and add each M5 form that no run passed yet.
-    - "Run the tests" (`:1201`): the recipe with the M5 targets, and its measured time if a record has it.
-12. `test/gate/README.md`: the count of the live targets with the M5 targets (the text "The ten live targets" at `:367`), the gates paragraph with the M5 gates (with START, and IMG after G1 and after G2; AM59), and a short part "The tart guest": which steps run there (S1, INV-G, and the quarantine row of INV, AM3), that the guest has SIP off so that `uidrive` has its grants (D26), and that at most two macOS guests run on one Mac.
+    - "Not run live yet" (`:1412-1435`): take out each entry that a run of record passed, and add each M5 form that no run passed yet.
+    - "Run the tests" (`:2045`): the recipe with the M5 targets, and its measured time if a record has it.
+12. `test/gate/README.md`: the count of the live targets with the M5 targets (the text "The seventeen live targets" at `:33`), the gates paragraph with the M5 gates (with START, and IMG after G1 and after G2; AM59), and a short part "The tart guest": which steps run there (S1, INV-G, and the quarantine row of INV, AM3), that the guest has SIP off so that `uidrive` has its grants (D26), and that at most two macOS guests run on one Mac.
 13. **The link test.** `cmd/lba/docs_test.go` (the file of #505), a new test `TestUserDocLinks`, in the pattern of the source-read tests of #505. It reads `README.md` and each file `docs/user/*.md`.
     - For each Markdown link `[text](target)` whose target has no scheme and does not start with `#`: the path, read from the folder of the file, names a file of the repository.
     - For a target with `#anchor`, and for each link that is only `#anchor`: the target file has a heading whose anchor equals it. The anchor of a heading is its text in lower case, with each character that is no letter, digit, space, `-`, or `_` taken out, and each space changed to `-` (the rule of GitHub, from general knowledge). A second heading with the same text gets `-1`.
@@ -7644,7 +7644,7 @@ Proves: UC25
 
 ## Acceptance criteria
 - [ ] Spec section 17.6 has the part "Gate records" with one row for each record of the table of step 1, each with its source, its place, and a status. The pull request adds no value of a run: each status equals the status in `test/acceptance/M5.md`, or it is `not run`.
-- [ ] Spec section 13, item 5, has the dated M5 line. Each of the items 1 to 11 of section 14 has a dated record, item 6 (`:504`) has the dated decision of D18, and the open questions 2 and 3 have theirs. `git diff m5 -- BROWSER_AGENT_SPEC.md` removes no first text.
+- [ ] Spec section 13, item 5, has the dated M5 line. Each of the items 1 to 11 of section 14 has a dated record, item 6 (`:509`) has the dated decision of D18, and the open questions 2 and 3 have theirs. `git diff m5 -- BROWSER_AGENT_SPEC.md` removes no first text.
 - [ ] `BROWSER_AGENT_SPEC.md` (the dated line of section 13, item 5), `CLAUDE.md`, `docs/DEV_SETUP.md`, and `SPEC_SUMMARY.html` each say that the submittal to the Chrome Web Store is waived for now and that the extension is installed from the release zip with "load unpacked" (ruling P9, AM65). No dated M5 text of this pull request says that M5 has an item of the Chrome Web Store.
 - [ ] `rg -n 'through M2\.2, safety|Until M5, the extension|four modes|is 3 on every link' CLAUDE.md` returns no match.
 - [ ] `CLAUDE.md` names `make release`, `make package`, `make investigate-m5`, `make acceptance-m5`, `make acceptance-m5-lifecycle`, `test/acceptance/m5/rows/`, `test/acceptance/m5/guest/`, `test/acceptance/M5.md`, section 17.6, `lba_version`, `host_version`, `tool_blocked`, `file_access_off`, `VERSION`, and the modes `version`, `doctor`, and `uninstall`.
@@ -7682,5 +7682,1589 @@ These notes are not part of any issue. The notes of the first drafting are in th
 5. `docs/store/`, `docs/RELEASE.md`, `.github/`, and `release/*.txt` are public paths. `docs/RELEASE.md` names the private repository by its name only.
 6. The ruling of the person on `activeTab` has no fixed place. #C2 halts when neither the record of INV-S, part 1, nor a comment on #C2 has it.
 7. `make check-addresses` does not read a release address, because a release address gives 404 before the release is made. The compare of the published assets in PUB and in R51 covers those.
-8. A request of a later build with no `id` gets no response of the extension before the `v` check (`extension/src/dispatch.ts:675`). #A1 states it.
+8. A request of a later build with no `id` gets no response of the extension before the `v` check (`extension/src/dispatch.ts:771`). #A1 states it.
 9. No row of `gaterun` used the mode `adopt` of the scratch tool before `CC6-launch`. The first live run of that row is also the first proof of that mode.
+
+## Base check (A0), 2026-12-07, `main` at 196e9d0
+
+This section is the correction list of #479 (draft A0, steps 1 to 6). It is not part of any issue. It compares each `file:line` citation of the drafts above, and of plan sections 5, 7, 8, and 10.5, with the tree of `main` after the merge of `m3` and `m4`, and it gives the result of each fact that step 4 and step 5 of #479 name.
+
+**Result: the base differed in nine citations (eight places), the person decided on 2026-12-07, and the drafts now agree with `main`.** Each fact that a decision rests on (step 5) holds. Nine citations of seven open issues stated something that `main` no longer says: the part "Changed citations" below has each, with the expected text and the found text. #479 halted there (step 7), with the [halt comment](https://github.com/cleotev/browser_agent/issues/479#issuecomment-7494111295) and no pull request. The person answered on 2026-12-07, and #479 then corrected the eight sentences in this file and in the bodies of the seven issues: the part "The answer of the person" below has the answer and each new sentence.
+
+### The base (step 1)
+
+Run on 2026-12-07, after `git fetch origin`, in the work tree of the branch `issue/479`, which was cut from `origin/project/15`.
+
+| Command | Result |
+|---|---|
+| `git merge-base --is-ancestor origin/m4 origin/main` | exit 0 |
+| `git merge-base --is-ancestor origin/m3 origin/main` | exit 0 |
+| `git rev-parse origin/main` | `196e9d0378577c200aacb0fc061dc0469fbd3f95` |
+| `git log --oneline -1 origin/main` | `196e9d0 Record the colour shift of the page capture in M4.md (#585)` |
+| `git rev-parse HEAD`, before the commit of this list | `8ebb7a747e356a113ace57d3695f62b66dce4142` (the merge of `origin/main` into `m5`, which is also `origin/project/15`) |
+| `git merge-base --is-ancestor origin/main HEAD` | exit 0 |
+| `git rev-parse origin/m4`, `origin/m3` | `98c178df7ef1fac7494eb7896755b2b0489fe3ce`, `cc3899e9e8821f0cc4ae83c91dcfa944201105e4` |
+| `git rev-parse origin/m5`, at the start of the work | `8ebb7a747e356a113ace57d3695f62b66dce4142` |
+| `git diff --stat origin/main HEAD -- cmd internal extension schema test` | empty: the work tree has the code of `main` |
+
+#479 made no merge of `origin/main` and no push of `m5`.
+
+### How to read the citation table
+
+- The table has one row for each citation of each draft that is not withdrawn, of the part "Open notes", and of plan sections 7, 8, and 10.5 (plan section 5 has no `file:line` citation). The drafts A16, B6, C2, and CC9 are withdrawn and have no row (plan AM65). The column "Draft" has the draft, its issue, and the line of this file, or the plan section and the line of `docs/M5_PROJECT_PLAN.md`. A citation in the short form `` `:232` `` has the file that its sentence means.
+- The list also reads the citations of files with the endings `.js` and of `Makefile`, `NOTICE`, and `go.mod`, which the command of step 2 of #479 does not find.
+- "At a672bd5" is the number that the draft had. Five citations were written against another tree, and the cell names it: three of the two M4 documents on `m4-plan` (102127a), and two of M3 files at ea6f3f3. One more is in a row of the tree of ea6f3f3 by its content: `test/gate/gaterun/homes.go:268-277` (`pairHome`), which is right on `main` as it stands.
+- "On main" is the place of the same code or text on `main` at 196e9d0. The place was found by the text and not by the number: an unchanged line through the line map of `git diff a672bd5 HEAD`, and a changed line by a read of both versions. A reader finds the text with `sed -n '<line>p' <file>`.
+- `same`: the same lines. `moved`: other lines, and this commit changed the number in the draft above. The plan keeps its numbers of a672bd5, because #479 changes only one line of the plan: read a plan citation through its row here.
+- A row with a note after the number: the text of the lines differs from a672bd5, and the sentence of the draft still holds, or the draft itself says that M4 changes the value (for example draft A1: "`protocol_version` is 3 ... M4 moves it to 4 ... #479 confirms the value on the new `main`"). The note says what differs.
+- `changed`: the sentence of the draft stated something about the cited lines that `main` does not say. The commit of this list (03222c8) did not touch the number or the sentence of a `changed` citation. After the answer of the person of 2026-12-07, #479 corrected each of them (the part "The answer of the person"). The row of such a citation keeps the status `changed`, the number of a672bd5, and the place of the old text on `main`, as the record of what the check found.
+- No citation is `gone`.
+- The bodies of the open issues on GitHub have the numbers of this file and the eight corrected sentences. #479 put them in on 2026-12-07, after the answer of the person and before its pull request, and changed no other word of a body. The bodies of #512 and of the epic #516 have no `moved` citation and did not change.
+
+Count: 1307 citations: 764 `same`, 534 `moved`, 9 `changed`, 0 `gone`. The anchor table of step 3 has 65 anchors in 83 rows (one for each file of an anchor), and each anchor text is on `main`.
+
+### Changed citations (the halt of step 7)
+
+| # | Draft, line of this file | Citation at a672bd5 | Place on main | What the draft states (expected) | What main has (found) |
+|---|---|---|---|---|---|
+| 1 | A2 (#481), 857 | `test/server/main.go:234-249` | 335-354 | "The test server serves the files of `--pages` and four routes" | Seven routes. The switch at 335-353 has `/204`, `/download`, `/redirect`, `/slow.html`, and the new `/m4/trip`. A new switch at 304-332 has `/upload` and `/auth`. Line 937 of this file ("In the switch at `:234-249`, a path with the prefix `/release/` goes to a new handler") holds for 335-354, but there are two switches on `r.URL.Path` now. |
+| 2 | A4 (#483), 1323 | `BROWSER_AGENT_SPEC.md:272-273` | 273-274 | "The T8 record on the stand-in (spec `:272-273`) is no LBA run (research, A4), so a first T8 run on LBA must be on record before S1." | Line 274 now also has the T8 runs on LBA: "Record (2026-12-02 and 2026-12-03, gate steps G-A and G-C of M3, `test/acceptance/M3.md`, verified)". |
+| 3 | A8 (#487), 2291 | `internal/paths/paths.go:117-118` | 133-134 | "The data folder needs a new function in `internal/paths` (the folder of `LocalStatePath`, `paths.go:117-118`, is not exported today)" | `func ChromeDataDir() (string, error)` is exported, at 123-131, and reads `LBA_TEST_CHROME_HOME` and `LBA_TEST_ROOT` in a tagged build. `LocalStatePath` is `child(ChromeDataDir, "Local State")`. |
+| 4 | B1 (#505), 5504 | `docs/DEV_SETUP.md:127` | 127 | "The file says that no run of that entry with `lba` is recorded (`:127`)." | "Verified 2026-12-02 (gate step G-C of M3, `test/acceptance/M3.md`, section "Real profile", steps 6 and 7): this command, run in the folder of the build, added the entry, and `claude mcp list` showed `lba` as connected." |
+| 5 | B1 (#505), 5504 | `docs/DEV_SETUP.md:145-163` | 165-192 | "Its Hermes part (`:145-163`) is stale in four points against the present Hermes documents (research, FRE-25)." | M3 wrote the part again. At a672bd5: "They are unverified on `lba`. No Hermes run with real `lba` has happened". On main, line 167: "Verified 2026-12-01 on `lba` with Hermes `ae2a81c`". The count of four stale points is not checked against the new text. |
+| 6 | B2 (#506), 5713, and B4 (#508), 6050 | `docs/DEV_SETUP.md:447-467` | 547-571 | The part has the name "Faults of the M2.2 tools". | The heading is "## Faults of the M2.2 and M4 tools". The part has four more codes at its end (`path_blocked`, `script_off`, `not_recording`, `clipboard_denied`). Line 6125 of this file cites the same lines with no name and holds. |
+| 7 | B2 (#506), 5713 | `docs/DEV_SETUP.md:469-479` | 573-585 | "Its part "After a new build" (`:469-479`) has `protocol_mismatch` with the word "rebuild"." | The part has no word "rebuild", on main and also at a672bd5: "Until all three have the new build, each tool call returns `protocol_mismatch`, and the message has both numbers". The word is in the fix text of the code (`extension/src/dispatch.ts:271`, "Rebuild ${older}, then restart the client."). So M3 and M4 did not cause this one. |
+| 8 | B7 (#515), 7582 | `test/gate/README.md:367` | 377 | "the text "The ten live targets" at `:367`" | Line 377: "The live targets of [Build](#build) have the phony target `gate-awake` first.", with no count. The count is at line 33: "The seventeen live targets". |
+
+Each of the nine citations is `changed` in the table below. None is in the table "Facts that a decision rests on" of #479.
+
+### The answer of the person (2026-12-07)
+
+The person answered the question of the halt comment on 2026-12-07 with `Q1: a` ([the record of the answer](https://github.com/cleotev/browser_agent/issues/479#issuecomment-7498263601)): correct each of the eight sentences to what `main` has, in this file and in the body of each issue that it belongs to. The answer names two consequences. Row 2: #483 starts from the M3 record of T8 (the LBA runs of gate steps G-A and G-C, 2026-12-02 and 2026-12-03), and it does not ask for a first T8 run on LBA before S1. Row 3: #487 uses the exported `paths.ChromeDataDir` and adds no function for the data folder. The answer covers no other change, and #479 made none: no decision, no use case, no chain claim, no gate criterion of the epic #516, and no acceptance criterion changed.
+
+The sentences as they are now, in this file and in the issue bodies. Each line number of this file is the same as in the table above.
+
+| # | Draft, line of this file | The sentence now |
+|---|---|---|
+| 1 | A2 (#481), 857 | "The test server serves the files of `--pages` and seven routes, in two switches (`test/server/main.go:276`, `:304-332`, `:335-354`)." |
+| 2 | A4 (#483), 1323 | "(1) The T8 record on the stand-in (spec `:273-274`) is no LBA run (research, A4), and the same place now has the record of the T8 runs on LBA (gate steps G-A and G-C of M3, 2026-12-02 and 2026-12-03, `test/acceptance/M3.md`), so the intake starts from that record." |
+| 3 | A8 (#487), 2291 | "The data folder comes from the exported `paths.ChromeDataDir` (`paths.go:123-131`; it is the folder of `LocalStatePath`, `:133-134`), so a tagged build under `LBA_TEST_ROOT` and `LBA_TEST_CHROME_HOME` reads the scratch home. This issue adds no function for the data folder." |
+| 4 | B1 (#505), 5504 | "The file has the record of a verified run of that entry with `lba` (`:127`: gate step G-C of M3, 2026-12-02)." |
+| 5 | B1 (#505), 5504 | "Its Hermes part (`:165-192`) was written again in M3, with the record "Verified 2026-12-01 on `lba` with Hermes `ae2a81c`" (`:167`). It still has the `env` reason for a full path, the `mcp` Python SDK step, and the name `/reload-mcp`, three of the four points that research FRE-25 names as stale against the present Hermes documents, and for the fourth it now says that Hermes dropped no LBA tool." |
+| 6 | B2 (#506), 5713, and B4 (#508), 6050 | "Its part "Faults of the M2.2 and M4 tools" (`:547-571`) has the codes that need the person." And in line 6050: "... and "Faults of the M2.2 and M4 tools" (`:547-571`)." |
+| 7 | B2 (#506), 5713 | "Its part "After a new build" (`:573-585`) has `protocol_mismatch` with no word "rebuild": the word is in the fix text of the code (`extension/src/dispatch.ts:271`)." |
+| 8 | B7 (#515), 7582 | "(the text "The seventeen live targets" at `:33`)" |
+
+Two notes on the new sentences. Row 5: the read of 2026-12-07 found the `env` reason at `docs/DEV_SETUP.md:181`, the `mcp` Python SDK step at `:186`, the name `/reload-mcp` at `:187`, and "Hermes dropped no LBA tool" at `:185`. Step 5 of draft B1 and its criterion for `reload-mcp` and `Python SDK` did not change: the README still leaves out the four points. Row 7: the fix text of the daemon also has the word "rebuild" (`internal/daemon/version.go`, `versionError`), as draft A6 says. Each citation of a new sentence is a place on `main` at 196e9d0, and the table "Citations" below has no row for it.
+
+### Citations
+
+| Draft | Citation | At a672bd5 | On main | Status |
+|---|---|---|---|---|
+| A0 (#479), anchor `ProtocolVersion` | `internal/proto/envelope.go` | 20 | 20; `const ProtocolVersion = 4` (#398) | same |
+| A0 (#479), anchor the hello fields | `internal/proto/envelope.go` | 381-392 | 390-401 | moved |
+| A0 (#479), anchor the code list | `internal/proto/envelope.go` | 144, 153, 166, 200 | 147, 156, 172, 206 | moved |
+| A0 (#479), anchor `Decode` | `internal/proto/envelope.go` | 496-508 | 614-626 | moved |
+| A0 (#479), anchor `PROTOCOL_VERSION` | `extension/src/proto.ts` | 4 | 4; `export const PROTOCOL_VERSION = 4;` (#398) | same |
+| A0 (#479), anchor `ERROR_CODES` | `extension/src/proto.ts` | 6-41 | 6-44; three M4 codes at the end | moved |
+| A0 (#479), anchor the hello types | `extension/src/proto.ts` | 254-289 | 379-414 | moved |
+| A0 (#479), anchor schema `version` | `schema/messages.schema.json` | 27-31 | 28-32; `"minimum": 4` | moved |
+| A0 (#479), anchor schema `error_code` | `schema/messages.schema.json` | 46 | 47 | moved |
+| A0 (#479), anchor the hello schemas | `schema/messages.schema.json` | 487-500, 501-529, 530-544 | 797-810, 811-839, 840-854 | moved |
+| A0 (#479), anchor `fields_browser_status` | `schema/messages.schema.json` | 694-713 | 1004-1023 | moved |
+| A0 (#479), anchor `readLoop` | `internal/daemon/inbound.go` | 17-34 | 17-34 | same |
+| A0 (#479), anchor the hello handlers | `internal/daemon/inbound.go` | 123, 134, 149-153 | 123, 134, 149-153 | same |
+| A0 (#479), anchor `versionError`, `markMismatch` | `internal/daemon/version.go` | 11-19, 23-31 | 11-19, 23-31 | same |
+| A0 (#479), anchor `helloEnvelope` | `internal/daemon/hello.go` | 127-138 | 127-138 | same |
+| A0 (#479), anchor the host hello | `internal/host/relay.go` | 66-82 | 66-82 | same |
+| A0 (#479), anchor the host folder | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| A0 (#479), anchor the host scan | `internal/host/watch.go` | 67-84 | 67-84 | same |
+| A0 (#479), anchor the host watch | `internal/host/watch.go` | 35-40 | 35-40 | same |
+| A0 (#479), anchor the daemon folders and the peer check | `internal/daemon/socket.go` | 40-49, 81-86 | 40-49, 81-86 | same |
+| A0 (#479), anchor the pairing temp file | `internal/pairing/pairing.go` | 236 | 236 | same |
+| A0 (#479), anchor the profile list | `internal/launch/localstate.go` | 29, 123 | 29, 123 | same |
+| A0 (#479), anchor `logLast` | `cmd/lba/main.go` | 99-110 | 99-110 | same |
+| A0 (#479), anchor the origin of the fake | `test/fakeext/fakeext.go` | 27-29 | 27-29 | same |
+| A0 (#479), anchor the home of a run | `test/gate/gaterun/homes.go` | 31-36, 178-181 | 28-33, 175-178 | moved |
+| A0 (#479), anchor the tap copy | `test/gate/gaterun/tapcopy.go` | 81 | 81 | same |
+| A0 (#479), anchor the reference rule of a row | `test/README.md` | 1022 | 1258 | moved |
+| A0 (#479), anchor `serverVersion` | `internal/daemon/mcp.go` | 13, 26 | 13, 26 | same |
+| A0 (#479), anchor `permissionsSite` | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| A0 (#479), anchor `statusFields` | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| A0 (#479), anchor `extensionMissing` | `internal/daemon/tool_launch.go` | 455-458, 324 | 455-458, 324 | same |
+| A0 (#479), anchor `loadPolicy`, `buildTools` | `internal/daemon/policy.go` | 48 | 48 | same |
+| A0 (#479), anchor `loadPolicy`, `buildTools` | `internal/daemon/tools.go` | 199 | 285 | moved |
+| A0 (#479), anchor `loadPolicy`, `buildTools` | `internal/daemon/lifecycle.go` | 152, 198 | 152, 198 | same |
+| A0 (#479), anchor `openAudit` | `internal/daemon/lifecycle.go` | 232-244 | 232-244 | same |
+| A0 (#479), anchor `audit.Open` | `internal/audit/audit.go` | 86-87 | 86-87 | same |
+| A0 (#479), anchor `mismatchError` | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| A0 (#479), anchor `helloVersions`, `daemonVersion` | `extension/src/dispatch.ts` | 191, 393-396, 712-716 | 209, 437-440, 809-813 | moved |
+| A0 (#479), anchor `handleHello` | `extension/src/dispatch.ts` | 770-778 | 874-882 | moved |
+| A0 (#479), anchor the native port | `extension/src/native.ts` | 17, 77-85, 92, 98-109, 130-134 | 17, 77-85, 92, 98-109, 130-134 | same |
+| A0 (#479), anchor `HOST_TEXT` | `extension/src/panel_view.ts` | 91, 194, 218 | 109, 237, 268 | moved |
+| A0 (#479), anchor `usage`, `run` | `cmd/lba/main.go` | 23, 36-59 | 23, 36-59 | same |
+| A0 (#479), anchor `runRegister`, `runUnregister` | `cmd/lba/main.go` | 115-130, 134-150 | 115-130, 134-150 | same |
+| A0 (#479), anchor `install.Origin` | `internal/install/install.go` | 25, 29, 33 | 25, 29, 33 | same |
+| A0 (#479), anchor `Register`, `Unregister` | `internal/install/install.go` | 60, 104-114 | 60, 104-114 | same |
+| A0 (#479), anchor the paths | `internal/paths/paths.go` | 27, 45-54, 57-66, 108-115, 123 | 27, 45-54, 57-66, 108-115, 139; `child(ChromeDataDir, ...)`: the folder function is exported now | moved |
+| A0 (#479), anchor the test root | `internal/paths/testroot_release.go` | 1-8 | 1-8 | same |
+| A0 (#479), anchor the policy section kinds | `internal/policy/policy.go` | 38-45, 61-70, 177 | 38-45, 61-70, 177 | same |
+| A0 (#479), anchor the socket calls | `internal/host/conn.go` | 32 | 32 | same |
+| A0 (#479), anchor the socket calls | `internal/daemon/socket.go` | 59 | 59 | same |
+| A0 (#479), anchor the build line | `Makefile` | 16 | 17 | moved |
+| A0 (#479), anchor the build pin | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A0 (#479), anchor the gate targets | `Makefile` | 6-9, 110-118, 173-179 | 6-10, 113-121, 176-182; the M3 and M4 targets are in `.PHONY` | moved |
+| A0 (#479), anchor the manifest pins | `extension/manifest.json` | 4, 6, 7, 11 | 4, 6, 7, 11; fourteen permissions: M4 added `clipboardRead` and `offscreen` | same |
+| A0 (#479), anchor the manifest test | `extension/test/manifest.test.ts` | 88-92, 166-169 | 92-96, 170-173; the test name is now "manifest.json has the exact M4 permissions, with clipboardRead and offscreen, and still no banned key"; the `icons` assert is at 95 | moved |
+| A0 (#479), anchor the version literals | `extension/package.json` | 3 | 3 | same |
+| A0 (#479), anchor the version literals | `extension/package-lock.json` | 3, 9 | 3, 9 | same |
+| A0 (#479), anchor the ID pins | `docs/DEV_SETUP.md` | 9 | 9 | same |
+| A0 (#479), anchor the ID pins | `internal/install/install_test.go` | 359, 391-403 | 359, 391-403 | same |
+| A0 (#479), anchor the ID pins | `test/gate/scratch/extid_test.go` | 23 | 23 | same |
+| A0 (#479), anchor the ID pins | `test/acceptance/m1_lifecycle.sh` | 34 | 34 | same |
+| A0 (#479), anchor the text pins | `internal/daemon/version_lbatest_test.go` | 20-21, 26 | 20-21, 26 | same |
+| A0 (#479), anchor the text pins | `extension/test/dispatch.test.ts` | 44-45 | 44-45 | same |
+| A0 (#479), anchor the text pins | `extension/test/panel.test.ts` | 60 | 63 | moved |
+| A0 (#479), anchor the text pins | `internal/daemon/tool_launch_lbatest_test.go` | 1047 | 1047 | same |
+| A0 (#479), anchor the text pins | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A0 (#479), anchor the runner | `test/gate/gaterun/main.go` | 30-31, 104-105 | 33-34, 113-114; `--record`, `--evidence`, and `--only` are in the usage text | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/homes.go` | 139-201 | 136-198 | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/mcp.go` | 132, 462-484 | 134, 464-486 | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/row.go` | 187-232, 714-757, 795-799 | 235-283, 794-842, 880-884 | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/engine.go` | 227-236, 317-318 | 227-236, 322-323 | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/refs.go` | 17 | 19; M4 added `repo` and `bin` | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/table.go` | 61-68, 103-106 | 64-71, 106-109 | moved |
+| A0 (#479), anchor the runner | `test/gate/gaterun/tapcopy.go` | 26-50 | 26-50 | same |
+| A0 (#479), anchor the test server | `test/server/main.go` | 48-52, 205, 234-249, 271 | 60-64, 276, 335-354, 376; M4 added the case `/m4/trip` here and a switch for `/upload` and `/auth` at 304-332 | moved |
+| A0 (#479), anchor the overlay build | `test/acceptance/m1_lifecycle.sh` | 2056-2072 | 2056-2072 | same |
+| A0 (#479), anchor spec 14 | `BROWSER_AGENT_SPEC.md` | 496-509 | 501-514 | moved |
+| A0 (#479), anchor the refusal text rule | `BROWSER_AGENT_SPEC.md` | 641 | 658 | moved |
+| A0 (#479), anchor the mismatch rules | `BROWSER_AGENT_SPEC.md` | 634, 854 | 651, 871 | moved |
+| A0 (#479), anchor the registration rule | `BROWSER_AGENT_SPEC.md` | 197, 675 | 198, 692 | moved |
+| A0 (#479), anchor the start of the host | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A0 (#479), anchor the organization file on the gate | `BROWSER_AGENT_SPEC.md` | 1451 | 1474 | moved |
+| A0 (#479), anchor 17.4 and 18 | `BROWSER_AGENT_SPEC.md` | 1309, 1741 | 1332, 2159 | moved |
+| A0 (#479), line 419 | `test/README.md` | 1022 | 1258 | moved |
+| A0 (#479), line 419 | `docs/M4_ISSUE_DRAFTS.md` | 624 (at m4-plan 102127a) | 624 | same |
+| A0 (#479), line 420 | `internal/host/watch.go` | 39 | 39 | same |
+| A0 (#479), line 420 | `test/fakeext/fakeext.go` | 29 | 29 | same |
+| A0 (#479), line 421 | `BROWSER_AGENT_SPEC.md` | 1451 | 1474 | moved |
+| A0 (#479), line 421 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| A1 (#480), line 488 | `internal/proto/envelope.go` | 20 | 20; HEAD: const ProtocolVersion = 4, as the draft says M4 moves it (3 at the base). | same |
+| A1 (#480), line 488 | `extension/src/proto.ts` | 4 | 4; HEAD value is 4. The draft says 3 and that M4 moves it to 4, so HEAD agrees. | same |
+| A1 (#480), line 489 | `internal/host/relay.go` | 70-77 | 70-77 | same |
+| A1 (#480), line 489 | `internal/daemon/hello.go` | 127-138 | 127-138 | same |
+| A1 (#480), line 489 | `extension/src/native.ts` | 101-109 | 101-109 | same |
+| A1 (#480), line 489 | `schema/messages.schema.json` | 487-544 | 797-854 | moved |
+| A1 (#480), line 490 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| A1 (#480), line 490 | `internal/daemon/mcp.go` | 26 | 26 | same |
+| A1 (#480), line 492 | `internal/daemon/inbound.go` | 17-34 | 17-34 | same |
+| A1 (#480), line 492 | `internal/proto/envelope.go` | 496-508 | 614-626 | moved |
+| A1 (#480), line 492 | `internal/daemon/inbound.go` | 27-31 | 27-31 | same |
+| A1 (#480), line 492 | `internal/daemon/inbound.go` | 149-153 | 149-153 | same |
+| A1 (#480), line 492 | `internal/proto/envelope.go` | 396 | 405 | moved |
+| A1 (#480), line 492 | `internal/daemon/inbound.go` | 102-105 | 102-105 | same |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 795-800 | 899-904 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 375-377 | 419-421 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 770-771 | 874-875 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 772-777 | 876-881 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 673-716 | 769-813; Same span: start of `handleRequest` through the mismatch refusal (809-813). One added line: `open: OpenRequest` with `chained: false`. The no-id return is at 771. | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 393-396 | 437-440 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 712-716 | 809-813 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 722-725 | 819-822 | moved |
+| A1 (#480), line 493 | `extension/src/dispatch.ts` | 675 | 771 | moved |
+| A1 (#480), line 495 | `test/fakeext/fakeext.go` | 300 | 300 | same |
+| A1 (#480), line 495 | `test/fakeext/fakeext.go` | 561 | 561 | same |
+| A1 (#480), line 495 | `test/fakeext/fakeext.go` | 471-477 | 471-477 | same |
+| A1 (#480), line 496 | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| A1 (#480), line 539 | `internal/proto/envelope.go` | 20 | 20; HEAD: const ProtocolVersion = 4, as the draft says M4 moves it (3 at the base). | same |
+| A1 (#480), line 539 | `test/acceptance/m1_lifecycle.sh` | 2064 | 2064 | same |
+| A1 (#480), line 539 | `internal/proto/envelope.go` | 16-19 | 16-19; The comment now names spec 17.5, New shapes, in place of spec 17.4, Protocol. | same |
+| A1 (#480), line 539 | `extension/src/proto.ts` | 4 | 4; HEAD value is 4. The draft says 3 and that M4 moves it to 4, so HEAD agrees. | same |
+| A1 (#480), line 549 | `internal/daemon/mcp.go` | 12-13 | 12-13 | same |
+| A1 (#480), line 549 | `internal/daemon/mcp.go` | 26 | 26 | same |
+| A1 (#480), line 549 | `internal/daemon/mcp_lbatest_test.go` | 173 | 189 | moved |
+| A1 (#480), line 549 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A1 (#480), line 551 | `internal/proto/envelope.go` | 381-392 | 390-401 | moved |
+| A1 (#480), line 551 | `internal/proto/schema_test.go` | 498 | 498 | same |
+| A1 (#480), line 552 | `internal/host/relay.go` | 70-77 | 70-77 | same |
+| A1 (#480), line 553 | `internal/daemon/hello.go` | 128-138 | 128-138 | same |
+| A1 (#480), line 554 | `extension/src/proto.ts` | 254-274 | 379-399 | moved |
+| A1 (#480), line 554 | `extension/src/proto.ts` | 283-289 | 408-414 | moved |
+| A1 (#480), line 556 | `extension/src/native.ts` | 101-109 | 101-109 | same |
+| A1 (#480), line 557 | `internal/daemon/harness_lbatest_test.go` | 495 | 495 | same |
+| A1 (#480), line 559 | `internal/proto/envelope.go` | 518-529 | 636-647 | moved |
+| A1 (#480), line 576 | `internal/daemon/inbound.go` | 17-34 | 17-34 | same |
+| A1 (#480), line 576 | `internal/daemon/version.go` | 23-31 | 23-31 | same |
+| A1 (#480), line 576 | `internal/daemon/inbound.go` | 123-147 | 123-147 | same |
+| A1 (#480), line 576 | `internal/daemon/inbound.go` | 149-153 | 149-153 | same |
+| A1 (#480), line 584 | `internal/daemon/inbound.go` | 27-31 | 27-31 | same |
+| A1 (#480), line 584 | `internal/daemon/version.go` | 26-28 | 26-28 | same |
+| A1 (#480), line 584 | `internal/daemon/browsers.go` | 41 | 41 | same |
+| A1 (#480), line 585 | `extension/src/dispatch.ts` | 191 | 209 | moved |
+| A1 (#480), line 585 | `extension/src/dispatch.ts` | 770-778 | 874-882 | moved |
+| A1 (#480), line 585 | `extension/src/dispatch.ts` | 393-396 | 437-440 | moved |
+| A1 (#480), line 586 | `extension/src/dispatch.ts` | 673-716 | 769-813; Same span: start of `handleRequest` through the mismatch refusal (809-813). One added line: `open: OpenRequest` with `chained: false`. The no-id return is at 771. | moved |
+| A1 (#480), line 586 | `extension/src/dispatch.ts` | 393-396 | 437-440 | moved |
+| A1 (#480), line 591 | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| A1 (#480), line 591 | `internal/daemon/tool_status.go` | 15-16 | 15-16 | same |
+| A1 (#480), line 592 | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| A1 (#480), line 592 | `internal/daemon/tool_status.go` | 86-97 | 86-97 | same |
+| A1 (#480), line 593 | `schema/messages.schema.json` | 694-713 | 1004-1023 | moved |
+| A1 (#480), line 593 | `schema/messages.schema.json` | 703 | 1013 | moved |
+| A1 (#480), line 595 | `schema/messages.schema.json` | 27-31 | 28-32; HEAD: minimum 4, description names spec 17.5 (New shapes), and 1, 2, 3 fail; the draft changes it to 5. | moved |
+| A1 (#480), line 596 | `schema/messages.schema.json` | 46-82 | 47-86; M4 added script_off, not_recording, clipboard_denied; the list ends with clipboard_denied, as the draft says. | moved |
+| A1 (#480), line 597 | `schema/messages.schema.json` | 487-500 | 797-810 | moved |
+| A1 (#480), line 597 | `schema/messages.schema.json` | 501-529 | 811-839 | moved |
+| A1 (#480), line 597 | `schema/messages.schema.json` | 530-544 | 840-854 | moved |
+| A1 (#480), line 600 | `internal/proto/envelope.go` | 153 | 156 | moved |
+| A1 (#480), line 600 | `internal/proto/envelope.go` | 166-200 | 172-206 | moved |
+| A1 (#480), line 600 | `extension/src/proto.ts` | 6-41 | 6-44; ERROR_CODES whole. M4 added `script_off`, `not_recording`, `clipboard_denied` at the end, so the end of the list is `clipboard_denied` (:43). | moved |
+| A1 (#480), line 600 | `internal/proto/schema_test.go` | 439 | 439 | same |
+| A1 (#480), line 605 | `internal/proto/schema_test.go` | 555 | 555 | same |
+| A1 (#480), line 605 | `extension/test/fixtures.test.ts` | 209-212 | 209-212 | same |
+| A1 (#480), line 606 | `schema/README.md` | 3 | 3; HEAD says protocol 4 and names spec 17.5 too; the draft changes the line to 5. | same |
+| A1 (#480), line 606 | `schema/README.md` | 175-177 | 175-177; HEAD: integers of 4 or more, current value 4 (spec 17.5), and invalid/v3.json; the draft changes it to 5. | same |
+| A1 (#480), line 606 | `schema/README.md` | 218 | 235 | moved |
+| A1 (#480), line 607 | `BROWSER_AGENT_SPEC.md` | 1741 | 2159 | moved |
+| A1 (#480), line 626 | `BROWSER_AGENT_SPEC.md` | 493 | 498 | moved |
+| A1 (#480), line 627 | `BROWSER_AGENT_SPEC.md` | 506 | 511 | moved |
+| A1 (#480), line 628 | `BROWSER_AGENT_SPEC.md` | 634 | 651 | moved |
+| A1 (#480), line 628 | `BROWSER_AGENT_SPEC.md` | 854 | 871 | moved |
+| A1 (#480), line 629 | `BROWSER_AGENT_SPEC.md` | 1326 | 1349; 17.4 Protocol paragraph; gained the dated decision of version 4 in M4. 17.5 has no paragraph named Protocol: its text is **New shapes** at :1885. | moved |
+| A1 (#480), line 630 | `BROWSER_AGENT_SPEC.md` | 1549 | 1573 | moved |
+| A1 (#480), line 632 | `BROWSER_AGENT_SPEC.md` | 70 | 71 | moved |
+| A1 (#480), line 632 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A1 (#480), line 634 | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| A1 (#480), line 635 | `schema/messages.schema.json` | 703 | 1013 | moved |
+| A1 (#480), line 636 | `schema/fixtures/valid/mcp/success_browser_status.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 636 | `schema/fixtures/valid/mcp/success_browser_status_policy.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 636 | `schema/fixtures/valid/mcp/success_browser_status_stopped.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 636 | `schema/fixtures/valid/mcp/success_browser_status_unpaired.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 636 | `schema/fixtures/valid/mcp/success_browser_launch.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 636 | `schema/fixtures/invalid/mcp/browser_status_count_negative.json` | 1 | 1; Only protocol_version went from 3 to 4; result.permissions is still 'site permissions (M2.2)'. | same |
+| A1 (#480), line 637 | `internal/daemon/tool_status_test.go` | 64 | 64 | same |
+| A1 (#480), line 637 | `internal/daemon/tool_status_lbatest_test.go` | 60 | 60 | same |
+| A1 (#480), line 637 | `cmd/lba/mcp_probe_test.go` | 950 | 957 | moved |
+| A1 (#480), line 637 | `test/acceptance/chain_read_test.go` | 49 | 49 | same |
+| A1 (#480), line 637 | `test/acceptance/m2/verdict_cc6_test.go` | 70 | 70 | same |
+| A1 (#480), line 638 | `test/acceptance/m1_chrome.sh` | 1113 | 1113 | same |
+| A1 (#480), line 638 | `test/acceptance/m1_chrome.sh` | 1413 | 1413 | same |
+| A1 (#480), line 639 | `docs/DEV_SETUP.md` | 129 | 145; The browser_status check paragraph. Now "In M4, protocol_version is 4"; permissions is still "site permissions (M2.2)"; same key list. | moved |
+| A1 (#480), line 655 | `BROWSER_AGENT_SPEC.md` | 1549 | 1573 | moved |
+| A1 (#480), line 655 | `BROWSER_AGENT_SPEC.md` | 1655 | 1679 | moved |
+| A1 (#480), line 655 | `schema/README.md` | 212 | 212 | same |
+| A1 (#480), line 656 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A1 (#480), line 656 | `internal/daemon/version.go` | 15-18 | 15-18 | same |
+| A1 (#480), line 656 | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| A1 (#480), line 785 | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| A1 (#480), line 786 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| A1 (#480), line 786 | `extension/manifest.json` | 4 | 4 | same |
+| A1 (#480), line 786 | `extension/package.json` | 3 | 3 | same |
+| A1 (#480), line 786 | `extension/package-lock.json` | 3 | 3 | same |
+| A1 (#480), line 786 | `extension/package-lock.json` | 9 | 9 | same |
+| A1 (#480), line 786 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| A1 (#480), line 787 | `internal/daemon/version.go` | 15-18 | 15-18 | same |
+| A1 (#480), line 787 | `extension/src/dispatch.ts` | 233-242 | 266-275 | moved |
+| A1 (#480), line 787 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A2 (#481), line 851 | `test/gate/gaterun/main.go` | 30-31 | 33-34; The usage line of run now has --record, --evidence, and --only, as the draft says M3 and M4 add. | moved |
+| A2 (#481), line 851 | `test/gate/gaterun/main.go` | 89-108 | 95-125; runVerb through the end of the usage switch; M3 and M4 added the flags record, evidence, only and two cases, as the draft says. | moved |
+| A2 (#481), line 852 | `test/gate/gaterun/homes.go` | 179 | 176 | moved |
+| A2 (#481), line 852 | `test/gate/gaterun/row.go` | 187-201 | 235-249 | moved |
+| A2 (#481), line 852 | `test/gate/gaterun/row.go` | 795-799 | 880-884 | moved |
+| A2 (#481), line 852 | `test/gate/gaterun/mcp.go` | 462-484 | 464-486 | moved |
+| A2 (#481), line 853 | `test/gate/gaterun/mcp.go` | 108-136 | 110-138 | moved |
+| A2 (#481), line 853 | `test/gate/gaterun/table.go` | 103-106 | 106-109 | moved |
+| A2 (#481), line 853 | `test/gate/gaterun/row.go` | 162-166 | 210-214 | moved |
+| A2 (#481), line 854 | `test/gate/gaterun/homes.go` | 142-153 | 139-150 | moved |
+| A2 (#481), line 854 | `test/gate/gaterun/tapcopy.go` | 26-50 | 26-50 | same |
+| A2 (#481), line 855 | `test/gate/gaterun/row.go` | 714-757 | 794-842; A cleanup step writes cleanup-<nn>.out; cmd.Env is still envOf(rr.h), and CmdStep still has no env field. | moved |
+| A2 (#481), line 856 | `test/gate/gaterun/engine.go` | 227-236 | 227-236 | same |
+| A2 (#481), line 857 | `test/server/main.go` | 205 | 276 | moved |
+| A2 (#481), line 857 | `test/server/main.go` | 234-249 | 335-354; seven routes now: M4 added `/m4/trip` to this switch and a switch for `/upload` and `/auth` at 304-332 | changed |
+| A2 (#481), line 858 | `test/acceptance/m1_lifecycle.sh` | 2056-2072 | 2056-2072 | same |
+| A2 (#481), line 902 | `Makefile` | 173-179 | 176-182 | moved |
+| A2 (#481), line 902 | `Makefile` | 6-9 | 6-10; .PHONY is one line longer: the M3 and M4 targets. It still names no release and no install target. | moved |
+| A2 (#481), line 934 | `test/acceptance/m1_lifecycle.sh` | 2056-2072 | 2056-2072 | same |
+| A2 (#481), line 936 | `test/server/main.go` | 48-52 | 60-64 | moved |
+| A2 (#481), line 936 | `test/server/main.go` | 263-296 | 368-401 | moved |
+| A2 (#481), line 937 | `test/server/main.go` | 234-249 | 335-354; the text inside changed; this sentence holds | moved |
+| A2 (#481), line 939 | `test/server/main.go` | 57-66 | 70-79 | moved |
+| A2 (#481), line 940 | `test/gate/gaterun/engine.go` | 317-318 | 322-323 | moved |
+| A2 (#481), line 942 | `test/gate/gaterun/table.go` | 103-106 | 106-109 | moved |
+| A2 (#481), line 942 | `test/gate/gaterun/mcp.go` | 108-136 | 110-138 | moved |
+| A2 (#481), line 942 | `test/gate/gaterun/row.go` | 162-166 | 210-214 | moved |
+| A2 (#481), line 952 | `test/gate/gaterun/engine.go` | 227-236 | 227-236 | same |
+| A2 (#481), line 955 | `test/gate/gaterun/table.go` | 61-68 | 64-71 | moved |
+| A2 (#481), line 955 | `test/gate/gaterun/homes.go` | 178-181 | 175-178 | moved |
+| A2 (#481), line 956 | `test/gate/gaterun/table.go` | 61-68 | 64-71 | moved |
+| A2 (#481), line 956 | `test/gate/gaterun/row.go` | 187-201 | 235-249 | moved |
+| A2 (#481), line 956 | `test/gate/gaterun/row.go` | 795-799 | 880-884 | moved |
+| A2 (#481), line 956 | `test/gate/gaterun/homes.go` | 268-277 | 268-277; Dossier range 226-233 is startChrome. The base lines 268-277 were not pairHome (it was at 312); on HEAD pairHome starts at 268, and 268-277 is its wait and pairing. | same |
+| A2 (#481), line 957 | `test/gate/gaterun/table.go` | 61-68 | 64-71 | moved |
+| A2 (#481), line 957 | `test/gate/gaterun/homes.go` | 139-153 | 136-150 | moved |
+| A2 (#481), line 964 | `test/gate/gaterun/row.go` | 714-757 | 794-842; A cleanup step writes cleanup-<nn>.out; cmd.Env is still envOf(rr.h), and CmdStep still has no env field. | moved |
+| A2 (#481), line 964 | `test/gate/gaterun/validate.go` | 474-489 | 532-547 | moved |
+| A2 (#481), line 969 | `test/README.md` | 1022 | 1258 | moved |
+| A2 (#481), line 970 | `test/gate/gaterun/refs.go` | 17 | 19; Dossier range 17-26 is too wide: the line of builtinNames is 19. M4 added "repo" and "bin" to the list. | moved |
+| A2 (#481), line 970 | `test/gate/gaterun/homes.go` | 175 | 172 | moved |
+| A2 (#481), line 970 | `test/gate/gaterun/row.go` | 215-232 | 266-283 | moved |
+| A2 (#481), line 971 | `test/gate/gaterun/binaries.go` | 22-27 | 22-27 | same |
+| A2 (#481), line 983 | `test/gate/gaterun/row.go` | 157-166 | 205-214 | moved |
+| A2 (#481), line 983 | `extension/src/native.ts` | 101-109 | 101-109 | same |
+| A2 (#481), line 983 | `internal/host/relay.go` | 112-131 | 112-131 | same |
+| A2 (#481), line 983 | `internal/host/relay.go` | 60-61 | 60-61 | same |
+| A3 (#482), line 1076 | `BROWSER_AGENT_SPEC.md` | 197 | 198 | moved |
+| A3 (#482), line 1087 | `test/investigate/m22/run.sh` | 64-75 | 64-75 | same |
+| A3 (#482), line 1089 | `test/gate/tap/gate_tap.js` | 24 | 24 | same |
+| A3 (#482), line 1089 | `test/gate/tap/gate_tap.js` | 174-184 | 185-189; The cut of a long value moved into the helper clip (176-179); the stored line still has area, key, value, and clipped or gone. | moved |
+| A3 (#482), line 1089 | `extension/src/store.ts` | 21 | 22 | moved |
+| A3 (#482), line 1089 | `extension/src/store.ts` | 985 | 1079 | moved |
+| A3 (#482), line 1096 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A3 (#482), line 1096 | `cmd/lba/main.go` | 115-130 | 115-130 | same |
+| A3 (#482), line 1096 | `cmd/lba/main_test.go` | 339 | 339 | same |
+| A3 (#482), line 1103 | `extension/src/native.ts` | 17 | 17 | same |
+| A3 (#482), line 1103 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| A3 (#482), line 1103 | `extension/src/native.ts` | 130-134 | 130-134 | same |
+| A3 (#482), line 1103 | `BROWSER_AGENT_SPEC.md` | 197 | 198 | moved |
+| A3 (#482), line 1110 | `internal/daemon/tool_launch.go` | 310-325 | 310-325 | same |
+| A3 (#482), line 1158 | `internal/host/watch.go` | 67-84 | 67-84 | same |
+| A3 (#482), line 1158 | `internal/host/watch.go` | 39 | 39 | same |
+| A3 (#482), line 1158 | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| A3 (#482), line 1170 | `internal/daemon/socket.go` | 81-86 | 81-86 | same |
+| A3 (#482), line 1170 | `cmd/lba/main.go` | 39-41 | 39-41 | same |
+| A3 (#482), line 1184 | `internal/install/install.go` | 65 | 65 | same |
+| A3 (#482), line 1184 | `internal/install/install_test.go` | 171 | 171 | same |
+| A3 (#482), line 1192 | `test/gate/gaterun/engine.go` | 187 | 187 | same |
+| A3 (#482), line 1196 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A3 (#482), line 1198 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A3 (#482), line 1198 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A3 (#482), line 1219 | `BROWSER_AGENT_SPEC.md` | 197 | 198 | moved |
+| A4 (#483), line 1318 | `docs/DEV_SETUP.md` | 124 | 124 | same |
+| A4 (#483), line 1318 | `docs/DEV_SETUP.md` | 152-153 | 172-173 | moved |
+| A4 (#483), line 1323 | `BROWSER_AGENT_SPEC.md` | 272-273 | 273-274; the place now also holds the T8 runs of M3 on LBA (G-A and G-C, 2026-12-02 and 2026-12-03) | changed |
+| A5 (#484), line 1368 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| A5 (#484), line 1368 | `extension/manifest.json` | 4 | 4 | same |
+| A5 (#484), line 1368 | `extension/package.json` | 3 | 3 | same |
+| A5 (#484), line 1368 | `extension/package-lock.json` | 3 | 3 | same |
+| A5 (#484), line 1368 | `extension/package-lock.json` | 9 | 9 | same |
+| A5 (#484), line 1370 | `cmd/lba/main.go` | 23 | 23 | same |
+| A5 (#484), line 1370 | `cmd/lba/main.go` | 36-59 | 36-59 | same |
+| A5 (#484), line 1370 | `Makefile` | 16 | 17 | moved |
+| A5 (#484), line 1370 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A5 (#484), line 1370 | `go.mod` | 3 | 3 | same |
+| A5 (#484), line 1370 | `Makefile` | 110-112 | 113-115 | moved |
+| A5 (#484), line 1372 | `cmd/lba/build_test.go` | 112-125 | 112-125 | same |
+| A5 (#484), line 1372 | `cmd/lba/build_test.go` | 121 | 121 | same |
+| A5 (#484), line 1372 | `cmd/lba/build_test.go` | 60-67 | 60-67 | same |
+| A5 (#484), line 1372 | `test/gate/uidrive/main.swift` | 2 | 2 | same |
+| A5 (#484), line 1372 | `test/gate/uidrive/main.swift` | 86 | 86 | same |
+| A5 (#484), line 1372 | `test/gate/static_test.go` | 97-98 | 97-98 | same |
+| A5 (#484), line 1372 | `internal/install/install_test.go` | 392 | 392 | same |
+| A5 (#484), line 1372 | `extension/test/manifest.test.ts` | 167 | 171 | moved |
+| A5 (#484), line 1372 | `internal/daemon/mcp_lbatest_test.go` | 166 | 182 | moved |
+| A5 (#484), line 1381 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| A5 (#484), line 1386 | `extension/manifest.json` | 4 | 4 | same |
+| A5 (#484), line 1387 | `extension/package.json` | 3 | 3 | same |
+| A5 (#484), line 1388 | `extension/package-lock.json` | 3 | 3 | same |
+| A5 (#484), line 1388 | `extension/package-lock.json` | 9 | 9 | same |
+| A5 (#484), line 1389 | `Makefile` | 16 | 17 | moved |
+| A5 (#484), line 1390 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A5 (#484), line 1390 | `cmd/lba/build_test.go` | 631 | 631 | same |
+| A5 (#484), line 1390 | `cmd/lba/build_test.go` | 1150 | 1152 | moved |
+| A5 (#484), line 1391 | `extension/test/manifest.test.ts` | 117-119 | 121-123 | moved |
+| A5 (#484), line 1392 | `cmd/lba/main.go` | 23 | 23 | same |
+| A5 (#484), line 1393 | `go.mod` | 3 | 3 | same |
+| A5 (#484), line 1393 | `cmd/lba/build_test.go` | 95-97 | 95-97 | same |
+| A5 (#484), line 1395 | `internal/daemon/harness_lbatest_test.go` | 501 | 501 | same |
+| A5 (#484), line 1395 | `cmd/lba/mcp_probe_test.go` | 948 | 955 | moved |
+| A5 (#484), line 1395 | `cmd/lba/build_test.go` | 270 | 270 | same |
+| A5 (#484), line 1395 | `schema/fixtures/valid/event_hello_extension.json` | 1 | 1; v and protocol_version went from 3 to 4; extension_version is still "0.1.0". | same |
+| A5 (#484), line 1395 | `Makefile` | 112 | 115 | moved |
+| A5 (#484), line 1395 | `cmd/lba/build_test.go` | 960-962 | 962-964 | moved |
+| A5 (#484), line 1403 | `extension/manifest.json` | 4 | 4 | same |
+| A5 (#484), line 1403 | `extension/package.json` | 3 | 3 | same |
+| A5 (#484), line 1403 | `extension/package-lock.json` | 3 | 3 | same |
+| A5 (#484), line 1403 | `extension/package-lock.json` | 9 | 9 | same |
+| A5 (#484), line 1404 | `Makefile` | 16 | 17 | moved |
+| A5 (#484), line 1404 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A5 (#484), line 1441 | `Makefile` | 15-16 | 16-17 | moved |
+| A5 (#484), line 1459 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A5 (#484), line 1461 | `extension/manifest.json` | 4 | 4 | same |
+| A5 (#484), line 1461 | `extension/package.json` | 3 | 3 | same |
+| A5 (#484), line 1461 | `extension/package-lock.json` | 3 | 3 | same |
+| A5 (#484), line 1461 | `extension/package-lock.json` | 9 | 9 | same |
+| A5 (#484), line 1490 | `Makefile` | 189-191 | 268-270 | moved |
+| A5 (#484), line 1493 | `Makefile` | 17-19 | 18-20 | moved |
+| A5 (#484), line 1494 | `Makefile` | 110-112 | 113-115 | moved |
+| A5 (#484), line 1495 | `Makefile` | 6-9 | 6-10; .PHONY is one line longer: the M3 and M4 targets. It still names no release and no install target. | moved |
+| A5 (#484), line 1497 | `go.mod` | 3 | 3 | same |
+| A5 (#484), line 1497 | `cmd/lba/build_test.go` | 82-110 | 82-110 | same |
+| A5 (#484), line 1499 | `cmd/lba/build_test.go` | 397-420 | 397-420 | same |
+| A5 (#484), line 1512 | `internal/paths/testroot_lbatest.go` | 11 | 11 | same |
+| A5 (#484), line 1512 | `internal/paths/testroot_release.go` | 5 | 5 | same |
+| A5 (#484), line 1512 | `cmd/lba/build_test.go` | 387-395 | 387-395 | same |
+| A5 (#484), line 1537 | `cmd/lba/main.go` | 42-55 | 42-55 | same |
+| A5 (#484), line 1537 | `cmd/lba/main.go` | 47-50 | 47-50 | same |
+| A5 (#484), line 1538 | `cmd/lba/main.go` | 23 | 23 | same |
+| A5 (#484), line 1538 | `cmd/lba/main_test.go` | 156-170 | 156-170 | same |
+| A5 (#484), line 1547 | `cmd/lba/main.go` | 57-58 | 57-58 | same |
+| A5 (#484), line 1548 | `cmd/lba/main.go` | 1-3 | 1-3 | same |
+| A5 (#484), line 1551 | `cmd/lba/build_test.go` | 468-508 | 468-508 | same |
+| A5 (#484), line 1551 | `cmd/lba/build_test.go` | 485 | 485 | same |
+| A5 (#484), line 1551 | `cmd/lba/build_test.go` | 564-582 | 564-582 | same |
+| A5 (#484), line 1552 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| A5 (#484), line 1552 | `cmd/lba/build_test.go` | 960-962 | 962-964 | moved |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 657 | 657 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 691-706 | 691-706 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 735 | 735 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 744 | 744 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 752 | 752 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 783 | 783 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 792-793 | 792-793 | same |
+| A5 (#484), line 1553 | `cmd/lba/build_test.go` | 842-846 | 842-846 | same |
+| A5 (#484), line 1556 | `cmd/lba/build_test.go` | 564-582 | 564-582 | same |
+| A5 (#484), line 1557 | `extension/test/manifest.test.ts` | 117-119 | 121-123 | moved |
+| A5 (#484), line 1580 | `cmd/lba/build_test.go` | 50-58 | 50-58 | same |
+| A5 (#484), line 1583 | `cmd/lba/build_test.go` | 112-125 | 112-125 | same |
+| A5 (#484), line 1595 | `cmd/lba/build_test.go` | 1247-1253 | 1249-1255 | moved |
+| A6 (#485), line 1675 | `internal/daemon/inbound.go` | 148-153 | 148-153 | same |
+| A6 (#485), line 1675 | `internal/daemon/version.go` | 21-31 | 21-31 | same |
+| A6 (#485), line 1675 | `internal/daemon/version.go` | 15-18 | 15-18 | same |
+| A6 (#485), line 1675 | `extension/src/dispatch.ts` | 393-396 | 437-440 | moved |
+| A6 (#485), line 1675 | `extension/src/dispatch.ts` | 712-716 | 809-813 | moved |
+| A6 (#485), line 1675 | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| A6 (#485), line 1675 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A6 (#485), line 1675 | `internal/proto/envelope.go` | 381-392 | 390-401 | moved |
+| A6 (#485), line 1677 | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| A6 (#485), line 1677 | `internal/daemon/browsers.go` | 35-47 | 35-47 | same |
+| A6 (#485), line 1677 | `extension/src/store.ts` | 529-551 | 583-605 | moved |
+| A6 (#485), line 1690 | `internal/daemon/version.go` | 9-19 | 9-19 | same |
+| A6 (#485), line 1691 | `internal/daemon/version.go` | 21-22 | 21-22 | same |
+| A6 (#485), line 1692 | `internal/daemon/inbound.go` | 148-153 | 148-153 | same |
+| A6 (#485), line 1695 | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| A6 (#485), line 1696 | `extension/src/dispatch.ts` | 712-716 | 809-813 | moved |
+| A6 (#485), line 1697 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A6 (#485), line 1697 | `test/fakeext/fakeext.go` | 597 | 597 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 41-48 | 41-48 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 274 | 274 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 282 | 282 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 289 | 289 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 297 | 297 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 351 | 351 | same |
+| A6 (#485), line 1698 | `extension/test/dispatch.test.ts` | 359 | 359 | same |
+| A6 (#485), line 1699 | `internal/daemon/version_lbatest_test.go` | 17-22 | 17-22 | same |
+| A6 (#485), line 1700 | `internal/daemon/version_lbatest_test.go` | 24-27 | 24-27 | same |
+| A6 (#485), line 1701 | `docs/DEV_SETUP.md` | 479 | 585; The quoted text is the same. The sentence now starts 'The protocol version of M4 is 4, that of M2.2 is 3'. | moved |
+| A6 (#485), line 1702 | `BROWSER_AGENT_SPEC.md` | 634 | 651 | moved |
+| A6 (#485), line 1703 | `BROWSER_AGENT_SPEC.md` | 854 | 871 | moved |
+| A6 (#485), line 1704 | `schema/README.md` | 183 | 183 | same |
+| A6 (#485), line 1704 | `schema/README.md` | 201 | 201 | same |
+| A6 (#485), line 1706 | `test/acceptance/lifecycle_test.go` | 873-891 | 873-891 | same |
+| A6 (#485), line 1706 | `test/acceptance/m1_lifecycle.sh` | 1486-1498 | 1486-1498 | same |
+| A6 (#485), line 1719 | `internal/daemon/inbound.go` | 102-105 | 102-105 | same |
+| A6 (#485), line 1742 | `internal/daemon/version.go` | 9-19 | 9-19 | same |
+| A6 (#485), line 1779 | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| A6 (#485), line 1805 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A6 (#485), line 1805 | `test/fakeext/fakeext.go` | 143 | 143 | same |
+| A6 (#485), line 1807 | `extension/test/dispatch.test.ts` | 41-48 | 41-48 | same |
+| A6 (#485), line 1812 | `extension/test/dispatch.test.ts` | 274 | 274 | same |
+| A6 (#485), line 1812 | `extension/test/dispatch.test.ts` | 359 | 359 | same |
+| A6 (#485), line 1818 | `internal/daemon/version.go` | 21-22 | 21-22 | same |
+| A6 (#485), line 1821 | `internal/daemon/inbound.go` | 148-153 | 148-153 | same |
+| A6 (#485), line 1821 | `internal/daemon/inbound.go` | 139-141 | 139-141 | same |
+| A6 (#485), line 1822 | `internal/daemon/inbound.go` | 122-129 | 122-129 | same |
+| A6 (#485), line 1823 | `internal/daemon/browsers.go` | 41 | 41 | same |
+| A6 (#485), line 1823 | `internal/daemon/inbound.go` | 139-141 | 139-141 | same |
+| A6 (#485), line 1823 | `internal/daemon/inbound.go` | 200 | 200 | same |
+| A6 (#485), line 1824 | `internal/daemon/version.go` | 26-28 | 26-28 | same |
+| A6 (#485), line 1826 | `internal/daemon/browsers.go` | 41 | 41 | same |
+| A6 (#485), line 1826 | `internal/daemon/browsers.go` | 58 | 58 | same |
+| A6 (#485), line 1826 | `internal/daemon/browsers.go` | 187 | 187 | same |
+| A6 (#485), line 1827 | `internal/daemon/tool_status.go` | 86-97 | 86-97 | same |
+| A6 (#485), line 1828 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| A6 (#485), line 1828 | `test/fakeext/fakeext.go` | 597 | 597 | same |
+| A6 (#485), line 1830 | `internal/daemon/version_lbatest_test.go` | 17-22 | 17-22 | same |
+| A6 (#485), line 1830 | `internal/daemon/version_lbatest_test.go` | 24-27 | 24-27 | same |
+| A6 (#485), line 1831 | `internal/daemon/version_lbatest_test.go` | 66-90 | 66-90 | same |
+| A6 (#485), line 1838 | `extension/src/dispatch.ts` | 191 | 209 | moved |
+| A6 (#485), line 1839 | `extension/src/dispatch.ts` | 712-716 | 809-813 | moved |
+| A6 (#485), line 1842 | `extension/src/store.ts` | 96-104 | 109-117 | moved |
+| A6 (#485), line 1843 | `extension/src/store.ts` | 117-120 | 130-133 | moved |
+| A6 (#485), line 1843 | `extension/src/store.ts` | 529-551 | 583-605 | moved |
+| A6 (#485), line 1844 | `extension/src/store.ts` | 64 | 74 | moved |
+| A6 (#485), line 1854 | `extension/src/panel_view.ts` | 293-313 | 344-364 | moved |
+| A6 (#485), line 1855 | `extension/src/view_parts.ts` | 8-18 | 8-18 | same |
+| A6 (#485), line 1855 | `extension/src/view_parts.ts` | 29-34 | 29-34 | same |
+| A6 (#485), line 1855 | `extension/src/view_parts.ts` | 36-41 | 36-41 | same |
+| A6 (#485), line 1857 | `extension/src/view_parts.ts` | 45 | 45 | same |
+| A6 (#485), line 1858 | `extension/src/panel_view.ts` | 66-114 | 74-135; `selectPanel` whole. M4 added `pageScripts` and the recording and network rows inside; signature the same. | moved |
+| A6 (#485), line 1861 | `BROWSER_AGENT_SPEC.md` | 854 | 871 | moved |
+| A6 (#485), line 1861 | `BROWSER_AGENT_SPEC.md` | 634 | 651 | moved |
+| A6 (#485), line 1862 | `docs/DEV_SETUP.md` | 479 | 585; The quoted text is the same. The sentence now starts 'The protocol version of M4 is 4, that of M2.2 is 3'. | moved |
+| A6 (#485), line 1863 | `schema/README.md` | 183 | 183 | same |
+| A6 (#485), line 1863 | `schema/README.md` | 201 | 201 | same |
+| A6 (#485), line 1883 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| A6 (#485), line 1883 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| A6 (#485), line 1911 | `internal/daemon/version.go` | 21-31 | 21-31 | same |
+| A6 (#485), line 1911 | `internal/host/conn.go` | 75-84 | 75-84 | same |
+| A6 (#485), line 1929 | `extension/test/dispatch.test.ts` | 274 | 274 | same |
+| A6 (#485), line 1929 | `extension/test/dispatch.test.ts` | 359 | 359 | same |
+| A6 (#485), line 1934 | `test/acceptance/lifecycle_test.go` | 873-891 | 873-891 | same |
+| A7 (#486), line 1963 | `extension/src/native.ts` | 92 | 92 | same |
+| A7 (#486), line 1963 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| A7 (#486), line 1963 | `extension/src/native.ts` | 98-100 | 98-100 | same |
+| A7 (#486), line 1963 | `extension/src/store.ts` | 983-986 | 1077-1080 | moved |
+| A7 (#486), line 1963 | `extension/src/store.ts` | 112-115 | 125-128 | moved |
+| A7 (#486), line 1963 | `extension/src/native.ts` | 17 | 17 | same |
+| A7 (#486), line 1963 | `extension/src/native.ts` | 130-134 | 130-134 | same |
+| A7 (#486), line 1963 | `extension/src/worker.ts` | 126-132 | 164-170 | moved |
+| A7 (#486), line 1963 | `extension/src/panel_view.ts` | 91-94 | 109-112 | moved |
+| A7 (#486), line 1963 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| A7 (#486), line 1963 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| A7 (#486), line 1965 | `internal/daemon/tool_launch.go` | 454-458 | 454-458 | same |
+| A7 (#486), line 1965 | `internal/daemon/tool_launch.go` | 324 | 324 | same |
+| A7 (#486), line 1986 | `internal/daemon/choice.go` | 214-226 | 214-226 | same |
+| A7 (#486), line 1986 | `internal/daemon/tool_launch.go` | 473-477 | 473-477 | same |
+| A7 (#486), line 1990 | `extension/src/native.ts` | 130-134 | 130-134 | same |
+| A7 (#486), line 1990 | `extension/test/native.test.ts` | 103-143 | 103-143 | same |
+| A7 (#486), line 1997 | `internal/daemon/tool_launch.go` | 454-458 | 454-458 | same |
+| A7 (#486), line 1998 | `internal/daemon/tool_launch_lbatest_test.go` | 1047 | 1047 | same |
+| A7 (#486), line 1998 | `internal/daemon/result_test.go` | 467 | 470 | moved |
+| A7 (#486), line 2002 | `extension/src/store.ts` | 112-115 | 125-128 | moved |
+| A7 (#486), line 2003 | `extension/src/store.ts` | 983-986 | 1077-1080 | moved |
+| A7 (#486), line 2018 | `extension/src/native.ts` | 115-121 | 115-121 | same |
+| A7 (#486), line 2019 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| A7 (#486), line 2019 | `extension/src/native.ts` | 116 | 116 | same |
+| A7 (#486), line 2022 | `extension/src/worker.ts` | 235-242 | 296-304; Still the one onMessage listener. M4 added `handlePageScriptsMessage(message)` as the last call. | moved |
+| A7 (#486), line 2041 | `extension/src/native.ts` | 99 | 99 | same |
+| A7 (#486), line 2042 | `extension/src/panel_view.ts` | 91 | 109 | moved |
+| A7 (#486), line 2043 | `extension/src/view_parts.ts` | 8-18 | 8-18 | same |
+| A7 (#486), line 2043 | `extension/src/view_parts.ts` | 23-27 | 23-27 | same |
+| A7 (#486), line 2043 | `extension/src/view_parts.ts` | 29-34 | 29-34 | same |
+| A7 (#486), line 2043 | `extension/src/view_parts.ts` | 36-41 | 36-41 | same |
+| A7 (#486), line 2044 | `extension/src/view_parts.ts` | 46 | 46 | same |
+| A7 (#486), line 2047 | `extension/src/panel_view.ts` | 39 | 46 | moved |
+| A7 (#486), line 2047 | `extension/src/panel_view.ts` | 91-94 | 109-112 | moved |
+| A7 (#486), line 2048 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| A7 (#486), line 2048 | `extension/src/panel_view.ts` | 216-224 | 266-275; `renderStatus` whole. M4 added `renderPageScripts(...)` as the last item. HOST_TEXT is now at :237. | moved |
+| A7 (#486), line 2048 | `extension/src/panel_view.ts` | 262-266 | 313-317; The painter. `pageScripts` added to the destructured view and to the `showStatus` call. | moved |
+| A7 (#486), line 2049 | `extension/src/panel_view.ts` | 197-200 | 240-243 | moved |
+| A7 (#486), line 2050 | `extension/test/panel.test.ts` | 60 | 63 | moved |
+| A7 (#486), line 2050 | `extension/test/panel.test.ts` | 100 | 103; Same test line, still with HOST_TEXT. M4 added `...PAGE_SCRIPTS_OFF` to the expected list. The constant HOST_TEXT is at :63. | moved |
+| A7 (#486), line 2050 | `extension/test/panel.test.ts` | 458-462 | 743-747 | moved |
+| A7 (#486), line 2050 | `extension/test/panel.test.ts` | 464-473 | 749-758 | moved |
+| A7 (#486), line 2050 | `extension/test/panel.test.ts` | 484 | 769 | moved |
+| A7 (#486), line 2056 | `extension/lba.css` | 55 | 55 | same |
+| A7 (#486), line 2056 | `extension/lba.css` | 61 | 61 | same |
+| A7 (#486), line 2056 | `extension/lba.css` | 65 | 65 | same |
+| A7 (#486), line 2056 | `extension/lba.css` | 79 | 79 | same |
+| A7 (#486), line 2056 | `extension/lba.css` | 144 | 144 | same |
+| A7 (#486), line 2056 | `extension/lba.css` | 148 | 148 | same |
+| A7 (#486), line 2062 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| A7 (#486), line 2062 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| A7 (#486), line 2103 | `extension/src/native.ts` | 98-100 | 98-100 | same |
+| A7 (#486), line 2103 | `internal/daemon/tool_launch.go` | 324 | 324 | same |
+| A7 (#486), line 2118 | `internal/daemon/tool_launch_lbatest_test.go` | 1047 | 1047 | same |
+| A7 (#486), line 2130 | `extension/test/native.test.ts` | 103-143 | 103-143 | same |
+| A7 (#486), line 2136 | `internal/daemon/tool_launch_lbatest_test.go` | 1047 | 1047 | same |
+| A8 (#487), line 2156 | `internal/install/install.go` | 39-49 | 39-49 | same |
+| A8 (#487), line 2156 | `internal/paths/paths.go` | 120-123 | 136-139; Now calls the exported ChromeDataDir; name, comment, and path the same. | moved |
+| A8 (#487), line 2156 | `internal/install/install.go` | 33 | 33 | same |
+| A8 (#487), line 2157 | `internal/paths/paths.go` | 26 | 26 | same |
+| A8 (#487), line 2157 | `internal/paths/paths.go` | 157-162 | 173-178 | moved |
+| A8 (#487), line 2158 | `internal/launch/localstate.go` | 29-63 | 29-63 | same |
+| A8 (#487), line 2158 | `internal/launch/localstate.go` | 123-130 | 123-130 | same |
+| A8 (#487), line 2159 | `internal/paths/dir.go` | 23-42 | 23-42 | same |
+| A8 (#487), line 2159 | `internal/daemon/socket.go` | 40-49 | 40-49 | same |
+| A8 (#487), line 2160 | `internal/paths/paths.go` | 27 | 27 | same |
+| A8 (#487), line 2160 | `internal/paths/paths.go` | 192-198 | 197-203 | moved |
+| A8 (#487), line 2161 | `internal/secrets/secrets.go` | 44-63 | 44-63 | same |
+| A8 (#487), line 2161 | `internal/secrets/secrets.go` | 98-112 | 98-112 | same |
+| A8 (#487), line 2161 | `internal/policy/policy.go` | 18-26 | 18-26 | same |
+| A8 (#487), line 2161 | `internal/policy/file.go` | 25-31 | 25-31 | same |
+| A8 (#487), line 2197 | `cmd/lba/main.go` | 42-55 | 42-55 | same |
+| A8 (#487), line 2207 | `internal/paths/dir.go` | 24 | 24 | same |
+| A8 (#487), line 2207 | `internal/pairing/pairing.go` | 61-68 | 61-68 | same |
+| A8 (#487), line 2208 | `internal/paths/dir.go` | 27-41 | 27-41 | same |
+| A8 (#487), line 2216 | `internal/paths/paths.go` | 157-162 | 173-178 | moved |
+| A8 (#487), line 2216 | `internal/paths/testroot_lbatest.go` | 16-23 | 16-23 | same |
+| A8 (#487), line 2217 | `internal/install/install.go` | 60 | 60 | same |
+| A8 (#487), line 2229 | `internal/secrets/secrets.go` | 44-63 | 44-63 | same |
+| A8 (#487), line 2229 | `internal/secrets/secrets.go` | 98-112 | 98-112 | same |
+| A8 (#487), line 2246 | `go.mod` | 8 | 8 | same |
+| A8 (#487), line 2277 | `extension/manifest.json` | 6 | 6 | same |
+| A8 (#487), line 2281 | `internal/paths/paths.go` | 57-66 | 57-66 | same |
+| A8 (#487), line 2282 | `internal/paths/paths.go` | 192-198 | 197-203 | moved |
+| A8 (#487), line 2283 | `internal/paths/paths.go` | 72-83 | 72-83 | same |
+| A8 (#487), line 2283 | `internal/config/config.go` | 62 | 64 | moved |
+| A8 (#487), line 2283 | `internal/config/config.go` | 120 | 125 | moved |
+| A8 (#487), line 2285 | `internal/policy/file.go` | 25-31 | 25-31 | same |
+| A8 (#487), line 2287 | `internal/launch/localstate.go` | 29-63 | 29-63 | same |
+| A8 (#487), line 2287 | `internal/launch/localstate.go` | 87-92 | 87-92 | same |
+| A8 (#487), line 2291 | `internal/paths/paths.go` | 117-118 | 133-134; `ChromeDataDir` is exported now (`internal/paths/paths.go:123-131`) | changed |
+| A8 (#487), line 2299 | `internal/install/install.go` | 68-74 | 68-74 | same |
+| A8 (#487), line 2336 | `Makefile` | 110-112 | 113-115 | moved |
+| A8 (#487), line 2336 | `test/gate/gaterun/row.go` | 716-724 | 797-805 | moved |
+| A9 (#488), line 2352 | `cmd/lba/main.go` | 134-150 | 134-150 | same |
+| A9 (#488), line 2352 | `internal/install/install.go` | 104-114 | 104-114 | same |
+| A9 (#488), line 2353 | `internal/paths/paths.go` | 57-66 | 57-66 | same |
+| A9 (#488), line 2354 | `internal/paths/paths.go` | 110-115 | 110-115 | same |
+| A9 (#488), line 2354 | `internal/pairing/pairing.go` | 5-6 | 5-6 | same |
+| A9 (#488), line 2354 | `internal/pairing/pairing.go` | 236 | 236 | same |
+| A9 (#488), line 2355 | `internal/install/install.go` | 78 | 78 | same |
+| A9 (#488), line 2355 | `internal/install/install.go` | 104-114 | 104-114 | same |
+| A9 (#488), line 2356 | `internal/paths/paths.go` | 108 | 108 | same |
+| A9 (#488), line 2357 | `docs/M4_PROJECT_PLAN.md` | 195 (at m4-plan 102127a) | 295 | moved |
+| A9 (#488), line 2357 | `docs/M4_PROJECT_PLAN.md` | 266 (at m4-plan 102127a) | 366 | moved |
+| A9 (#488), line 2360 | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| A9 (#488), line 2361 | `internal/host/watch.go` | 35-40 | 35-40 | same |
+| A9 (#488), line 2361 | `internal/host/watch.go` | 67-76 | 67-76 | same |
+| A9 (#488), line 2361 | `internal/host/watch.go` | 80-84 | 80-84 | same |
+| A9 (#488), line 2362 | `internal/daemon/socket.go` | 59-65 | 59-65 | same |
+| A9 (#488), line 2394 | `cmd/lba/main.go` | 42-55 | 42-55 | same |
+| A9 (#488), line 2411 | `internal/paths/paths.go` | 57-123 | 57-139; `StateDir` through `RegistrationDir`. M4 added `RecordingsDir` (119) and the exported `ChromeDataDir` (123-131) inside. The other named functions are the same. | moved |
+| A9 (#488), line 2411 | `internal/paths/testroot_lbatest.go` | 10-23 | 10-23 | same |
+| A9 (#488), line 2412 | `go.mod` | 8 | 8 | same |
+| A9 (#488), line 2415 | `internal/paths/paths.go` | 144-154 | 160-170 | moved |
+| A9 (#488), line 2415 | `internal/daemon/socket.go` | 70-88 | 70-88 | same |
+| A9 (#488), line 2415 | `internal/daemon/browsers.go` | 99-126 | 99-126 | same |
+| A9 (#488), line 2416 | `internal/install/install.go` | 104-114 | 104-114 | same |
+| A9 (#488), line 2416 | `internal/install/install.go` | 78 | 78 | same |
+| A9 (#488), line 2425 | `internal/host/watch.go` | 35-40 | 35-40 | same |
+| A9 (#488), line 2425 | `internal/host/watch.go` | 80-84 | 80-84 | same |
+| A9 (#488), line 2425 | `internal/host/watch.go` | 67-76 | 67-76 | same |
+| A9 (#488), line 2426 | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| A9 (#488), line 2427 | `internal/pairing/pairing.go` | 194-204 | 194-204 | same |
+| A9 (#488), line 2438 | `internal/daemon/socket.go` | 40-49 | 40-49 | same |
+| A9 (#488), line 2439 | `internal/paths/paths.go` | 27 | 27 | same |
+| A9 (#488), line 2493 | `test/gate/gaterun/row.go` | 716-724 | 797-805 | moved |
+| A9 (#488), line 2495 | `Makefile` | 110-112 | 113-115 | moved |
+| A9 (#488), line 2495 | `test/gate/gaterun/row.go` | 716-724 | 797-805 | moved |
+| A10 (#489), line 2512 | `Makefile` | 6-9 | 6-10; .PHONY is one line longer: the M3 and M4 targets. It still names no release and no install target. | moved |
+| A10 (#489), line 2513 | `cmd/lba/main.go` | 115-130 | 115-130 | same |
+| A10 (#489), line 2513 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| A10 (#489), line 2513 | `internal/install/install.go` | 60-100 | 60-100 | same |
+| A10 (#489), line 2513 | `internal/install/install.go` | 51-56 | 51-56 | same |
+| A10 (#489), line 2514 | `internal/install/install.go` | 65 | 65 | same |
+| A10 (#489), line 2514 | `internal/paths/paths.go` | 26 | 26 | same |
+| A10 (#489), line 2514 | `internal/paths/paths.go` | 157-162 | 173-178 | moved |
+| A10 (#489), line 2751 | `cmd/lba/main.go` | 115-130 | 115-130 | same |
+| A10 (#489), line 2765 | `internal/paths/testroot_lbatest.go` | 18-23 | 18-23 | same |
+| A10 (#489), line 2765 | `test/gate/gaterun/homes.go` | 179 | 176 | moved |
+| A10 (#489), line 2765 | `test/acceptance/m1_chrome.sh` | 566 | 566 | same |
+| A10 (#489), line 2765 | `test/acceptance/m1_lifecycle.sh` | 2133 | 2133 | same |
+| A10 (#489), line 2765 | `test/investigate/m2/run.sh` | 248 | 248 | same |
+| A10 (#489), line 2765 | `test/investigate/m22/run.sh` | 416 | 416 | same |
+| A10 (#489), line 2767 | `cmd/lba/main_test.go` | 135-146 | 135-146 | same |
+| A10 (#489), line 2768 | `cmd/lba/main_test.go` | 88-96 | 88-96 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 257 | 257 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 272 | 272 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 296 | 296 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 339 | 339 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 367 | 367 | same |
+| A10 (#489), line 2769 | `cmd/lba/main_test.go` | 421 | 421 | same |
+| A10 (#489), line 2770 | `cmd/lba/main_test.go` | 353 | 353 | same |
+| A10 (#489), line 2773 | `cmd/lba/build_test.go` | 387-395 | 387-395 | same |
+| A10 (#489), line 2773 | `cmd/lba/build_test.go` | 60-67 | 60-67 | same |
+| A10 (#489), line 2777 | `internal/paths/paths.go` | 26 | 26 | same |
+| A10 (#489), line 2781 | `cmd/lba/build_test.go` | 41-46 | 41-46 | same |
+| A10 (#489), line 2803 | `internal/paths/paths.go` | 26 | 26 | same |
+| A10 (#489), line 2804 | `internal/install/install.go` | 60-100 | 60-100 | same |
+| A10 (#489), line 2839 | `cmd/lba/main_test.go` | 98-109 | 98-109 | same |
+| A10 (#489), line 2841 | `cmd/lba/build_test.go` | 387-395 | 387-395 | same |
+| A11 (#490), line 2865 | `Makefile` | 15-22 | 16-23 | moved |
+| A11 (#490), line 2866 | `extension/manifest.json` | 7 | 7 | same |
+| A11 (#490), line 2866 | `extension/src/notification.ts` | 11 | 11 | same |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 91 | 95 | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 29 | 33 | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 15-28 | 17-32; PERMISSIONS whole. M4 added `clipboardRead` and `offscreen`. The comment above it is at 9-16. | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 89 | 93 | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 114 | 118 | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 113 | 117 | moved |
+| A11 (#490), line 2867 | `extension/test/manifest.test.ts` | 117-119 | 121-123 | moved |
+| A11 (#490), line 2869 | `cmd/lba/build_test.go` | 196-228 | 196-228 | same |
+| A11 (#490), line 2869 | `cmd/lba/build_test.go` | 313-330 | 313-330 | same |
+| A11 (#490), line 2869 | `cmd/lba/build_test.go` | 150-169 | 150-169 | same |
+| A11 (#490), line 2870 | `cmd/lba/build_test.go` | 225-227 | 225-227 | same |
+| A11 (#490), line 2870 | `NOTICE` | 383-384 | 383-384 | same |
+| A11 (#490), line 2870 | `NOTICE` | 439-446 | 439-446; Same lines. :446 lost the words "without its clipboard rows" (#419). Still no test reads this entry against keys.ts. | same |
+| A11 (#490), line 2871 | `extension/src/psl_data.ts` | 8 | 8; One line. Snapshot is now 2026-12-03 (VERSION 2026-12-03_12-11-11_UTC), the date of the M4 refresh, which the draft allows. Line 9 is the Commit line. | same |
+| A11 (#490), line 2871 | `NOTICE` | 463 | 463; HEAD: "snapshot of 2026-12-03", the date of the M4 refresh (#424), as the draft allows; base had 2026-11-23. | same |
+| A11 (#490), line 2871 | `extension/test/site_key.test.ts` | 100-112 | 100-112 | same |
+| A11 (#490), line 2888 | `extension/test/manifest.test.ts` | 91 | 95 | moved |
+| A11 (#490), line 2896 | `extension/test/manifest.test.ts` | 15-28 | 17-32; PERMISSIONS whole. M4 added `clipboardRead` and `offscreen`. The comment above it is at 9-16. | moved |
+| A11 (#490), line 2909 | `extension/manifest.json` | 9 | 9 | same |
+| A11 (#490), line 2912 | `extension/test/manifest.test.ts` | 29-30 | 33-34 | moved |
+| A11 (#490), line 2913 | `extension/test/manifest.test.ts` | 91 | 95 | moved |
+| A11 (#490), line 2914 | `extension/test/manifest.test.ts` | 95-100 | 99-104 | moved |
+| A11 (#490), line 2916 | `extension/test/manifest.test.ts` | 43-45 | 47-49 | moved |
+| A11 (#490), line 2916 | `extension/test/manifest.test.ts` | 138-140 | 142-144 | moved |
+| A11 (#490), line 2949 | `Makefile` | 6-9 | 6-10; .PHONY is one line longer: the M3 and M4 targets. It still names no release and no install target. | moved |
+| A11 (#490), line 2949 | `Makefile` | 13 | 14 | moved |
+| A11 (#490), line 2955 | `NOTICE` | 383-384 | 383-384 | same |
+| A11 (#490), line 2957 | `cmd/lba/build_test.go` | 196 | 196 | same |
+| A11 (#490), line 2958 | `cmd/lba/build_test.go` | 82-110 | 82-110 | same |
+| A11 (#490), line 2959 | `extension/src/keys.ts` | 1-14 | 1-14; Header still names USKeyboardLayout.ts, macEditingCommands.ts, and 'See NOTICE' (line 14). Added a sentence on insertWhole (#546); dropped 'without its clipboard rows (D14)'. | same |
+| A11 (#490), line 2959 | `extension/test/site_key.test.ts` | 100-112 | 100-112 | same |
+| A11 (#490), line 2972 | `cmd/lba/build_test.go` | 451-509 | 451-509 | same |
+| A11 (#490), line 2972 | `cmd/lba/build_test.go` | 552-560 | 552-560 | same |
+| A11 (#490), line 2979 | `cmd/lba/build_test.go` | 1257-1262 | 1259-1264 | moved |
+| A11 (#490), line 2984 | `NOTICE` | 459-468 | 459-468; Same lines. The entry now has the snapshot of 2026-12-03, VERSION 2026-12-03_12-11-11_UTC, COMMIT adbe358. | same |
+| A11 (#490), line 3031 | `extension/test/site_key.test.ts` | 100-112 | 100-112 | same |
+| A12 (#491), line 3045 | `internal/policy/policy.go` | 1-8 | 1-8 | same |
+| A12 (#491), line 3045 | `internal/policy/policy.go` | 61-70 | 61-70 | same |
+| A12 (#491), line 3045 | `internal/policy/policy.go` | 177-195 | 177-195 | same |
+| A12 (#491), line 3045 | `internal/policy/policy.go` | 106-122 | 106-122 | same |
+| A12 (#491), line 3045 | `internal/policy/policy.go` | 28-33 | 28-33 | same |
+| A12 (#491), line 3047 | `internal/policy/policy.go` | 330-333 | 330-333 | same |
+| A12 (#491), line 3048 | `internal/daemon/lifecycle.go` | 198 | 198 | same |
+| A12 (#491), line 3048 | `internal/daemon/lifecycle.go` | 148 | 148 | same |
+| A12 (#491), line 3048 | `internal/daemon/lifecycle.go` | 152 | 152 | same |
+| A12 (#491), line 3048 | `internal/daemon/policy.go` | 44-62 | 44-62 | same |
+| A12 (#491), line 3049 | `internal/daemon/tools.go` | 199-213 | 285-299 | moved |
+| A12 (#491), line 3049 | `internal/daemon/mcp.go` | 31-34 | 31-34 | same |
+| A12 (#491), line 3049 | `internal/daemon/tools.go` | 236 | 322 | moved |
+| A12 (#491), line 3049 | `internal/daemon/lifecycle.go` | 171 | 171 | same |
+| A12 (#491), line 3050 | `internal/daemon/loop.go` | 236-240 | 236-240 | same |
+| A12 (#491), line 3050 | `internal/daemon/loop.go` | 300-304 | 300-304 | same |
+| A12 (#491), line 3051 | `internal/daemon/choice.go` | 210-212 | 210-212 | same |
+| A12 (#491), line 3051 | `internal/daemon/choice.go` | 215-226 | 215-226 | same |
+| A12 (#491), line 3051 | `internal/daemon/choice.go` | 237-259 | 237-259 | same |
+| A12 (#491), line 3051 | `internal/daemon/choice.go` | 208 | 208 | same |
+| A12 (#491), line 3052 | `internal/policy/policy.go` | 35-45 | 35-45 | same |
+| A12 (#491), line 3052 | `internal/daemon/tool_status.go` | 34-35 | 34-35 | same |
+| A12 (#491), line 3052 | `internal/daemon/tool_status.go` | 93 | 93 | same |
+| A12 (#491), line 3052 | `internal/audit/audit.go` | 67-71 | 67-71 | same |
+| A12 (#491), line 3052 | `internal/daemon/loop.go` | 127-132 | 127-132 | same |
+| A12 (#491), line 3052 | `internal/daemon/loop.go` | 187 | 187 | same |
+| A12 (#491), line 3053 | `internal/policy/policy.go` | 140-150 | 140-150 | same |
+| A12 (#491), line 3079 | `extension/src/cdp_errors.ts` | 54 | 54 | same |
+| A12 (#491), line 3088 | `internal/policy/policy.go` | 61-70 | 61-70 | same |
+| A12 (#491), line 3088 | `internal/policy/policy.go` | 177-195 | 177-195 | same |
+| A12 (#491), line 3089 | `internal/policy/policy.go` | 49-59 | 49-59 | same |
+| A12 (#491), line 3098 | `internal/policy/policy.go` | 88-125 | 88-125 | same |
+| A12 (#491), line 3098 | `internal/policy/file.go` | 25 | 25 | same |
+| A12 (#491), line 3098 | `internal/policy/file.go` | 31 | 31 | same |
+| A12 (#491), line 3098 | `internal/policy/file.go` | 43-62 | 43-62 | same |
+| A12 (#491), line 3106 | `internal/policy/policy.go` | 106-122 | 106-122 | same |
+| A12 (#491), line 3124 | `internal/policy/policy.go` | 111 | 111 | same |
+| A12 (#491), line 3125 | `internal/daemon/policy.go` | 100-119 | 100-119 | same |
+| A12 (#491), line 3126 | `internal/policy/policy.go` | 118-121 | 118-121 | same |
+| A12 (#491), line 3126 | `internal/daemon/policy.go` | 66-73 | 66-73 | same |
+| A12 (#491), line 3127 | `internal/policy/policy.go` | 35-45 | 35-45 | same |
+| A12 (#491), line 3127 | `internal/policy/policy.go` | 140-150 | 140-150 | same |
+| A12 (#491), line 3131 | `internal/daemon/tools.go` | 84-194 | 84-278; `toolTable` whole, with its closing brace. 22 tools on HEAD. | moved |
+| A12 (#491), line 3146 | `internal/daemon/policy.go` | 18-25 | 18-25 | same |
+| A12 (#491), line 3147 | `internal/daemon/policy.go` | 29-42 | 29-42 | same |
+| A12 (#491), line 3148 | `internal/daemon/policy.go` | 48-62 | 48-62 | same |
+| A12 (#491), line 3149 | `internal/daemon/policy.go` | 100-119 | 100-119 | same |
+| A12 (#491), line 3151 | `internal/daemon/tools.go` | 236 | 322 | moved |
+| A12 (#491), line 3151 | `internal/daemon/mcp.go` | 31-34 | 31-34 | same |
+| A12 (#491), line 3151 | `internal/daemon/loop.go` | 300-304 | 300-304 | same |
+| A12 (#491), line 3151 | `internal/daemon/lifecycle.go` | 100 | 100 | same |
+| A12 (#491), line 3152 | `internal/daemon/loop.go` | 236-240 | 236-240 | same |
+| A12 (#491), line 3175 | `internal/daemon/loop.go` | 242-249 | 242-249 | same |
+| A12 (#491), line 3176 | `internal/daemon/loop.go` | 91-109 | 91-109 | same |
+| A12 (#491), line 3177 | `internal/daemon/choice.go` | 207-208 | 207-208 | same |
+| A12 (#491), line 3177 | `internal/daemon/choice.go` | 202-205 | 202-205 | same |
+| A12 (#491), line 3197 | `internal/daemon/browsers.go` | 114 | 114 | same |
+| A12 (#491), line 3197 | `internal/daemon/browsers.go` | 226 | 226 | same |
+| A12 (#491), line 3197 | `internal/daemon/call.go` | 195 | 195 | same |
+| A12 (#491), line 3197 | `internal/daemon/inbound.go` | 263 | 263 | same |
+| A12 (#491), line 3197 | `internal/daemon/lifecycle.go` | 272 | 272 | same |
+| A12 (#491), line 3197 | `internal/daemon/policy.go` | 76-80 | 76-80 | same |
+| A12 (#491), line 3198 | `internal/daemon/choice.go` | 63 | 63 | same |
+| A12 (#491), line 3198 | `internal/daemon/tool_launch.go` | 141 | 141 | same |
+| A12 (#491), line 3198 | `internal/daemon/tool_launch.go` | 154 | 154 | same |
+| A12 (#491), line 3198 | `internal/daemon/tool_launch.go` | 331 | 331 | same |
+| A12 (#491), line 3199 | `internal/daemon/choice.go` | 210-211 | 210-211 | same |
+| A12 (#491), line 3199 | `internal/daemon/result_test.go` | 516 | 519 | moved |
+| A12 (#491), line 3200 | `internal/daemon/tool_launch.go` | 447-452 | 447-452 | same |
+| A12 (#491), line 3200 | `internal/daemon/tool_launch.go` | 353 | 353 | same |
+| A12 (#491), line 3201 | `internal/daemon/tool_status.go` | 34-35 | 34-35 | same |
+| A12 (#491), line 3201 | `internal/daemon/loop.go` | 187 | 187 | same |
+| A12 (#491), line 3201 | `internal/daemon/loop.go` | 34 | 34 | same |
+| A12 (#491), line 3201 | `internal/daemon/tool_status_test.go` | 25 | 25 | same |
+| A12 (#491), line 3201 | `internal/daemon/tool_status_test.go` | 71 | 71 | same |
+| A12 (#491), line 3201 | `internal/daemon/tool_status_test.go` | 101 | 101 | same |
+| A12 (#491), line 3201 | `internal/audit/audit_test.go` | 238 | 238 | same |
+| A12 (#491), line 3201 | `internal/daemon/policy_lbatest_test.go` | 76-92 | 76-92 | same |
+| A12 (#491), line 3201 | `cmd/lba/mcp_probe_test.go` | 958 | 965 | moved |
+| A12 (#491), line 3209 | `internal/paths/paths.go` | 90 | 90 | same |
+| A12 (#491), line 3209 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| A12 (#491), line 3234 | `internal/daemon/policy_test.go` | 118 | 118 | same |
+| A12 (#491), line 3245 | `internal/daemon/loop_test.go` | 277-303 | 277-303 | same |
+| A12 (#491), line 3245 | `internal/daemon/loop_test.go` | 46-57 | 46-57 | same |
+| A12 (#491), line 3245 | `internal/daemon/policy_test.go` | 118-125 | 118-125 | same |
+| A12 (#491), line 3245 | `internal/daemon/loop_test.go` | 60 | 60 | same |
+| A12 (#491), line 3246 | `internal/daemon/mcp_lbatest_test.go` | 336-346 | 352-362 | moved |
+| A12 (#491), line 3251 | `test/acceptance/m22/rows/cc4.json` | 17-18 | 17-18 | same |
+| A12 (#491), line 3251 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| A13 (#492), line 3266 | `internal/paths/paths.go` | 108 | 108 | same |
+| A13 (#492), line 3266 | `internal/audit/audit.go` | 84-96 | 84-96 | same |
+| A13 (#492), line 3266 | `internal/audit/audit.go` | 112-114 | 112-114 | same |
+| A13 (#492), line 3266 | `internal/daemon/lifecycle.go` | 229-244 | 229-244 | same |
+| A13 (#492), line 3267 | `internal/audit/audit.go` | 29 | 29 | same |
+| A13 (#492), line 3269 | `internal/audit/audit.go` | 1-10 | 1-10 | same |
+| A13 (#492), line 3270 | `internal/pairing/pairing.go` | 1-13 | 1-13 | same |
+| A13 (#492), line 3270 | `internal/pairing/pairing.go` | 194-204 | 194-204 | same |
+| A13 (#492), line 3270 | `internal/pairing/pairing.go` | 44 | 44 | same |
+| A13 (#492), line 3270 | `internal/pairing/pairing.go` | 46 | 46 | same |
+| A13 (#492), line 3270 | `internal/pairing/pairing.go` | 208-227 | 208-227 | same |
+| A13 (#492), line 3271 | `internal/daemon/lifecycle.go` | 157-163 | 157-163 | same |
+| A13 (#492), line 3271 | `internal/pairing/pairing.go` | 61-78 | 61-78 | same |
+| A13 (#492), line 3273 | `internal/daemon/lifecycle.go` | 157-162 | 157-162 | same |
+| A13 (#492), line 3273 | `internal/daemon/lifecycle.go` | 163 | 163 | same |
+| A13 (#492), line 3302 | `internal/paths/paths.go` | 107-108 | 107-108 | same |
+| A13 (#492), line 3310 | `internal/paths/testroot_lbatest_test.go` | 16-36 | 16-37; M4 added the entry RecordingsDir to the map; else the same. | moved |
+| A13 (#492), line 3312 | `internal/pairing/pairing.go` | 194-204 | 194-204 | same |
+| A13 (#492), line 3330 | `internal/pairing/pairing.go` | 159-189 | 159-189 | same |
+| A13 (#492), line 3330 | `internal/pairing/pairing.go` | 7-8 | 7-8 | same |
+| A13 (#492), line 3349 | `internal/audit/audit.go` | 84-96 | 84-96 | same |
+| A13 (#492), line 3351 | `internal/daemon/lifecycle.go` | 162 | 162 | same |
+| A13 (#492), line 3351 | `internal/daemon/lifecycle.go` | 163 | 163 | same |
+| A13 (#492), line 3378 | `internal/pairing/pairing.go` | 46 | 46 | same |
+| A13 (#492), line 3378 | `internal/pairing/pairing.go` | 8-9 | 8-9 | same |
+| A13 (#492), line 3379 | `internal/daemon/loop.go` | 199-202 | 199-202 | same |
+| A13 (#492), line 3414 | `internal/daemon/audit_lbatest_test.go` | 34-41 | 34-41 | same |
+| A13 (#492), line 3414 | `internal/daemon/harness_lbatest_test.go` | 322 | 322 | same |
+| A13 (#492), line 3414 | `internal/pairing/pairing_test.go` | 139 | 139 | same |
+| A13 (#492), line 3415 | `internal/audit/audit_test.go` | 672 | 672 | same |
+| A13 (#492), line 3415 | `internal/pairing/pairing_test.go` | 139 | 139 | same |
+| A13 (#492), line 3415 | `internal/pairing/pairing_test.go` | 150 | 150 | same |
+| A13 (#492), line 3428 | `test/gate/gaterun/row.go` | 181 | 229 | moved |
+| A13 (#492), line 3428 | `test/gate/gaterun/row.go` | 617-618 | 697-698 | moved |
+| A14 (#493), line 3444 | `internal/host/conn.go` | 32 | 32 | same |
+| A14 (#493), line 3444 | `internal/daemon/socket.go` | 59 | 59 | same |
+| A14 (#493), line 3445 | `internal/launch/start.go` | 58 | 58 | same |
+| A14 (#493), line 3446 | `internal/daemon/mcp.go` | 18 | 18 | same |
+| A14 (#493), line 3450 | `cmd/lba/build_test.go` | 196-228 | 196-228 | same |
+| A14 (#493), line 3450 | `extension/test/pages.test.ts` | 214-221 | 230-237 | moved |
+| A14 (#493), line 3450 | `extension/test/pages.test.ts` | 307-311 | 323-327 | moved |
+| A14 (#493), line 3484 | `cmd/lba/build_test.go` | 19 | 19 | same |
+| A14 (#493), line 3484 | `cmd/lba/build_test.go` | 41-46 | 41-46 | same |
+| A14 (#493), line 3484 | `cmd/lba/build_test.go` | 70-80 | 70-80 | same |
+| A14 (#493), line 3485 | `cmd/lba/build_test.go` | 196-228 | 196-228 | same |
+| A14 (#493), line 3499 | `internal/host/conn.go` | 32 | 32 | same |
+| A14 (#493), line 3499 | `internal/daemon/socket.go` | 59 | 59 | same |
+| A14 (#493), line 3500 | `extension/test/pages.test.ts` | 269 | 285 | moved |
+| A14 (#493), line 3502 | `extension/test/pages.test.ts` | 307-311 | 323-327 | moved |
+| A14 (#493), line 3502 | `extension/test/pages.test.ts` | 214-217 | 230-233 | moved |
+| A14 (#493), line 3502 | `extension/test/pages.test.ts` | 1-2 | 1-2 | same |
+| A14 (#493), line 3529 | `extension/test/pages.test.ts` | 269-305 | 285-321 | moved |
+| A14 (#493), line 3532 | `extension/test/pages.test.ts` | 313-315 | 329-331 | moved |
+| A14 (#493), line 3532 | `extension/test/pages.test.ts` | 223-232 | 239-248 | moved |
+| A14 (#493), line 3532 | `extension/test/pages.test.ts` | 328 | 344 | moved |
+| A14 (#493), line 3545 | `test/gate/gaterun/table.go` | 31-46 | 31-49; M4 added the field Cleanup []Step (43-45); no field Sandbox yet. | moved |
+| A14 (#493), line 3546 | `test/gate/gaterun/mcp.go` | 108-145 | 110-147 | moved |
+| A14 (#493), line 3546 | `test/gate/gaterun/mcp.go` | 132 | 134 | moved |
+| A14 (#493), line 3547 | `test/gate/gaterun/homes.go` | 178-181 | 175-178 | moved |
+| A14 (#493), line 3547 | `cmd/lba/main.go` | 119 | 119 | same |
+| A14 (#493), line 3560 | `extension/test/manifest.test.ts` | 108-115 | 112-119 | moved |
+| A14 (#493), line 3561 | `test/gate/gaterun/tapcopy.go` | 71-126 | 71-126 | same |
+| A14 (#493), line 3561 | `test/gate/gaterun/tapcopy.go` | 112-126 | 112-126 | same |
+| A14 (#493), line 3561 | `test/acceptance/m1_lifecycle.sh` | 1030-1032 | 1030-1032 | same |
+| A14 (#493), line 3570 | `internal/daemon/socket.go` | 59 | 59 | same |
+| A14 (#493), line 3570 | `internal/host/conn.go` | 32 | 32 | same |
+| A15 (#494), line 3629 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A15 (#494), line 3629 | `cmd/lba/main.go` | 39-41 | 39-41 | same |
+| A15 (#494), line 3629 | `internal/install/install.go` | 33 | 33 | same |
+| A15 (#494), line 3630 | `internal/install/install.go` | 73 | 73 | same |
+| A15 (#494), line 3631 | `cmd/lba/main.go` | 43-44 | 43-44 | same |
+| A15 (#494), line 3631 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A15 (#494), line 3632 | `test/fakeext/fakeext.go` | 29 | 29 | same |
+| A15 (#494), line 3632 | `test/fakeext/fakeext.go` | 328-331 | 328-331 | same |
+| A15 (#494), line 3632 | `test/acceptance/chain_launch_test.go` | 144 | 144 | same |
+| A15 (#494), line 3632 | `test/acceptance/chain_launch_test.go` | 160 | 160 | same |
+| A15 (#494), line 3632 | `test/acceptance/lifecycle_test.go` | 243 | 243 | same |
+| A15 (#494), line 3632 | `cmd/lba/mcp_probe_test.go` | 389 | 389 | same |
+| A15 (#494), line 3632 | `cmd/lba/main_test.go` | 211-213 | 211-213 | same |
+| A15 (#494), line 3633 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A15 (#494), line 3650 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A15 (#494), line 3654 | `BROWSER_AGENT_SPEC.md` | 675 | 692 | moved |
+| A15 (#494), line 3661 | `internal/install/install.go` | 31-33 | 31-33 | same |
+| A15 (#494), line 3673 | `cmd/lba/main.go` | 36-59 | 36-59 | same |
+| A15 (#494), line 3686 | `cmd/lba/main.go` | 99-110 | 99-110 | same |
+| A15 (#494), line 3686 | `cmd/lba/main.go` | 64-74 | 64-74 | same |
+| A15 (#494), line 3686 | `cmd/lba/main.go` | 32-35 | 32-35 | same |
+| A15 (#494), line 3686 | `cmd/lba/main.go` | 1-3 | 1-3 | same |
+| A15 (#494), line 3689 | `cmd/lba/main_test.go` | 205-244 | 205-244 | same |
+| A15 (#494), line 3689 | `cmd/lba/main_test.go` | 211 | 211 | same |
+| A15 (#494), line 3689 | `cmd/lba/main_test.go` | 213 | 213 | same |
+| A15 (#494), line 3689 | `cmd/lba/main_test.go` | 212 | 212 | same |
+| A15 (#494), line 3689 | `cmd/lba/main_test.go` | 210 | 210 | same |
+| A15 (#494), line 3690 | `cmd/lba/main_test.go` | 246-255 | 246-255 | same |
+| A15 (#494), line 3690 | `cmd/lba/main_test.go` | 113 | 113 | same |
+| A15 (#494), line 3690 | `cmd/lba/main_test.go` | 121 | 121 | same |
+| A15 (#494), line 3691 | `cmd/lba/main_test.go` | 421-467 | 421-467 | same |
+| A15 (#494), line 3691 | `cmd/lba/main_test.go` | 437 | 437 | same |
+| A15 (#494), line 3692 | `test/fakeext/fakeext.go` | 27-29 | 27-29 | same |
+| A15 (#494), line 3706 | `test/fakeext/fakeext.go` | 323-331 | 323-331 | same |
+| A15 (#494), line 3706 | `test/acceptance/chain_launch_test.go` | 144 | 144 | same |
+| A15 (#494), line 3706 | `test/acceptance/chain_launch_test.go` | 160 | 160 | same |
+| A15 (#494), line 3706 | `test/acceptance/lifecycle_test.go` | 243 | 243 | same |
+| A15 (#494), line 3706 | `cmd/lba/mcp_probe_test.go` | 389 | 389 | same |
+| A15 (#494), line 3707 | `test/fakeext/cmd/fakeext/main_test.go` | 285 | 285 | same |
+| A15 (#494), line 3707 | `test/fakeext/cmd/fakeext/main_test.go` | 293 | 293 | same |
+| A15 (#494), line 3707 | `test/fakeext/cmd/fakeext/main_test.go` | 296 | 296 | same |
+| A15 (#494), line 3707 | `test/fakeext/host_test.go` | 139-140 | 139-140 | same |
+| A15 (#494), line 3708 | `test/README.md` | 734 | 911 | moved |
+| A15 (#494), line 3709 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A15 (#494), line 3745 | `BROWSER_AGENT_SPEC.md` | 673 | 690 | moved |
+| A17 (#496), line 3969 | `BROWSER_AGENT_SPEC.md` | 1667 | 1691 | moved |
+| A17 (#496), line 3978 | `extension/src/secrets.ts` | 38-45 | 40-47 | moved |
+| A17 (#496), line 3991 | `extension/src/dispatch.ts` | 122-134 | 124-136 | moved |
+| A17 (#496), line 3992 | `extension/test/fake_chrome.ts` | 1073 | 1134 | moved |
+| A17 (#496), line 3992 | `extension/test/fake_chrome.ts` | 1080 | 1141 | moved |
+| A17 (#496), line 4057 | `test/acceptance/m22/rows/cc4.json` | 408-412 | 408-412 | same |
+| A18 (#497), line 4102 | `internal/launch/localstate.go` | 29-35 | 29-35 | same |
+| A18 (#497), line 4102 | `internal/launch/localstate.go` | 39-63 | 39-63 | same |
+| A18 (#497), line 4102 | `internal/launch/localstate.go` | 32 | 32 | same |
+| A18 (#497), line 4102 | `internal/launch/localstate.go` | 42 | 42 | same |
+| A18 (#497), line 4103 | `internal/daemon/hello.go` | 111-116 | 111-116 | same |
+| A18 (#497), line 4103 | `internal/daemon/hello.go` | 60 | 60 | same |
+| A18 (#497), line 4104 | `extension/src/store.ts` | 529-546 | 583-600 | moved |
+| A18 (#497), line 4104 | `extension/src/browser_view.ts` | 53-71 | 53-71 | same |
+| A18 (#497), line 4104 | `extension/src/browser_view.ts` | 185-188 | 185-188 | same |
+| A18 (#497), line 4104 | `extension/src/browser_view.ts` | 190-199 | 190-199 | same |
+| A18 (#497), line 4104 | `extension/src/browser_view.ts` | 25 | 25 | same |
+| A18 (#497), line 4104 | `internal/daemon/pick.go` | 59-67 | 59-67 | same |
+| A18 (#497), line 4105 | `internal/daemon/tool_launch.go` | 160-163 | 160-163 | same |
+| A18 (#497), line 4105 | `internal/daemon/tool_launch.go` | 468-471 | 468-471 | same |
+| A18 (#497), line 4138 | `internal/launch/localstate.go` | 32 | 32 | same |
+| A18 (#497), line 4138 | `internal/launch/localstate.go` | 42 | 42 | same |
+| A18 (#497), line 4138 | `internal/launch/localstate.go` | 53 | 53 | same |
+| A18 (#497), line 4138 | `internal/launch/localstate.go` | 56 | 56 | same |
+| A18 (#497), line 4148 | `internal/daemon/hello.go` | 111-116 | 111-116 | same |
+| A18 (#497), line 4149 | `internal/daemon/pick.go` | 59-67 | 59-67 | same |
+| A18 (#497), line 4150 | `internal/daemon/hello.go` | 60 | 60 | same |
+| A18 (#497), line 4150 | `internal/daemon/hello.go` | 128-138 | 128-138 | same |
+| A18 (#497), line 4151 | `internal/daemon/tool_launch.go` | 468-471 | 468-471 | same |
+| A18 (#497), line 4151 | `internal/daemon/tool_launch.go` | 161-163 | 161-163 | same |
+| A18 (#497), line 4151 | `internal/daemon/tool_launch.go` | 165-167 | 165-167 | same |
+| A18 (#497), line 4151 | `internal/daemon/result_test.go` | 469 | 472 | moved |
+| A18 (#497), line 4151 | `internal/daemon/tool_launch.go` | 157-159 | 157-159 | same |
+| A18 (#497), line 4151 | `internal/daemon/tool_launch.go` | 172-183 | 172-183 | same |
+| A18 (#497), line 4153 | `extension/src/store.ts` | 95-103 | 108-116 | moved |
+| A18 (#497), line 4153 | `extension/src/store.ts` | 117-120 | 130-133 | moved |
+| A18 (#497), line 4154 | `extension/src/store.ts` | 529-546 | 583-600 | moved |
+| A18 (#497), line 4156 | `extension/src/browser_view.ts` | 39-44 | 39-44 | same |
+| A18 (#497), line 4156 | `extension/src/browser_view.ts` | 53-71 | 53-71 | same |
+| A18 (#497), line 4157 | `extension/src/browser_view.ts` | 190-199 | 190-199 | same |
+| A18 (#497), line 4164 | `extension/src/browser_view.ts` | 12 | 12 | same |
+| A18 (#497), line 4185 | `BROWSER_AGENT_SPEC.md` | 1213 | 1236 | moved |
+| CC1 (#498), line 4254 | `cmd/lba/main.go` | 23 | 23 | same |
+| CC1 (#498), line 4254 | `cmd/lba/main.go` | 42-55 | 42-55 | same |
+| CC1 (#498), line 4255 | `cmd/lba/main.go` | 115-130 | 115-130 | same |
+| CC1 (#498), line 4255 | `internal/install/install.go` | 60-100 | 60-100 | same |
+| CC1 (#498), line 4255 | `internal/install/install.go` | 25 | 25 | same |
+| CC1 (#498), line 4255 | `internal/install/install.go` | 33 | 33 | same |
+| CC1 (#498), line 4256 | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| CC1 (#498), line 4257 | `test/gate/gaterun/homes.go` | 178-181 | 175-178 | moved |
+| CC1 (#498), line 4257 | `test/gate/gaterun/mcp.go` | 387-393 | 389-395 | moved |
+| CC1 (#498), line 4257 | `test/gate/gaterun/row.go` | 204-205 | 254-255 | moved |
+| CC1 (#498), line 4266 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC1 (#498), line 4266 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC1 (#498), line 4266 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC1 (#498), line 4266 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC1 (#498), line 4266 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC1 (#498), line 4266 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC1 (#498), line 4270 | `test/README.md` | 1022 | 1258 | moved |
+| CC1 (#498), line 4281 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC1 (#498), line 4315 | `test/gate/gaterun/homes.go` | 178-181 | 175-178 | moved |
+| CC1 (#498), line 4315 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| CC1 (#498), line 4315 | `extension/src/native.ts` | 92 | 92 | same |
+| CC2 (#499), line 4408 | `extension/src/native.ts` | 101-109 | 101-109 | same |
+| CC2 (#499), line 4408 | `internal/host/relay.go` | 112-131 | 112-131 | same |
+| CC2 (#499), line 4409 | `internal/host/conn.go` | 75-79 | 75-79 | same |
+| CC2 (#499), line 4409 | `internal/daemon/inbound.go` | 148-153 | 148-153 | same |
+| CC2 (#499), line 4409 | `internal/daemon/version.go` | 21-31 | 21-31 | same |
+| CC2 (#499), line 4410 | `internal/daemon/inbound.go` | 155-169 | 155-169 | same |
+| CC2 (#499), line 4410 | `extension/src/dispatch.ts` | 393-396 | 437-440 | moved |
+| CC2 (#499), line 4410 | `extension/src/dispatch.ts` | 712-716 | 809-813 | moved |
+| CC2 (#499), line 4410 | `internal/daemon/inbound.go` | 102-105 | 102-105 | same |
+| CC2 (#499), line 4411 | `test/gate/gaterun/row.go` | 156-166 | 204-214 | moved |
+| CC2 (#499), line 4414 | `internal/daemon/version.go` | 11-19 | 11-19 | same |
+| CC2 (#499), line 4414 | `extension/src/dispatch.ts` | 233-241 | 266-274 | moved |
+| CC2 (#499), line 4415 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| CC2 (#499), line 4415 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| CC2 (#499), line 4417 | `test/acceptance/m1_lifecycle.sh` | 2064-2071 | 2064-2071 | same |
+| CC2 (#499), line 4417 | `test/acceptance/m1_lifecycle.sh` | 1486-1498 | 1486-1498 | same |
+| CC2 (#499), line 4426 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC2 (#499), line 4426 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC2 (#499), line 4426 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC2 (#499), line 4426 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC2 (#499), line 4426 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC2 (#499), line 4426 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC2 (#499), line 4430 | `test/README.md` | 1022 | 1258 | moved |
+| CC2 (#499), line 4441 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC2 (#499), line 4475 | `test/acceptance/m1_lifecycle.sh` | 2064-2071 | 2064-2071 | same |
+| CC2 (#499), line 4475 | `extension/src/native.ts` | 101-109 | 101-109 | same |
+| CC2 (#499), line 4477 | `internal/host/relay.go` | 60-61 | 60-61 | same |
+| CC2 (#499), line 4477 | `internal/host/relay.go` | 126 | 126 | same |
+| CC2 (#499), line 4477 | `internal/host/watch.go` | 93-94 | 93-94 | same |
+| CC2 (#499), line 4490 | `test/README.md` | 1016 | 1252 | moved |
+| CC3 (#500), line 4658 | `docs/DEV_SETUP.md` | 469-479 | 573-585; the text inside changed; this sentence holds | moved |
+| CC3 (#500), line 4659 | `internal/install/install.go` | 51-56 | 51-56 | same |
+| CC3 (#500), line 4660 | `internal/paths/paths.go` | 125-138 | 141-154 | moved |
+| CC3 (#500), line 4661 | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| CC3 (#500), line 4670 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC3 (#500), line 4670 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC3 (#500), line 4670 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC3 (#500), line 4670 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC3 (#500), line 4670 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC3 (#500), line 4670 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC3 (#500), line 4674 | `test/README.md` | 1022 | 1258 | moved |
+| CC3 (#500), line 4685 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC4 (#501), line 4800 | `cmd/lba/main.go` | 134-150 | 134-150 | same |
+| CC4 (#501), line 4800 | `internal/install/install.go` | 104-114 | 104-114 | same |
+| CC4 (#501), line 4801 | `internal/paths/paths.go` | 57-66 | 57-66 | same |
+| CC4 (#501), line 4801 | `internal/paths/paths.go` | 108-115 | 108-115 | same |
+| CC4 (#501), line 4801 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC4 (#501), line 4802 | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| CC4 (#501), line 4802 | `internal/host/watch.go` | 80-84 | 80-84 | same |
+| CC4 (#501), line 4803 | `extension/src/native.ts` | 17-18 | 17-18 | same |
+| CC4 (#501), line 4803 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| CC4 (#501), line 4803 | `extension/src/native.ts` | 130-134 | 130-134 | same |
+| CC4 (#501), line 4804 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| CC4 (#501), line 4804 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| CC4 (#501), line 4813 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC4 (#501), line 4813 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC4 (#501), line 4813 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC4 (#501), line 4813 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC4 (#501), line 4813 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC4 (#501), line 4813 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC4 (#501), line 4817 | `test/README.md` | 1022 | 1258 | moved |
+| CC4 (#501), line 4828 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC4 (#501), line 4875 | `test/gate/gaterun/homes.go` | 359-399 | 315-355 | moved |
+| CC5 (#502), line 5024 | `internal/policy/policy.go` | 61-70 | 61-70 | same |
+| CC5 (#502), line 5025 | `internal/daemon/tools.go` | 82-84 | 82-84; Comment now reads 'every tool of M1, M2.1, M2.2, and the P1 tools of M4'. On HEAD `dev_tools` and `eval_js` also gate tools, besides `screenshot` and `browser_launch`. | same |
+| CC5 (#502), line 5026 | `internal/policy/policy.go` | 38-45 | 38-45 | same |
+| CC5 (#502), line 5027 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC5 (#502), line 5027 | `BROWSER_AGENT_SPEC.md` | 1451 | 1474 | moved |
+| CC5 (#502), line 5027 | `test/acceptance/m22/rows/cc4.json` | 380-398 | 380-398 | same |
+| CC5 (#502), line 5038 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC5 (#502), line 5038 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC5 (#502), line 5038 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC5 (#502), line 5038 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC5 (#502), line 5038 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC5 (#502), line 5038 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC5 (#502), line 5042 | `test/README.md` | 1022 | 1258 | moved |
+| CC5 (#502), line 5053 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC5 (#502), line 5082 | `test/README.md` | 508-509 | 685-686 | moved |
+| CC5 (#502), line 5085 | `internal/daemon/loop.go` | 183-186 | 183-186 | same |
+| CC5 (#502), line 5085 | `internal/audit/audit.go` | 59-62 | 59-62 | same |
+| CC5 (#502), line 5085 | `test/gate/gaterun/match.go` | 17-30 | 17-30 | same |
+| CC6 (#503), line 5179 | `internal/daemon/choice.go` | 215-223 | 215-223 | same |
+| CC6 (#503), line 5180 | `internal/daemon/tool_launch.go` | 310-325 | 310-325 | same |
+| CC6 (#503), line 5180 | `internal/daemon/tool_launch.go` | 455-458 | 455-458 | same |
+| CC6 (#503), line 5182 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| CC6 (#503), line 5182 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| CC6 (#503), line 5184 | `extension/src/native.ts` | 17 | 17 | same |
+| CC6 (#503), line 5184 | `extension/src/native.ts` | 130-134 | 130-134 | same |
+| CC6 (#503), line 5193 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC6 (#503), line 5193 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC6 (#503), line 5193 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC6 (#503), line 5193 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC6 (#503), line 5193 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC6 (#503), line 5193 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC6 (#503), line 5197 | `test/README.md` | 1022 | 1258 | moved |
+| CC6 (#503), line 5208 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC6 (#503), line 5241 | `test/gate/gaterun/homes.go` | 155-176 | 152-173 | moved |
+| CC6 (#503), line 5241 | `test/gate/README.md` | 67 | 71 | moved |
+| CC6 (#503), line 5241 | `internal/daemon/choice.go` | 219 | 219 | same |
+| CC6 (#503), line 5241 | `internal/daemon/tool_launch.go` | 297-325 | 297-325 | same |
+| CC6 (#503), line 5243 | `extension/src/native.ts` | 77-85 | 77-85 | same |
+| CC6 (#503), line 5246 | `test/gate/README.md` | 765-767 | 802-804 | moved |
+| CC6 (#503), line 5246 | `test/gate/README.md` | 69 | 73 | moved |
+| CC6 (#503), line 5247 | `internal/daemon/tool_launch.go` | 136-163 | 136-163 | same |
+| CC7 (#504), line 5378 | `internal/daemon/socket.go` | 40-66 | 40-66 | same |
+| CC7 (#504), line 5378 | `internal/host/conn.go` | 32 | 32 | same |
+| CC7 (#504), line 5381 | `internal/install/install.go` | 38-45 | 38-45 | same |
+| CC7 (#504), line 5381 | `test/gate/gaterun/mcp.go` | 387-393 | 389-395 | moved |
+| CC7 (#504), line 5392 | `internal/paths/paths.go` | 123 | 139; Now calls the exported ChromeDataDir; path the same. | moved |
+| CC7 (#504), line 5392 | `internal/paths/paths.go` | 177-186 | 121-131; Dossier range 193-192 is wrong. The function is renamed to the exported ChromeDataDir and moved up, before LocalStatePath; body the same, comment has one more line. | moved |
+| CC7 (#504), line 5392 | `internal/paths/paths.go` | 57-62 | 57-62 | same |
+| CC7 (#504), line 5392 | `internal/paths/paths.go` | 72-75 | 72-75 | same |
+| CC7 (#504), line 5392 | `internal/paths/paths.go` | 95-100 | 95-100 | same |
+| CC7 (#504), line 5392 | `test/gate/gaterun/row.go` | 716-722 | 797-803 | moved |
+| CC7 (#504), line 5396 | `test/README.md` | 1022 | 1258 | moved |
+| CC7 (#504), line 5407 | `test/README.md` | 1045-1055 | 1285-1297; M4 added the two dry-run lines of the m4 table to the code block; the sentence on no grant and no unlocked screen is the same. | moved |
+| CC7 (#504), line 5441 | `extension/src/native.ts` | 45-64 | 45-64 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 13-18 | 13-18; Still a clone of a private repository. The command is `git clone --branch m4 ...`, base had m2.2. | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 22-32 | 22-32 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 75-83 | 75-83 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 91-99 | 91-99 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 101-105 | 101-105 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 124 | 124 | same |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 127 | 127; the line now reads "Verified 2026-12-02 (gate step G-C of M3, ...)", not "No run of this entry with `lba` is recorded yet." | changed |
+| B1 (#505), line 5504 | `docs/DEV_SETUP.md` | 145-163 | 165-192; the Hermes part is rewritten: "Verified 2026-12-01 on `lba` with Hermes `ae2a81c`" | changed |
+| B1 (#505), line 5504 | `BROWSER_AGENT_SPEC.md` | 507 | 512 | moved |
+| B1 (#505), line 5504 | `extension/manifest.json` | 6 | 6 | same |
+| B1 (#505), line 5504 | `go.mod` | 3 | 3 | same |
+| B1 (#505), line 5549 | `BROWSER_AGENT_SPEC.md` | 194 | 195 | moved |
+| B1 (#505), line 5553 | `docs/DEV_SETUP.md` | 75-89 | 75-89 | same |
+| B1 (#505), line 5554 | `docs/DEV_SETUP.md` | 117-127 | 117-127; Same lines. :127 gained the verified run of 2026-12-02 (G-C of M3). The check of the entry moved from :129 to :145. | same |
+| B1 (#505), line 5554 | `docs/DEV_SETUP.md` | 145-163 | 165-192; the text inside changed; this sentence holds | moved |
+| B1 (#505), line 5555 | `docs/DEV_SETUP.md` | 129 | 145; The browser_status check paragraph. Now "In M4, protocol_version is 4"; permissions is still "site permissions (M2.2)"; same key list. | moved |
+| B1 (#505), line 5555 | `docs/DEV_SETUP.md` | 195-209 | 239-253 | moved |
+| B1 (#505), line 5555 | `extension/src/prompt_view.ts` | 83-89 | 83-89 | same |
+| B1 (#505), line 5555 | `BROWSER_AGENT_SPEC.md` | 375 | 377 | moved |
+| B1 (#505), line 5557 | `docs/DEV_SETUP.md` | 431-435 | 531-535 | moved |
+| B1 (#505), line 5567 | `extension/src/panel_view.ts` | 191 | 234 | moved |
+| B1 (#505), line 5598 | `docs/DEV_SETUP.md` | 77-81 | 77-81 | same |
+| B1 (#505), line 5602 | `extension/src/prompt_view.ts` | 83 | 83 | same |
+| B1 (#505), line 5602 | `extension/src/prompt_view.ts` | 88-89 | 88-89 | same |
+| B1 (#505), line 5602 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B1 (#505), line 5603 | `extension/src/prompt_kinds_view.ts` | 115-118 | 121-124 | moved |
+| B1 (#505), line 5603 | `docs/DEV_SETUP.md` | 198 | 242 | moved |
+| B1 (#505), line 5605 | `extension/src/prompt_kinds_view.ts` | 173-174 | 196-197 | moved |
+| B1 (#505), line 5605 | `extension/src/prompt_kinds_view.ts` | 193-194 | 216-217 | moved |
+| B1 (#505), line 5606 | `BROWSER_AGENT_SPEC.md` | 375 | 377 | moved |
+| B1 (#505), line 5612 | `docs/DEV_SETUP.md` | 124 | 124 | same |
+| B1 (#505), line 5613 | `docs/DEV_SETUP.md` | 149-163 | 169-192; Config text to the end of the Hermes part. Still mcp_servers, the args list, `hermes mcp test lba`, `-t lba` (:184). HEAD :187 still says `/reload-mcp`. | moved |
+| B1 (#505), line 5614 | `internal/config/config.go` | 65-70 | 67-73; Flag set of `lba mcp`. M4 added `--dev-tools` at 72, as the draft says. `--client-name` is at 73. | moved |
+| B1 (#505), line 5623 | `extension/manifest.json` | 6 | 6 | same |
+| B1 (#505), line 5623 | `internal/paths/paths.go` | 26 | 26 | same |
+| B1 (#505), line 5627 | `internal/paths/paths.go` | 27 | 27 | same |
+| B1 (#505), line 5627 | `internal/paths/paths.go` | 192-198 | 197-203 | moved |
+| B1 (#505), line 5627 | `internal/paths/dir.go` | 38-40 | 38-40 | same |
+| B1 (#505), line 5628 | `BROWSER_AGENT_SPEC.md` | 501 | 506 | moved |
+| B1 (#505), line 5628 | `BROWSER_AGENT_SPEC.md` | 540 | 545 | moved |
+| B1 (#505), line 5629 | `go.mod` | 3 | 3 | same |
+| B1 (#505), line 5629 | `docs/DEV_SETUP.md` | 24 | 24 | same |
+| B1 (#505), line 5631 | `docs/DEV_SETUP.md` | 9 | 9 | same |
+| B1 (#505), line 5640 | `internal/install/install_test.go` | 391-403 | 391-403 | same |
+| B1 (#505), line 5640 | `extension/test/manifest.test.ts` | 166-169 | 170-173 | moved |
+| B1 (#505), line 5641 | `cmd/lba/main.go` | 36-58 | 36-58 | same |
+| B2 (#506), line 5713 | `docs/DEV_SETUP.md` | 131-132 | 147-148 | moved |
+| B2 (#506), line 5713 | `docs/DEV_SETUP.md` | 447-467 | 547-571; the heading is now "Faults of the M2.2 and M4 tools", with four M4 codes at its end | changed |
+| B2 (#506), line 5713 | `docs/DEV_SETUP.md` | 469-479 | 573-585; the part has no word "rebuild", on main and at a672bd5 | changed |
+| B2 (#506), line 5713 | `docs/DEV_SETUP.md` | 481-498 | 587-604 | moved |
+| B2 (#506), line 5713 | `BROWSER_AGENT_SPEC.md` | 366-383 | 368-385 | moved |
+| B2 (#506), line 5761 | `internal/daemon/choice.go` | 215-226 | 215-226 | same |
+| B2 (#506), line 5763 | `internal/daemon/choice.go` | 231-260 | 231-260 | same |
+| B2 (#506), line 5763 | `docs/DEV_SETUP.md` | 132-141 | 148-157 | moved |
+| B2 (#506), line 5764 | `docs/DEV_SETUP.md` | 451-452 | 551-552 | moved |
+| B2 (#506), line 5766 | `docs/DEV_SETUP.md` | 467 | 567 | moved |
+| B2 (#506), line 5767 | `BROWSER_AGENT_SPEC.md` | 366-375 | 368-377 | moved |
+| B2 (#506), line 5768 | `BROWSER_AGENT_SPEC.md` | 379-382 | 381-384 | moved |
+| B2 (#506), line 5769 | `BROWSER_AGENT_SPEC.md` | 377-382 | 379-384 | moved |
+| B2 (#506), line 5770 | `BROWSER_AGENT_SPEC.md` | 372 | 374 | moved |
+| B2 (#506), line 5770 | `extension/src/cdp_errors.ts` | 179-186 | 208-215 | moved |
+| B2 (#506), line 5773 | `internal/paths/paths.go` | 27 | 27 | same |
+| B2 (#506), line 5773 | `internal/paths/paths.go` | 38 | 38 | same |
+| B2 (#506), line 5773 | `internal/paths/paths.go` | 192-198 | 197-203 | moved |
+| B2 (#506), line 5774 | `internal/paths/dir.go` | 16-42 | 16-42 | same |
+| B2 (#506), line 5776 | `docs/DEV_SETUP.md` | 481-488 | 587-594 | moved |
+| B2 (#506), line 5806 | `docs/DEV_SETUP.md` | 487 | 593 | moved |
+| B2 (#506), line 5806 | `docs/DEV_SETUP.md` | 498 | 604 | moved |
+| B2 (#506), line 5807 | `internal/paths/paths.go` | 57-66 | 57-66 | same |
+| B2 (#506), line 5807 | `internal/paths/paths.go` | 108-123 | 108-139; Same five functions; M4 added RecordingsDir (117-119) and the exported ChromeDataDir (121-131) inside the range. | moved |
+| B2 (#506), line 5808 | `extension/src/store.ts` | 17 | 18 | moved |
+| B2 (#506), line 5808 | `extension/src/store.ts` | 40-41 | 41-42 | moved |
+| B2 (#506), line 5810 | `internal/paths/paths.go` | 72-105 | 72-105 | same |
+| B2 (#506), line 5811 | `internal/paths/paths.go` | 30 | 30 | same |
+| B2 (#506), line 5817 | `extension/test/manifest.test.ts` | 166-169 | 170-173 | moved |
+| B2 (#506), line 5817 | `internal/install/install_test.go` | 391-403 | 391-403 | same |
+| B3 (#507), line 5887 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B3 (#507), line 5889 | `BROWSER_AGENT_SPEC.md` | 1682-1700 | 1706-1724; Still 18 items. Items 14 and 16 gained dated decisions of 2026-12-04 (#464; PSL snapshot of M4, 2026-12-03). | moved |
+| B3 (#507), line 5889 | `BROWSER_AGENT_SPEC.md` | 427-441 | 429-443; Section 12.5, heading to the row Extensions. Only the row Text input changed: it gained the decision of 2026-12-04 (#546, AM81). | moved |
+| B3 (#507), line 5889 | `docs/DEV_SETUP.md` | 413-423 | 494-504; Section 'Limits of M2.2' whole. One sentence added: 'M4 refreshed the snapshot'. HEAD also has a new section 'Limits of M4' at 506-521. | moved |
+| B3 (#507), line 5916 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B3 (#507), line 5926 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B3 (#507), line 5928 | `internal/daemon/result.go` | 51-60 | 51-62; Same span: blank line, comment 52-59, struct head 60-62. The whole struct ends at 76. M4 added six page keys: console, requests, headers, script, clipboard, downloads. | moved |
+| B3 (#507), line 5930 | `internal/paths/paths.go` | 30 | 30 | same |
+| B3 (#507), line 5930 | `internal/paths/paths.go` | 72-105 | 72-105 | same |
+| B3 (#507), line 5930 | `internal/paths/paths.go` | 118 | 134; Now calls the exported ChromeDataDir; path the same. | moved |
+| B3 (#507), line 5931 | `internal/audit/audit.go` | 29-72 | 29-72 | same |
+| B3 (#507), line 5931 | `internal/audit/audit.go` | 84-96 | 84-96 | same |
+| B3 (#507), line 5931 | `internal/daemon/auditmask.go` | 24-66 | 24-66 | same |
+| B3 (#507), line 5931 | `BROWSER_AGENT_SPEC.md` | 174-175 | 175-176 | moved |
+| B3 (#507), line 5932 | `extension/src/store.ts` | 16-49 | 17-59; STORAGE_KEYS whole. M4 added four keys, all in the session area: download_log, page_scripts, network_tabs, recording_tabs. No chrome.storage.sync in extension/src. | moved |
+| B3 (#507), line 5933 | `docs/DEV_SETUP.md` | 352-393 | 399-440 | moved |
+| B3 (#507), line 5940 | `internal/paths/paths.go` | 57-66 | 57-66 | same |
+| B3 (#507), line 5940 | `internal/paths/paths.go` | 108-123 | 108-139; Same five functions; M4 added RecordingsDir (117-119) and the exported ChromeDataDir (121-131) inside the range. | moved |
+| B3 (#507), line 5940 | `internal/install/install.go` | 49 | 49 | same |
+| B3 (#507), line 5941 | `extension/src/store.ts` | 16-49 | 17-59; STORAGE_KEYS whole. M4 added four keys, all in the session area: download_log, page_scripts, network_tabs, recording_tabs. No chrome.storage.sync in extension/src. | moved |
+| B3 (#507), line 5947 | `BROWSER_AGENT_SPEC.md` | 130 | 131 | moved |
+| B3 (#507), line 5948 | `BROWSER_AGENT_SPEC.md` | 136 | 137 | moved |
+| B3 (#507), line 5948 | `BROWSER_AGENT_SPEC.md` | 449 | 451 | moved |
+| B3 (#507), line 5949 | `BROWSER_AGENT_SPEC.md` | 139 | 140 | moved |
+| B3 (#507), line 5950 | `BROWSER_AGENT_SPEC.md` | 194 | 195 | moved |
+| B3 (#507), line 5951 | `BROWSER_AGENT_SPEC.md` | 382 | 384 | moved |
+| B3 (#507), line 5952 | `BROWSER_AGENT_SPEC.md` | 1768 | 2186 | moved |
+| B3 (#507), line 5953 | `BROWSER_AGENT_SPEC.md` | 1636 | 1660 | moved |
+| B3 (#507), line 5954 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B3 (#507), line 5955 | `BROWSER_AGENT_SPEC.md` | 138 | 139 | moved |
+| B3 (#507), line 5956 | `BROWSER_AGENT_SPEC.md` | 505 | 510 | moved |
+| B3 (#507), line 5956 | `BROWSER_AGENT_SPEC.md` | 507 | 512 | moved |
+| B3 (#507), line 5956 | `BROWSER_AGENT_SPEC.md` | 508 | 513 | moved |
+| B3 (#507), line 5957 | `BROWSER_AGENT_SPEC.md` | 501 | 506 | moved |
+| B3 (#507), line 5957 | `BROWSER_AGENT_SPEC.md` | 540 | 545 | moved |
+| B3 (#507), line 5963 | `BROWSER_AGENT_SPEC.md` | 186 | 187 | moved |
+| B3 (#507), line 5963 | `BROWSER_AGENT_SPEC.md` | 194 | 195 | moved |
+| B3 (#507), line 5964 | `BROWSER_AGENT_SPEC.md` | 194 | 195 | moved |
+| B3 (#507), line 5965 | `BROWSER_AGENT_SPEC.md` | 190 | 191 | moved |
+| B3 (#507), line 5965 | `BROWSER_AGENT_SPEC.md` | 275 | 277 | moved |
+| B3 (#507), line 5966 | `BROWSER_AGENT_SPEC.md` | 130 | 131 | moved |
+| B3 (#507), line 5966 | `BROWSER_AGENT_SPEC.md` | 136 | 137 | moved |
+| B3 (#507), line 5966 | `BROWSER_AGENT_SPEC.md` | 449 | 451 | moved |
+| B3 (#507), line 5967 | `docs/DEV_SETUP.md` | 223 | 267 | moved |
+| B3 (#507), line 5967 | `extension/src/categories.ts` | 1-10 | 1-10 | same |
+| B3 (#507), line 5968 | `extension/src/perm_store.ts` | 1-5 | 1-5 | same |
+| B3 (#507), line 5969 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B3 (#507), line 5971 | `BROWSER_AGENT_SPEC.md` | 139 | 140 | moved |
+| B3 (#507), line 5971 | `BROWSER_AGENT_SPEC.md` | 139 | 140 | moved |
+| B3 (#507), line 5971 | `extension/src/cdp_errors.ts` | 54 | 54 | same |
+| B3 (#507), line 5971 | `extension/src/cdp_errors.ts` | 67 | 67 | same |
+| B3 (#507), line 5972 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B3 (#507), line 5973 | `BROWSER_AGENT_SPEC.md` | 1768 | 2186 | moved |
+| B3 (#507), line 5973 | `BROWSER_AGENT_SPEC.md` | 1768 | 2186 | moved |
+| B3 (#507), line 5974 | `BROWSER_AGENT_SPEC.md` | 382 | 384 | moved |
+| B3 (#507), line 5974 | `BROWSER_AGENT_SPEC.md` | 377-382 | 379-384 | moved |
+| B3 (#507), line 5975 | `BROWSER_AGENT_SPEC.md` | 427-441 | 429-443; Section 12.5, heading to the row Extensions. Only the row Text input changed: it gained the decision of 2026-12-04 (#546, AM81). | moved |
+| B3 (#507), line 5976 | `BROWSER_AGENT_SPEC.md` | 1636 | 1660 | moved |
+| B3 (#507), line 5979 | `BROWSER_AGENT_SPEC.md` | 139 | 140 | moved |
+| B3 (#507), line 5982 | `docs/DEV_SETUP.md` | 9 | 9 | same |
+| B3 (#507), line 5988 | `extension/src/psl_data.ts` | 14 | 14; PSL_VERSION is now "2026-12-03_12-11-11_UTC". The date is still its first 10 characters. | same |
+| B3 (#507), line 5992 | `extension/test/site_key.test.ts` | 100-112 | 100-112 | same |
+| B3 (#507), line 5992 | `internal/install/install_test.go` | 391-403 | 391-403 | same |
+| B3 (#507), line 5994 | `extension/test/site_key.test.ts` | 100 | 100 | same |
+| B3 (#507), line 5996 | `internal/daemon/detect_test.go` | 214-232 | 225-243 | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 165-183 | 204-226; Section Config file. The table gained the rows dev_tools and eval_js, and :218 on eval_js having no flag. | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 185-229 | 228-276; Section Site permissions. It gained the M4 tools in the ask lists and the prompts of file_upload, clipboard, and form_fill. | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 231-350 | 278-397 | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 352-398 | 399-445 | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 400-411 | 447-458; Section 'Hand over' whole. The item 'The start' got M4 sentences (P1 tools return user_has_control; #468 CAPTCHA check after tree reads). The rest is the same. | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 425-445 | 523-545; Section 'Stop and Resume' whole. One M4 paragraph added at 529 (Stop turns Page scripts off, discards recordings, ends network lists). Three controls, resume, shortcut text the same. | moved |
+| B4 (#508), line 6050 | `docs/DEV_SETUP.md` | 447-467 | 547-571; the heading is now "Faults of the M2.2 and M4 tools", with four M4 codes at its end | changed |
+| B4 (#508), line 6053 | `internal/daemon/tools.go` | 84-193 | 84-277; `toolTable` from its first line to the `tab_add` row. HEAD has 22 tools: the fourteen and the eight of M4, as the draft says. | moved |
+| B4 (#508), line 6053 | `internal/daemon/tools.go` | 32 | 32 | same |
+| B4 (#508), line 6053 | `internal/daemon/tools.go` | 89 | 89 | same |
+| B4 (#508), line 6053 | `internal/daemon/tools.go` | 166 | 188 | moved |
+| B4 (#508), line 6053 | `internal/daemon/tools.go` | 199-213 | 285-299 | moved |
+| B4 (#508), line 6054 | `internal/config/config.go` | 173-199 | 178-208; `setKey` whole. HEAD has seven keys: M4 added `dev_tools` and `eval_js` (186-189), as the draft says. | moved |
+| B4 (#508), line 6054 | `internal/config/config.go` | 65-70 | 67-73; Flag set of `lba mcp`. M4 added `--dev-tools` at 72, as the draft says. `--client-name` is at 73. | moved |
+| B4 (#508), line 6055 | `internal/proto/envelope.go` | 166-201 | 172-210; HEAD has 37 codes: the 34 of the base and script_off, not_recording, clipboard_denied at the end, as the draft says M4 adds. | moved |
+| B4 (#508), line 6055 | `schema/messages.schema.json` | 46 | 47 | moved |
+| B4 (#508), line 6088 | `docs/DEV_SETUP.md` | 193 | 237; Same first sentences on the side panel and the small extension window. Gained the decision of 2026-12-04 (#464) on the buttons. | moved |
+| B4 (#508), line 6088 | `docs/DEV_SETUP.md` | 405 | 452 | moved |
+| B4 (#508), line 6088 | `BROWSER_AGENT_SPEC.md` | 375 | 377 | moved |
+| B4 (#508), line 6089 | `docs/DEV_SETUP.md` | 187-213 | 230-257; Still four prompt lines, 500 ms, four choices, closed window as Decline, the site rule. Gained the M4 bullet :234 and #464 text in :237. | moved |
+| B4 (#508), line 6090 | `docs/DEV_SETUP.md` | 215-223 | 259-267 | moved |
+| B4 (#508), line 6091 | `docs/DEV_SETUP.md` | 225-229 | 269-276; Other prompts now has six bullets, base three: the paste chord (:271), file_upload (:272), clipboard read (:273), form_fill ask_each (:274). | moved |
+| B4 (#508), line 6092 | `docs/DEV_SETUP.md` | 231-350 | 278-397 | moved |
+| B4 (#508), line 6093 | `extension/src/cdp_errors.ts` | 54 | 54 | same |
+| B4 (#508), line 6093 | `extension/src/cdp_errors.ts` | 67 | 67 | same |
+| B4 (#508), line 6094 | `docs/DEV_SETUP.md` | 352-398 | 399-445 | moved |
+| B4 (#508), line 6095 | `docs/DEV_SETUP.md` | 400-411 | 447-458; Section 'Hand over' whole. The item 'The start' got M4 sentences (P1 tools return user_has_control; #468 CAPTCHA check after tree reads). The rest is the same. | moved |
+| B4 (#508), line 6096 | `docs/DEV_SETUP.md` | 425-445 | 523-545; Section 'Stop and Resume' whole. One M4 paragraph added at 529 (Stop turns Page scripts off, discards recordings, ends network lists). Three controls, resume, shortcut text the same. | moved |
+| B4 (#508), line 6098 | `docs/DEV_SETUP.md` | 134-141 | 150-157 | moved |
+| B4 (#508), line 6098 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B4 (#508), line 6102 | `docs/DEV_SETUP.md` | 195-198 | 239-242 | moved |
+| B4 (#508), line 6103 | `extension/src/prompt_kinds_view.ts` | 115-118 | 121-124 | moved |
+| B4 (#508), line 6103 | `extension/src/prompt_kinds_view.ts` | 173 | 196 | moved |
+| B4 (#508), line 6103 | `extension/src/prompt_kinds_view.ts` | 193 | 216 | moved |
+| B4 (#508), line 6103 | `extension/src/prompt_kinds_view.ts` | 220 | 243 | moved |
+| B4 (#508), line 6103 | `extension/src/sites_view.ts` | 74 | 74 | same |
+| B4 (#508), line 6103 | `extension/src/sites_view.ts` | 96 | 96 | same |
+| B4 (#508), line 6103 | `extension/src/alert_view.ts` | 52 | 52 | same |
+| B4 (#508), line 6103 | `extension/src/stop.ts` | 16-17 | 17-18 | moved |
+| B4 (#508), line 6103 | `extension/src/browser_view.ts` | 16-19 | 16-19 | same |
+| B4 (#508), line 6104 | `docs/DEV_SETUP.md` | 406-408 | 453-455 | moved |
+| B4 (#508), line 6104 | `docs/DEV_SETUP.md` | 411 | 458 | moved |
+| B4 (#508), line 6104 | `docs/DEV_SETUP.md` | 441 | 541 | moved |
+| B4 (#508), line 6104 | `docs/DEV_SETUP.md` | 445 | 545 | moved |
+| B4 (#508), line 6106 | `docs/DEV_SETUP.md` | 383-384 | 430-431 | moved |
+| B4 (#508), line 6106 | `docs/DEV_SETUP.md` | 255-269 | 302-316 | moved |
+| B4 (#508), line 6117 | `cmd/lba/main.go` | 36-58 | 36-58 | same |
+| B4 (#508), line 6118 | `internal/config/config.go` | 65-70 | 67-73; Flag set of `lba mcp`. M4 added `--dev-tools` at 72, as the draft says. `--client-name` is at 73. | moved |
+| B4 (#508), line 6119 | `internal/daemon/tools.go` | 84-193 | 84-277; `toolTable` from its first line to the `tab_add` row. HEAD has 22 tools: the fourteen and the eight of M4, as the draft says. | moved |
+| B4 (#508), line 6119 | `docs/DEV_SETUP.md` | 143 | 161 | moved |
+| B4 (#508), line 6119 | `docs/DEV_SETUP.md` | 189-191 | 232-235; Four bullets now, base three: :234 lists the M4 tools that ask for the top site; :235 adds downloads_list and record_gif stop. | moved |
+| B4 (#508), line 6120 | `docs/DEV_SETUP.md` | 167-183 | 206-226; Table is :208-216 with seven keys (base five): dev_tools and eval_js added. The order sentence is :220, same text. | moved |
+| B4 (#508), line 6120 | `internal/config/config.go` | 173-199 | 178-208; `setKey` whole. HEAD has seven keys: M4 added `dev_tools` and `eval_js` (186-189), as the draft says. | moved |
+| B4 (#508), line 6121 | `internal/paths/paths.go` | 72-83 | 72-83 | same |
+| B4 (#508), line 6122 | `internal/paths/paths.go` | 57-123 | 57-139; `StateDir` through `RegistrationDir`. M4 added `RecordingsDir` (119) and the exported `ChromeDataDir` (123-131) inside. The other named functions are the same. | moved |
+| B4 (#508), line 6123 | `internal/daemon/result.go` | 58-60 | 60-62; `type pageBlock struct {` with `Untrusted` and `URL`. The whole struct ends at 76; M4 added six P1 keys. | moved |
+| B4 (#508), line 6123 | `internal/daemon/loop.go` | 292-297 | 292-297 | same |
+| B4 (#508), line 6124 | `internal/daemon/tool_status.go` | 27-39 | 27-39 | same |
+| B4 (#508), line 6124 | `docs/DEV_SETUP.md` | 129 | 145; The browser_status check paragraph. Now "In M4, protocol_version is 4"; permissions is still "site permissions (M2.2)"; same key list. | moved |
+| B4 (#508), line 6125 | `BROWSER_AGENT_SPEC.md` | 1551-1567 | 1575-1591; Error codes of 17.4, paragraph and table. The paragraph gained a decision: M4 adds three codes and the texts of path_blocked, table in 17.5. | moved |
+| B4 (#508), line 6125 | `docs/DEV_SETUP.md` | 447-467 | 547-571; the text inside changed; this sentence holds | moved |
+| B4 (#508), line 6126 | `internal/audit/audit.go` | 26-27 | 26-27 | same |
+| B4 (#508), line 6130 | `internal/install/install_test.go` | 391-403 | 391-403 | same |
+| B4 (#508), line 6132 | `internal/proto/schema_test.go` | 440-442 | 440-442 | same |
+| B4 (#508), line 6132 | `extension/test/fixtures.test.ts` | 161 | 161 | same |
+| B4 (#508), line 6139 | `internal/policy/policy.go` | 88 | 88 | same |
+| B4 (#508), line 6139 | `test/acceptance/m1_investigate_test.go` | 120 | 120 | same |
+| B4 (#508), line 6140 | `extension/test/pages.test.ts` | 55-62 | 55-62 | same |
+| B5 (#509), line 6178 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6178 | `BROWSER_AGENT_SPEC.md` | 687-690 | 704-707 | moved |
+| B5 (#509), line 6178 | `BROWSER_AGENT_SPEC.md` | 701-702 | 718-719 | moved |
+| B5 (#509), line 6181 | `internal/daemon/socket.go` | 70-88 | 70-88 | same |
+| B5 (#509), line 6181 | `cmd/lba/main.go` | 39-41 | 39-41 | same |
+| B5 (#509), line 6183 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6183 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B5 (#509), line 6183 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B5 (#509), line 6183 | `BROWSER_AGENT_SPEC.md` | 690 | 707 | moved |
+| B5 (#509), line 6223 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6225 | `extension/src/checks/pipeline.ts` | 54 | 56 | moved |
+| B5 (#509), line 6228 | `BROWSER_AGENT_SPEC.md` | 198-199 | 199-200 | moved |
+| B5 (#509), line 6228 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6230 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6236 | `BROWSER_AGENT_SPEC.md` | 690 | 707 | moved |
+| B5 (#509), line 6236 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B5 (#509), line 6245 | `extension/manifest.json` | 11 | 11; M4 added `clipboardRead` and `offscreen` to the permission list. Still no host permission, content script, `web_accessible_resources`, or `externally_connectable`. | same |
+| B5 (#509), line 6245 | `extension/test/manifest.test.ts` | 8 | 8 | same |
+| B5 (#509), line 6245 | `extension/test/manifest.test.ts` | 15-28 | 17-32; PERMISSIONS whole. M4 added `clipboardRead` and `offscreen`. The comment above it is at 9-16. | moved |
+| B5 (#509), line 6245 | `extension/test/manifest.test.ts` | 84-92 | 88-96; Same two tests. The second is now named 'has the exact M4 permissions, with clipboardRead and offscreen, and still no banned key'. | moved |
+| B5 (#509), line 6246 | `extension/src/checks/pipeline.ts` | 54 | 56 | moved |
+| B5 (#509), line 6246 | `extension/src/checks/pipeline.ts` | 62-64 | 66-68; M4 added `form_fill` to the `protected` list of STEP_TOOLS. STEP_ORDER (now :56) has the same seven steps. | moved |
+| B5 (#509), line 6246 | `extension/src/checks/pipeline.ts` | 74-81 | 79-91; `owner` 79-82 the same. `stop` 87-91, with a new comment at 84-86, also returns `script_off` for `eval_js` while Page scripts are off. | moved |
+| B5 (#509), line 6246 | `extension/src/checks/site.ts` | 22 | 27; One line. TOP_TOOLS is now exported and has seven more names: form_fill, record_gif, clipboard, network_read, eval_js, console_read, file_upload. Lines 21-26 are its comment. | moved |
+| B5 (#509), line 6247 | `internal/daemon/result.go` | 52-60 | 52-62; Comment 52-59 (two M4 lines added) and struct head 60-62 with `untrusted` and `url`. The whole struct ends at 76 with six P1 keys. | moved |
+| B5 (#509), line 6247 | `internal/daemon/mcp.go` | 9-10 | 9-10 | same |
+| B5 (#509), line 6247 | `internal/daemon/mcp.go` | 26-27 | 26-27 | same |
+| B5 (#509), line 6247 | `extension/src/tab_mode.ts` | 46-49 | 46-49 | same |
+| B5 (#509), line 6247 | `internal/daemon/detect_test.go` | 214 | 225 | moved |
+| B5 (#509), line 6248 | `internal/secrets/secrets.go` | 80-93 | 80-93 | same |
+| B5 (#509), line 6248 | `internal/daemon/tool_secret.go` | 79-112 | 79-108; `typeSecret` whole. The file lookup and `keepSent` moved into `lookupSent` (159-167), which `form_fill` shares. `secret` is still added only by the daemon. | moved |
+| B5 (#509), line 6249 | `extension/src/view_parts.ts` | 4 | 4 | same |
+| B5 (#509), line 6249 | `extension/src/view_parts.ts` | 14-15 | 14-15 | same |
+| B5 (#509), line 6249 | `extension/test/pages.test.ts` | 55-62 | 55-62 | same |
+| B5 (#509), line 6250 | `internal/paths/dir.go` | 23-42 | 23-42 | same |
+| B5 (#509), line 6250 | `internal/daemon/socket.go` | 40-66 | 40-66 | same |
+| B5 (#509), line 6250 | `internal/daemon/socket.go` | 70-88 | 70-88 | same |
+| B5 (#509), line 6250 | `internal/peer/peer.go` | 22-44 | 22-44 | same |
+| B5 (#509), line 6250 | `internal/host/relay.go` | 49-52 | 49-52 | same |
+| B5 (#509), line 6250 | `internal/peer/peer_test.go` | 44-96 | 44-96 | same |
+| B5 (#509), line 6250 | `internal/paths/dir_test.go` | 49-132 | 49-132 | same |
+| B5 (#509), line 6251 | `internal/safefile/safefile.go` | 35-69 | 35-69 | same |
+| B5 (#509), line 6251 | `internal/secrets/secrets.go` | 30-32 | 30-32 | same |
+| B5 (#509), line 6251 | `internal/policy/file.go` | 13-40 | 13-40 | same |
+| B5 (#509), line 6253 | `internal/daemon/tool_secret.go` | 79-112 | 79-108; `typeSecret` whole. The file lookup and `keepSent` moved into `lookupSent` (159-167), which `form_fill` shares. `secret` is still added only by the daemon. | moved |
+| B5 (#509), line 6253 | `internal/daemon/audit_lbatest_test.go` | 481 | 481 | same |
+| B5 (#509), line 6254 | `extension/src/checks/pipeline.ts` | 74-77 | 79-82 | moved |
+| B5 (#509), line 6255 | `internal/launch/start.go` | 22-40 | 22-40 | same |
+| B5 (#509), line 6255 | `internal/launch/start.go` | 58 | 58 | same |
+| B5 (#509), line 6255 | `internal/paths/paths.go` | 42-54 | 42-54 | same |
+| B5 (#509), line 6256 | `internal/daemon/loop.go` | 292-297 | 292-297 | same |
+| B5 (#509), line 6256 | `extension/src/checks/pipeline.ts` | 79-81 | 87-91; `stop` is now three statements: the same stopped check, then `script_off` for `eval_js` while Page scripts are off. | moved |
+| B5 (#509), line 6258 | `extension/src/group.ts` | 330 | 330 | same |
+| B5 (#509), line 6258 | `extension/src/group.ts` | 405-408 | 405-408 | same |
+| B5 (#509), line 6273 | `extension/test/pages.test.ts` | 55-62 | 55-62 | same |
+| B5 (#509), line 6284 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6285 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B5 (#509), line 6286 | `BROWSER_AGENT_SPEC.md` | 690 | 707 | moved |
+| B5 (#509), line 6290 | `cmd/lba/build_test.go` | 196-228 | 196-228 | same |
+| B5 (#509), line 6324 | `BROWSER_AGENT_SPEC.md` | 503 | 508 | moved |
+| B5 (#509), line 6324 | `BROWSER_AGENT_SPEC.md` | 702 | 719 | moved |
+| B5 (#509), line 6324 | `BROWSER_AGENT_SPEC.md` | 690 | 707 | moved |
+| CC8 (#511), line 6537 | `test/gate/README.md` | 63 | 67 | moved |
+| CC8 (#511), line 6537 | `test/gate/README.md` | 755-768 | 792-805 | moved |
+| CC8 (#511), line 6540 | `test/gate/README.md` | 337-345 | 343-351 | moved |
+| CC8 (#511), line 6540 | `test/gate/README.md` | 405-441 | 417-453; Heading through the row activate-parse, as at the base; only the row of shot has more text (#579). | moved |
+| CC8 (#511), line 6542 | `test/gate/clientrun/main.go` | 1-8 (at ea6f3f3) | 1-8 | same |
+| CC8 (#511), line 6543 | `test/gate/gaterun/engine.go` | 251 | 255; Dossier range 250-252 is the new const serverLogName. The function serverLog is at 255 and joins e.out with serverLogName, "server.log". | moved |
+| CC8 (#511), line 6543 | `test/README.md` | 1000 | 1233 | moved |
+| CC8 (#511), line 6543 | `test/README.md` | 1090 | 1342 | moved |
+| CC8 (#511), line 6674 | `test/gate/README.md` | 337-345 | 343-351 | moved |
+| CC8 (#511), line 6702 | `test/gate/gaterun/main.go` | 31 (at ea6f3f3) | 33; The usage line has --record and --evidence, and also --only of M4. | moved |
+| CC8 (#511), line 6800 | `test/README.md` | 994 | 1227 | moved |
+| C1 (#512), line 7009 | `internal/paths/paths.go` | 30 | 30 | same |
+| C1 (#512), line 7010 | `internal/policy/file.go` | 27-40 | 27-40 | same |
+| B7 (#515), line 7467 | `CLAUDE.md` | 7 | 7; the line now reads "through M4, the P1 tools"; draft line 7466 says that #424 changes these texts and that #479 gives the true lines | same |
+| B7 (#515), line 7467 | `CLAUDE.md` | 13 | 15; The license paragraph. The quoted sentence "Until M5, the extension is installed with "load unpacked" ..." is still in it. | moved |
+| B7 (#515), line 7467 | `CLAUDE.md` | 64 | 78 | moved |
+| B7 (#515), line 7467 | `CLAUDE.md` | 69 | 83; the line now reads "`protocol_version` is 4 on every link"; draft line 7466 says that #424 changes these texts and that #479 gives the true lines | moved |
+| B7 (#515), line 7468 | `BROWSER_AGENT_SPEC.md` | 493 | 498 | moved |
+| B7 (#515), line 7468 | `BROWSER_AGENT_SPEC.md` | 496-509 | 501-514 | moved |
+| B7 (#515), line 7468 | `BROWSER_AGENT_SPEC.md` | 539-540 | 544-545 | moved |
+| B7 (#515), line 7468 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B7 (#515), line 7469 | `docs/DEV_SETUP.md` | 13 | 13; Still starts "The repository is private" and names one repository. The branch text is of M4 (project/14, m4), not m2.2. | same |
+| B7 (#515), line 7469 | `docs/DEV_SETUP.md` | 490-498 | 596-604 | moved |
+| B7 (#515), line 7470 | `SPEC_SUMMARY.html` | 241 | 243 | moved |
+| B7 (#515), line 7470 | `SPEC_SUMMARY.html` | 260-264 | 263-267 | moved |
+| B7 (#515), line 7473 | `CLAUDE.md` | 7 | 7; the line now reads "through M4, the P1 tools"; draft line 7466 says that #424 changes these texts and that #479 gives the true lines | same |
+| B7 (#515), line 7473 | `docs/DEV_SETUP.md` | 13 | 13; Still starts "The repository is private" and names one repository. The branch text is of M4 (project/14, m4), not m2.2. | same |
+| B7 (#515), line 7479 | `CLAUDE.md` | 11 | 11; Base :11 was the REPORT.md line (HEAD :13), a wrong cite at base. The cited SPEC_SUMMARY sentence was base :9 and is HEAD :11. | same |
+| B7 (#515), line 7491 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B7 (#515), line 7513 | `docs/DEV_SETUP.md` | 479 | 585; The quoted text is the same. The sentence now starts 'The protocol version of M4 is 4, that of M2.2 is 3'. | moved |
+| B7 (#515), line 7521 | `BROWSER_AGENT_SPEC.md` | 1718-1739 | 1742-1763 | moved |
+| B7 (#515), line 7527 | `BROWSER_AGENT_SPEC.md` | 493 | 498 | moved |
+| B7 (#515), line 7530 | `BROWSER_AGENT_SPEC.md` | 110 | 111; Rule 7 of section 5 is one line. It gained the M4 decisions and the SIZE record of 2026-12-05 (eight lists, each under 3,000 tokens). | moved |
+| B7 (#515), line 7537 | `BROWSER_AGENT_SPEC.md` | 493 | 498 | moved |
+| B7 (#515), line 7538 | `BROWSER_AGENT_SPEC.md` | 499-509 | 504-514 | moved |
+| B7 (#515), line 7544 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| B7 (#515), line 7550 | `BROWSER_AGENT_SPEC.md` | 539 | 544 | moved |
+| B7 (#515), line 7550 | `BROWSER_AGENT_SPEC.md` | 540 | 545 | moved |
+| B7 (#515), line 7551 | `CLAUDE.md` | 5-13 | 5-15; Section State of the project now ends at :15: M3 and M4 text added a paragraph on M4 at :9. Next heading at :17. | moved |
+| B7 (#515), line 7556 | `CLAUDE.md` | 13 | 15; The license paragraph. The quoted sentence "Until M5, the extension is installed with "load unpacked" ..." is still in it. | moved |
+| B7 (#515), line 7558 | `CLAUDE.md` | 15-47 | 17-61; Section Commands. It gained the M3 and M4 targets, the M3 gate steps paragraph (:57), and the M4 gate table paragraph (:61). | moved |
+| B7 (#515), line 7559 | `CLAUDE.md` | 53-75 | 67-97; Section Architecture. It gained the Prompts and P1 tools items; the modes line is :78 and the envelope line is :83. | moved |
+| B7 (#515), line 7560 | `CLAUDE.md` | 64 | 78 | moved |
+| B7 (#515), line 7561 | `CLAUDE.md` | 69 | 83; the line now reads "`protocol_version` is 4 on every link"; draft line 7466 says that #424 changes these texts and that #479 gives the true lines | moved |
+| B7 (#515), line 7563 | `CLAUDE.md` | 77-90 | 99-112; Section Design rules. R8 now also lists clipboardRead and offscreen (M4); R5 and the CDP rule gained M4 text. | moved |
+| B7 (#515), line 7564 | `CLAUDE.md` | 92-94 | 114-116; Section Milestones. The paragraph gained the M3 and M4 test sentences (T11 to T16, T22, and the P1 reruns). | moved |
+| B7 (#515), line 7566 | `docs/DEV_SETUP.md` | 3 | 3; Same line. The list of later sections gained the page scripts, the recordings, and the limits and faults of M4. | same |
+| B7 (#515), line 7567 | `docs/DEV_SETUP.md` | 11-18 | 11-18; Section Clone, same lines. The branch is now m4 (with a note on project/14), not m2.2; the repository is still private. | same |
+| B7 (#515), line 7570 | `docs/DEV_SETUP.md` | 469-479 | 573-585; the text inside changed; this sentence holds | moved |
+| B7 (#515), line 7571 | `docs/DEV_SETUP.md` | 481-498 | 587-604 | moved |
+| B7 (#515), line 7572 | `docs/DEV_SETUP.md` | 413 | 494 | moved |
+| B7 (#515), line 7573 | `SPEC_SUMMARY.html` | 73 | 73 | same |
+| B7 (#515), line 7574 | `SPEC_SUMMARY.html` | 241 | 243 | moved |
+| B7 (#515), line 7575 | `SPEC_SUMMARY.html` | 260-264 | 263-267 | moved |
+| B7 (#515), line 7578 | `test/README.md` | 808 | 985 | moved |
+| B7 (#515), line 7580 | `test/README.md` | 1156-1169 | 1412-1435; Dossier end 1933 is wrong: the section ends at 1435. #424 rewrote the list on 2026-12-04: passed entries are out, and three more paragraphs follow. | moved |
+| B7 (#515), line 7581 | `test/README.md` | 1201 | 2045 | moved |
+| B7 (#515), line 7582 | `test/gate/README.md` | 367 | 377; the line now starts "The live targets of", with no count; the count "The seventeen live targets" is at `:33` | changed |
+| B7 (#515), line 7647 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+| Open notes, line 7678 | `internal/host/relay.go` | 60-61 | 60-61 | same |
+| Open notes, line 7685 | `extension/src/dispatch.ts` | 675 | 771 | moved |
+| plan 7, line 228 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| plan 7, line 241 | `extension/test/manifest.test.ts` | 91 | 95 | moved |
+| plan 7, line 330 | `internal/daemon/mcp.go` | 13 | 13 | same |
+| plan 7, line 330 | `extension/manifest.json` | 4 | 4 | same |
+| plan 7, line 330 | `extension/package.json` | 3 | 3 | same |
+| plan 7, line 330 | `extension/package-lock.json` | 3 | 3 | same |
+| plan 7, line 330 | `extension/package-lock.json` | 9 | 9 | same |
+| plan 7, line 330 | `Makefile` | 16 | 17 | moved |
+| plan 7, line 330 | `cmd/lba/build_test.go` | 25 | 25 | same |
+| plan 7, line 330 | `internal/daemon/mcp_lbatest_test.go` | 173 | 189 | moved |
+| plan 7, line 331 | `internal/daemon/version.go` | 15-18 | 15-18 | same |
+| plan 7, line 331 | `extension/src/dispatch.ts` | 233-242 | 266-275 | moved |
+| plan 7, line 331 | `test/fakeext/fakeext.go` | 689-697 | 689-697 | same |
+| plan 7, line 331 | `extension/test/dispatch.test.ts` | 44-45 | 44-45 | same |
+| plan 7, line 331 | `internal/daemon/version_lbatest_test.go` | 20-21 | 20-21 | same |
+| plan 7, line 331 | `internal/daemon/version_lbatest_test.go` | 26 | 26 | same |
+| plan 7, line 331 | `docs/DEV_SETUP.md` | 479 | 585; The quoted text is the same. The sentence now starts 'The protocol version of M4 is 4, that of M2.2 is 3'. | moved |
+| plan 7, line 331 | `BROWSER_AGENT_SPEC.md` | 634 | 651 | moved |
+| plan 7, line 331 | `BROWSER_AGENT_SPEC.md` | 854 | 871 | moved |
+| plan 7, line 331 | `schema/README.md` | 183 | 183 | same |
+| plan 7, line 331 | `schema/README.md` | 201 | 201 | same |
+| plan 7, line 332 | `extension/manifest.json` | 7 | 7 | same |
+| plan 7, line 332 | `test/gate/scratch/extid_test.go` | 23 | 23 | same |
+| plan 7, line 333 | `internal/daemon/tool_status.go` | 17 | 17 | same |
+| plan 8, line 360 | `extension/src/panel_view.ts` | 194 | 237 | moved |
+| plan 8, line 360 | `extension/src/panel_view.ts` | 218 | 268 | moved |
+| plan 10.5, line 562 | `BROWSER_AGENT_SPEC.md` | 504 | 509 | moved |
+
+### Facts (step 4 and step 5)
+
+| Fact | Check | Expected | Found | Status |
+|---|---|---|---|---|
+| Plan 5, fact 6, repository part | `jq -r '.permissions[]' extension/manifest.json` | No `activeTab`. The M4 permissions are in this list. | `debugger nativeMessaging tabs tabGroups sidePanel storage alarms webNavigation contextMenus notifications declarativeNetRequest downloads clipboardRead offscreen`: fourteen, no `activeTab`. M4 added `clipboardRead` and `offscreen` (#528). | true |
+| Plan 5, fact 8 | `go list -deps ./cmd/lba \| rg -x 'net/http\|crypto/tls'`; `go list -f '{{.ImportPath}}: {{.Imports}}' ./cmd/... ./internal/... \| rg 'net/http\|crypto/tls'`; a search for dial and listen calls in `cmd` and `internal` | The first prints both names. The second prints nothing. Only the two Unix calls. | The first printed `crypto/tls` and `net/http`. The second printed nothing (exit 1). The calls: `internal/host/conn.go:32` (`net.Dial("unix", path)`) and `internal/daemon/socket.go:59` (`net.ListenUnix("unix", ...)`). | true |
+| Plan 5, fact 9 | `rg -n 'func TestNotice' cmd/lba/build_test.go`; `rg -n 'LICENSE\|NOTICE' Makefile` | Three notice tests. No Makefile rule packs `LICENSE` or `NOTICE`. | `TestNoticeEntries` (171), `TestNoticeMatchesLinkedModules` (196), `TestNoticeMatchesLockfile` (313). The Makefile has no match. | true |
+| Plan 5, fact 10 | `rg -n 'ldflags\|trimpath' Makefile`; `rg -n '"0\.1\.0"' internal/daemon/mcp.go extension/manifest.json extension/package.json`; two `CGO_ENABLED=0 go build -trimpath -o <temp>/lba ./cmd/lba` in two copies of the tree from `git archive HEAD`, go1.27.3 darwin/arm64 | No stamp and no `-trimpath`. The literal in the three files. One hash. | The Makefile has no match. `internal/daemon/mcp.go:13`, `extension/manifest.json:4`, `extension/package.json:3`. Build 1: `145e6f7c4697618c228e55385bd53c050bc19d2eb04b074aaa92658494320695`. Build 2: `145e6f7c4697618c228e55385bd53c050bc19d2eb04b074aaa92658494320695`. | true |
+| Plan 5, fact 11 | Read `runUnregister` (`cmd/lba/main.go:134-150`) and `install.Unregister` (`internal/install/install.go:104-114`) | Only the registration file goes. No mode of `lba` reads stdin. | `Unregister` is one `os.Remove` of the registration file. No mode reads an answer of the person. The host mode reads the native messages of Chrome from stdin (`cmd/lba/main.go:67`), and the mode `mcp` reads MCP from stdin: this is the wire, not a question. `register` and `unregister` read no stdin. | true |
+| Plan 5, fact 14 | Read `versionError` (`internal/daemon/version.go:11-19`) and `daemonVersion` (`extension/src/dispatch.ts:437-440`) | A value that is not equal gives `protocol_mismatch`. No window of two versions. | `if got == proto.ProtocolVersion { return nil }`, else `protocol_mismatch`. The extension compares with `PROTOCOL_VERSION` and refuses with `mismatchError` (`dispatch.ts:266-274`). No window. | true |
+| Plan 5, fact 15 | Read `cmd/lba/main.go:36-59` and `checkPeer` (`internal/daemon/socket.go:20`, `:81`; `internal/peer/peer.go:22`) | Host mode for each first word with the prefix. The daemon takes each peer of the same user. | `if strings.HasPrefix(mode, install.OriginPrefix) { mode = "host" }` (`:39`), with no compare with `install.Origin`: outside the package `install`, no non-test file of `cmd` or `internal` names `Origin`. `peer.Check` compares only the effective user id of the peer. | true |
+| Plan 5, fact 16 | `ls README.md CHANGELOG.md docs/user` | None exists. | Three times "No such file or directory". | true |
+| D23, AM39 | Step 1 | `m4` and `m3` are in `main`, and `origin/main` is an ancestor of the work branch. | The three commands exit 0 (the part "The base"). | true |
+| Plan 7.1, S2 | `internal/proto/envelope.go:20`, `extension/src/proto.ts:4`, `jq` on the schema, `rg -n '^### 17\.' BROWSER_AGENT_SPEC.md` | `ProtocolVersion` 4 in Go and TypeScript. Schema `version` `minimum` 4. Each hello schema has `additionalProperties: false` and no `lba_version`. Spec 17.5 and no 17.6. | `const ProtocolVersion = 4`; `export const PROTOCOL_VERSION = 4;`; `"minimum": 4` (`schema/messages.schema.json:31`). `event_hello_host` (797), `event_hello_daemon` (811), `event_hello_extension` (840): each `additionalProperties: false`, none has `lba_version` (no file of `schema`, `internal`, `cmd`, or `extension/src` has the word). The spec has 17.1 to 17.5 (17.5 at 1765), and `## 18.` at 2159. | true |
+| S3 | Read `proto.Decode` (`internal/proto/envelope.go:614-626`), `readLoop` (`internal/daemon/inbound.go:17-34`), `handleHello` (`extension/src/dispatch.ts:874-882`) | `Decode` ignores an unknown field. `readLoop` skips a line that does not decode. `handleHello` reads `protocol_version` first. No schema check at run time in the extension. | `Decode` is `json.Unmarshal` into `Envelope` with no `DisallowUnknownFields`. `readLoop` logs "bad line" and goes on. The first line of `handleHello` is `helloVersions.set(client, versionOf(frame.protocol_version));`. `ajv` is a dev dependency only, and `extension/src/store.ts:570` says "Frames are not checked against the schema here". | true |
+| D11, S5 | Read `checkVersion` (`internal/daemon/inbound.go:149-153`), `daemonVersion`, `internal/host` | The daemon checks the host and the extension. The extension checks the daemon. The host checks nothing and sends its hello only to the daemon sockets. | `onHostHello` (123) and `onExtensionHello` (134) call `checkVersion`. `daemonVersion` at `extension/src/dispatch.ts:437`. No non-test file of `internal/host` compares a version. `c.enqueue(h.hello)` at `internal/host/conn.go:79`. | true |
+| S1, D3, D4 | `rg -n serverVersion internal cmd`; `Makefile:16`; `cmd/lba/build_test.go:25`; `rg -n toolchain go.mod` | `serverVersion` is a `const`, used only for `initialize`. The build line and its pin as in the anchor table. No `toolchain` line. | `const serverVersion = "0.1.0"` (`internal/daemon/mcp.go:13`), used at `:26` (`mcp.Implementation`) and in one test. The build line and the pin are `same` in the citation table. `go.mod` has `go 1.27` and no `toolchain` line. | true |
+| S4 | `rg -n permissionsSite internal cmd`; read `statusFields` (`internal/daemon/tool_status.go:27-39`) | One source of the `permissions` value. No version of the program in `statusFields`. | The constant at `tool_status.go:17`, used at `:91` and in two tests. `statusFields` has `paired`, `protocol_version`, `extension_version`, `group`, `permissions`, the policy summary, `started`, and `stopped`. | true |
+| D10, S6 | `rg -n 'extensionMissing\(' internal cmd`; read `extension/src/panel_view.ts` and `setHostError` | `extensionMissing` is the one place of that fix. The panel shows `HOST_TEXT` for each host fault while no client is live. The text of Chrome is stored and not shown. | `extensionMissing` at `internal/daemon/tool_launch.go:455-458`, called at `:324` (and listed in one test). `hostError = inputs.host_error !== undefined && live.length === 0` (`panel_view.ts:109`), `HOST_TEXT` at `:237`, shown at `:268`. `setHostError` (`extension/src/store.ts:1077`) writes the session key, and the panel reads only whether the key is set (`:109`). | true |
+| E11, CC6 | `extension/src/native.ts` | The worker tries the native port again every 30 seconds. | `ALARM_PERIOD_MINUTES = 0.5` (`:17`), `RETRY_DELAY_MS = 1_000` (`:18`), `linkLost` (`:77`), `alarmTick` (`:130`). | true |
+| D8, S7, AM6 | `cmd/lba/main.go:23`, `:36-59` | Four modes. A wrong first word prints `usage` and exits 2. The origin prefix selects host mode. | `const usage = "usage: lba <host\|mcp\|register\|unregister>\n"`. The switch has `host`, `mcp`, `register`, `unregister`, else `fmt.Fprint(stderr, usage)` and `return 2`. The prefix line is `:39`. | true |
+| D9, E1 | `internal/host/relay.go:50`, `internal/host/watch.go:67-84`, `internal/paths/paths.go` | The host makes the socket folder at each start and ends when a scan fails. `internal/paths` names each path of E1. M4 adds `recordings/`. | `paths.EnsureDir(dir)` in `Run` (`relay.go:50`). `follow` returns the error of `scan` (`watch.go:67-76`, `:80-84`). `paths.go`: `StateDir` 57, `SocketDir` 66, `ConfigDir` 72, `ConfigPath` 86, `UserPolicyPath` 90, `OrgPolicyPath` 95, `AccountsPath` 105, `AuditPath` 108, `PairingPath` 111, `PairingLockPath` 115, `RecordingsDir` 119 (new in M4: `child(StateDir, "recordings")`), `ChromeDataDir` 123 (exported in M4), `LocalStatePath` 134, `RegistrationDir` 139. | true |
+| AM2 | `internal/paths/paths.go:45-54`, `internal/paths/testroot_release.go` | `paths.Home` reads the user record and not `$HOME`. With no tag `lbatest`, `testRoot` returns `""`. | `Home` calls `user.Current` (`currentUser`). `testroot_release.go` (`//go:build !lbatest`): `func testRoot() string { return "" }`. | true |
+| AM66 | `rg -n agmbedgicndepfbaimjnlidgbflgijio --glob '*.go' --glob '!*_test.go'` | One Go constant, `install.ExtensionID`. | Only `internal/install/install.go:25`: `ExtensionID = "agmbedgicndepfbaimjnlidgbflgijio"`. | true |
+| D15, S15 | `internal/policy/policy.go:61-70`, `:177-195`, `:119`; `rg -n 'loadPolicy\(' internal cmd`; `buildTools` | Six section kinds, none from M4. An item under an unknown section counts in `_skipped`. One policy read, at the start. `buildTools` leaves out a tool whose `enabled` gives false. | `kindBlock`, `kindNames`, `kindAutocomplete`, `kindPaths`, `kindCategories`, `kindCategory`, and `kindUnknown`: the lines are the lines of a672bd5. `f.Skipped++` at `:119`, sent as `user_policy_skipped` and `organization_policy_skipped`. `d.loadPolicy()` only at `internal/daemon/lifecycle.go:152`. `if def.enabled != nil && !def.enabled(s) { continue }` (`internal/daemon/tools.go:288`); the switches are `Launch`, `Screenshots`, `DevTools` (`dev_tools`, `--dev-tools`), and `EvalJS` (`eval_js`, no flag). | true |
+| D13, S17 | `internal/audit/audit.go:86-96`, `internal/daemon/lifecycle.go:163`, `:232-244` | `audit.Open` appends with no size check. The daemon opens the log at its start. | `os.OpenFile(path, os.O_WRONLY\|os.O_APPEND\|os.O_CREATE, 0o600)`, then `Chmod`: no size read. `d.audit = d.openAudit()` at `lifecycle.go:163`. | true |
+| D16, S16, AM69 | `extension/src/tools/fileUpload.ts`; the manifest; `extension/test/file_upload.test.ts:596-604` | `file_upload` exists, and the manifest has no `activeTab`. The text for "Not allowed" is on record. | `file_upload` at `internal/daemon/tools.go:174` (`toolFileUpload`, `internal/daemon/tool_upload.go:23`), handler `extension/src/tools/fileUpload.ts`, `DOM.setFileInputFiles` at `:71` in `setFiles`. No `activeTab`. When Chrome answers "Not allowed", the extension returns code `bad_args`, message "Chrome refused DOM.setFileInputFiles.", fix "Check that the file exists, then call file_upload again.", source `builtin`. The text of Chrome does not go out (the test at `file_upload.test.ts:596-604`). `setFiles` is the place for the check of #496. | true |
+| D17, S18 | Fact 8; `rg -n 'fetch\(\|XMLHttpRequest\|WebSocket\|sendBeacon\|EventSource\|importScripts' extension/src`; `jq 'has("content_security_policy")' extension/manifest.json` | No match in code. No `content_security_policy` key. | No match at all (exit 1). `false`. | true |
+| D21 | `jq .minimum_chrome_version extension/manifest.json` | `"125"` | `"125"` (`extension/manifest.json:6`) | true |
+| D24, runner | The usage text of `test/gate/gaterun/main.go:33-34`; `test/README.md` | `--record`, `--evidence`, `--only`, `cleanup`, `$repo`, `$bin`, `$client_<name>`, `host_term`. | Each exists: the table "M3 and M4 names" below has the places. | true |
+| D24, AM14 | Two dry runs of a table of one row (below) | `$$1` loads. `$1` is a table error. | `$$1` loads and prints as `$1`. `$1` gives "reference $1 has no source", exit 1. The merged runner takes `$1` as a reference, so the M5 rows write `$$1`. `test/README.md:1221` says the same, and `docs/M4_ISSUE_DRAFTS.md:624` still has the form `\"$1\"` of the first text of #399. | true |
+| AM14, AM22 | `internal/host/watch.go:39`; `test/fakeext/fakeext.go:29` | The watch has only `NOTE_WRITE`. `DefaultOrigin` is not `install.Origin`. | `Fflags: unix.NOTE_WRITE,` is the only `NOTE_` flag in code. `const DefaultOrigin = "chrome-extension://fakeext/"`. | true |
+| AM15 | `BROWSER_AGENT_SPEC.md:1474`; `OrgPolicyPath` (`internal/paths/paths.go:95-100`) | Under `lbatest` the organization path is inside `LBA_TEST_ROOT`, and a file there gives `organization_policy: unsafe`. | Spec 1474: "12. Organization file on the gate. Under the tag `lbatest`, the organization path is inside `LBA_TEST_ROOT`. A file there is not owned by root, so the gate row reaches `organization_policy: unsafe`." `OrgPolicyPath` returns `<root>/organization/policy.md` with a test root. | true |
+| D26, TBD-3 | `ls -d test/gate/clientrun test/acceptance/m3/tasks/t8.json test/pages/m3/t8` | Each is on `main`. | Each exists. | true |
+| D27 | `rg -n '^[a-z0-9-]+:' Makefile` | Each gate target of M1, M2.1, M2.2, and M4, and `acceptance-m3-rows`. | For gate step G3: `acceptance-chrome` (124), `acceptance-lifecycle` (130), `acceptance-m2` (164), `acceptance-m2-lifecycle` (169), `acceptance-m22` (176), `acceptance-m22-lifecycle` (181), `acceptance-m3-rows` (187), `acceptance-m4` (245), `acceptance-m4-lifecycle` (250). `acceptance-m3-rows` runs `gate-awake`, `gate-preflight`, `gate-run-tools`, and then only `gaterun run --table test/acceptance/m3/rows --step g1 ...`: no `clientrun`, so no client and no model. Not in G3: `investigate` (145), `investigate-m2` (151), `investigate-m22` (157), `investigate-m4` (240), `acceptance-m3-a` (200), `acceptance-m3-b` (216), `acceptance-m3-c` (231), `m3-base` (259). | true |
+| Plan 10.3, SIZE | `make toolsize` (below) | Each tool list of M4, and no `over_budget=true`. | Eight lists, 2,387 to 2,974 tokens, each `over_budget=false`. | true |
+
+No fact of step 5 is false.
+
+### Changes of M3 and M4 that touch M5
+
+1. `ProtocolVersion` is 4 (`internal/proto/envelope.go:20`, `extension/src/proto.ts:4`, the schema `minimum`, and the cited fixtures), so #480 moves it from 4 to 5. The comment of the constant is at `envelope.go:16-19`.
+2. M4 draft A2 (#399) changed the `Makefile` and `test/gate/gaterun`, so #481 adds its targets and its fields after those of M4: `.PHONY` is at `Makefile:6-10`, the usage text at `test/gate/gaterun/main.go:33-34`, `Row` has `Cleanup` (`table.go:31-49`), `builtinNames` has `repo` and `bin` (`refs.go:19`), and `cmdStep` is at `row.go:794-842`.
+3. M4 draft C2 and M3 edited `docs/DEV_SETUP.md`, so each DEV_SETUP line of the research notes moved (research, CIC-24). The parts on `main`: "Hand over" 447-458, "Limits of M2.2" 494-504, "Stop and Resume" 523-545, "Faults of the M2.2 and M4 tools" 547-571, "After a new build" 573-585.
+4. The error code lists end with the three M4 codes `script_off`, `not_recording`, and `clipboard_denied` (`envelope.go:207-209`, `proto.ts:41-43`, the schema `error_code` with 37 codes), and `path_blocked` is in the list (`envelope.go:200`). #480 adds `tool_blocked` and `file_access_off` after them.
+5. `toolTable` has 22 tools, and four switches take a tool out of the list: `launch`, screenshots, `dev_tools`, and `eval_js` (`internal/daemon/tools.go:89`, `:188`, `:197`, `:209`, `:220`, `:270`). Draft CC5 (line 5025 of this file) names only `screenshot` and `browser_launch` as such tools.
+6. The manifest has fourteen permissions: M4 added `clipboardRead` and `offscreen` (#528). The permission test is "manifest.json has the exact M4 permissions, with clipboardRead and offscreen, and still no banned key" (`extension/test/manifest.test.ts:92-96`). Still no `activeTab`, no `icons` key, and no host permission.
+7. `internal/paths` has `RecordingsDir` (`paths.go:119`) and the exported `ChromeDataDir` (`:123-131`). #487 wanted a new function for the data folder (changed citation 3), and #488 names the folder `recordings/`.
+8. The test server has seven routes, with `/upload`, `/auth`, and `/m4/trip` from M4 (changed citation 1). #481 adds its asset route beside them.
+9. M3 put T8 runs on LBA on record (spec `:274`, `test/acceptance/M3.md`), and it verified the Claude Code entry and the Hermes part of `docs/DEV_SETUP.md` on `lba` (changed citations 2, 4, and 5). #483 and #505 start from that.
+10. `CLAUDE.md` states M4 as the present state: line 7 "through M4, the P1 tools", line 15 "Until M5, ...", line 78 "four modes", line 83 "`protocol_version` is 4 on every link". Draft B7 (line 7466 of this file) asked #479 for these true lines.
+11. `test/gate/README.md` counts "The seventeen live targets" at line 33, and line 377 has no count (changed citation 8).
+12. `NOTICE` and `extension/src/psl_data.ts` have the snapshot of the public suffix list of 2026-12-03 (#424).
+13. Spec section 17.5 starts at line 1765, its part "Gate records" is at 2134, and `## 18.` is at 2159. Section 17.5 has no paragraph with the name "Protocol": the M4 text on the version is one sentence in the "Protocol" paragraph of 17.4 (line 1349, "Decision of 2026-11-25 (section 17.5): `protocol_version` is 4 in M4") and the part "New shapes" of 17.5. Draft A1 (line 629 of this file) names "The "Protocol" paragraph of 17.5".
+
+### M3 and M4 names
+
+| Name | Where to find it | Expected | Found on main |
+|---|---|---|---|
+| `gaterun run --record`, `--evidence`, `--only` | the usage text of `test/gate/gaterun/main.go` | each flag exists | `test/gate/gaterun/main.go:33`: `[--record <file name>] [--evidence <folder name>] [--only <id>[,<id>...]] [--dry-run]` |
+| `cleanup`, `$repo`, `$bin`, `$client_<name>`, `host_term`, the check `windows`, `expect.contains` | `test/README.md`, the part of the gate table | each exists, with the meaning of M4 draft A2 | `cleanup` 1050 and 1127; `$repo` 1276; `$bin` 1277; `$client_<key>` 1283 (the pid of the `lba mcp` of the client); `host_term` 1182 (one TERM to the native host of the scratch Chrome); `windows` 1245; `expect` with `contains` 1150 |
+| `ProtocolVersion` 4, and the codes `script_off`, `not_recording`, and `clipboard_denied` at the end of the code lists | `internal/proto/envelope.go`, `extension/src/proto.ts`, the schema | as M4 draft A1 | `envelope.go:20`; `errorCodes` 172-210 with the three codes at 207-209; `proto.ts:4`, `ERROR_CODES` 6-44 with the three at 41-43; schema `error_code` at 47, the last three of its 37 codes |
+| The eight P1 tools in `toolTable`, with the switches `dev_tools` and `eval_js` | `internal/daemon/tools.go`, `internal/config/config.go` | as M4 drafts A6 to A10 and B1 to B3 | `toolTable` at `tools.go:84`: `form_fill` 164, `file_upload` 174, `console_read` 195, `network_read` 207, `record_gif` 218, `clipboard` 248, `downloads_list` 259, `eval_js` 268. `config.go`: `DevTools` 53, `EvalJS` 54, the flag `--dev-tools` 72, the keys `dev_tools` 186 and `eval_js` 188 |
+| The `file_upload` handler and its use of `DOM.setFileInputFiles` | `extension/src/tools/`, the file that #404 added | the place where #496 adds its check | `extension/src/tools/fileUpload.ts`, `setFiles`, the call at `:71` |
+| The spec section 17.5 and its part "Gate records" | `BROWSER_AGENT_SPEC.md` | 17.6 goes after it | 17.5 at 1765, "Gate records" at 2134, `## 18.` at 2159: 17.6 goes before line 2159 |
+| `clientrun grid --test T8`, the cell `claude-sonnet`, `t8.json`, the Claude Code client entry | `test/gate/clientrun/`, `test/acceptance/m3/` | each exists (#511 uses them) | `clientrun grid --test <T8\|T9\|T23\|HARD\|T25\|RETRY>` (`test/gate/clientrun/main.go:13`, `:36`); the cell `claude-sonnet` at `test/acceptance/m3/cells.json:17`; `test/acceptance/m3/tasks/t8.json`; `test/acceptance/m3/clients/claude/` with `client.json`, `mcp.json`, and `mcp-real.json` |
+| `make acceptance-m3-rows`, and the gate targets of M4 | `Makefile` | each exists; `acceptance-m3-rows` needs no model and no client; the list of G3 | `acceptance-m3-rows` 187, `investigate-m4` 240, `acceptance-m4` 245, `acceptance-m4-lifecycle` 250. The list of G3 is in the fact row D27 |
+
+No name is gone.
+
+### The output of `make toolsize`
+
+Run on 2026-12-07 (19:39 UTC) at 8ebb7a7, which has the code of `main` at 196e9d0. Exit 0. The last sixteen lines:
+
+```
+measured screenshot=off tools=17 bytes=9548 tokens=2387
+measured screenshot=on tools=18 bytes=9964 tokens=2491
+measured screenshot=off dev_tools=on eval_js=off tools=20 bytes=11013 tokens=2754
+measured screenshot=on dev_tools=on eval_js=off tools=21 bytes=11429 tokens=2858
+measured screenshot=off dev_tools=off eval_js=on tools=18 bytes=10012 tokens=2503
+measured screenshot=on dev_tools=off eval_js=on tools=19 bytes=10428 tokens=2607
+measured screenshot=off dev_tools=on eval_js=on tools=21 bytes=11477 tokens=2870
+measured screenshot=on dev_tools=on eval_js=on tools=22 bytes=11893 tokens=2974
+projection screenshot=off tools=17 bytes=9548 tokens=2387 over_budget=false
+projection screenshot=on tools=18 bytes=9964 tokens=2491 over_budget=false
+projection screenshot=off dev_tools=on eval_js=off tools=20 bytes=11013 tokens=2754 over_budget=false
+projection screenshot=on dev_tools=on eval_js=off tools=21 bytes=11429 tokens=2858 over_budget=false
+projection screenshot=off dev_tools=off eval_js=on tools=18 bytes=10012 tokens=2503 over_budget=false
+projection screenshot=on dev_tools=off eval_js=on tools=19 bytes=10428 tokens=2607 over_budget=false
+projection screenshot=off dev_tools=on eval_js=on tools=21 bytes=11477 tokens=2870 over_budget=false
+projection screenshot=on dev_tools=on eval_js=on tools=22 bytes=11893 tokens=2974 over_budget=false
+```
+
+### The two dry runs of the forms `$$1` and `$1`
+
+A test table of one row with no Chrome, outside the repository, and `gaterun` built from this tree with the tag `lbatest`. The command of each run: `gaterun run --table <folder> --step g1 --bin <folder> --dry-run`.
+
+The `argv` item `printf %s \"$$1\"`, exit 0:
+
+```
+PASS gate binaries
+TABLE <folder>/t1: 1 files, 1 rows, 1 rows of step g1
+ROW A0-dollar [g1] UC1: The form of a shell argument in a row
+CHROME none
+STEP 1 cmd {"argv":["/bin/sh","-c","printf %s \"$1\"","sh","word"],"expect":{"out":["word"]},"timeout":"10s"}
+```
+
+The `argv` item `printf %s \"$1\"`, exit 1:
+
+```
+FAIL table: <folder>/t2/a0.json: row A0-dollar: step 1 (cmd): reference $1 has no source
+```
+
+The merged runner takes `$$1`. A lone `$1` is a reference with no source, a table error.
+
+BASE: agrees
