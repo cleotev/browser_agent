@@ -2,7 +2,9 @@
 
 Status: Approved (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The person approved the sign-off page v1 (https://claude.ai/artifact/Q668tjgfsp8A5i6EnGs1TF) with the merge policy `auto` and the recommendations of its questions Q1 to Q5, and the approval comment is on #516. M4 is not done, so the board starts only after gate step START.
 
-PLAN_STAGE: done (approved on 2026-12-02; next: gate step START, then `/project-orc 15 --merge-rollup` with the base `m5`)
+Amended on 2026-12-06: the person waived the store submittal (ruling P9) and approved the amendments AM65 to AM76 of section 14. The sign-off page v1 does not cover the amended plan, so the board starts only after the person approves the sign-off page v2.
+
+PLAN_STAGE: 7 (correction of 2026-12-06, section 14: the person approved the amendments; the issues and the epic change, Checks 6, 7, and 11 run, and the sign-off page v2 goes to the person; then gate step START and `/project-orc 15 --merge-rollup` with the base `m5`)
 
 Board: [P15: LBA M5 packaging (#15)](https://github.com/users/cleotev/projects/15), made on 2026-11-30. Slug: `P15-lba-m5`.
 
@@ -706,3 +708,89 @@ The epic is #516. The board P15 has the epic and the 37 issues, each a sub-issue
 | CC9 | #514 | 12 | P2 |
 | B7 | #515 | 12 | P1 |
 | E | #516 | | |
+
+## 14. The store waiver (2026-12-06)
+
+Status of this section: approved on 2026-12-06. The person gave the ruling P9 and then answered "yes" to the amendments AM65 to AM76 as drafted, with the four choices of the planner that the question named: the texts of AM68, the rows of AM71, UC19 as in AM69, and the license line of AM74. The same "yes" lets the planner change the filed issues and the epic. Checks 6, 7, and 11 then run on the changed filed state, and the sign-off page v2 goes to the person.
+
+The first text of each decision, of each amendment, and of each table of sections 2 to 13 stays as it is. Read each one with this section. Where this section and an earlier text differ, this section holds.
+
+### 14.1 Ruling of the person (2026-12-06)
+
+| ID | Question | Ruling |
+|---|---|---|
+| P9 | The M5 plan submits the extension to the Chrome Web Store (D1, D5, D7). Does M5 keep that step? | **No. The store submittal is waived for now.** M5 is a self installation from GitHub. The person chose "waive the store only": `install.sh`, the public release repository, and the stranger test S1 stay. The extension comes from the release zip by "load unpacked". The present extension ID stays. M5 closes with S1. The two other choices were a build from a clone of a public repository, and a build from a clone of the private repository. |
+
+### 14.2 Amendments
+
+| ID | Changes | Text |
+|---|---|---|
+| AM65 | D1, D7, UC17, section 2.8 | **No store item in M5.** M5 submits nothing to the Chrome Web Store. The person opens no developer account and makes no draft upload (AM50 is withdrawn). The one route of the extension is "load unpacked" from the release asset `lba-extension-<VERSION>.zip`. Section 2.8 gets one row, "To: Later": the store item with its listing (UC17), the store ID (D5), the store package, the path of the reviewer (AM41), `activeTab` (D16), the update of a store copy (UC26, D14, panel state V3), the store rows KS1, KS2, KS3, and KS5, the stranger test S2 with the store route, and the release order with a review (AM29). The research findings CWS-1 to CWS-17 and the drafts of #495, #510, #513, and #514 in `docs/M5_ISSUE_DRAFTS.md` stay as the record for that later step. Those four issues close as "not planned", with a comment that names this amendment, and they leave the board and the sub-issue list of the epic. |
+| AM66 | D5, D22, S11, section 7.4, AM4, AM24 | **The extension ID stays.** The ID is `agmbedgicndepfbaimjnlidgbflgijio`, the `key` of `extension/manifest.json` stays, and `allowed_origins` does not change. S11 and the row of the extension ID in the migration plan (7.4) are withdrawn. The markers `{{decision:store_extension_id}}` and `{{decision:store_public_key}}` are withdrawn: each text that had the first one names the ID through `install.ExtensionID`, and the decisions comment of the epic owes no value. `TestReadmeNamesTheStoreID` of #B1 gets the name `TestReadmeNamesTheExtensionID`. The backup of `~/.config/lba/extension-key.pem` (D22) stays a step of the person and has no end, because a later store step can need the key (research CWS-2). |
+| AM67 | D3, S12, S14, UC18, AM7, AM27, AM32 | **One zip.** `make package` makes only `lba-extension-<VERSION>.zip`: its manifest keeps `key`, and it holds `LICENSE` and `NOTICE`. There is no `lba-store-<VERSION>.zip` and no folder `release/store/`. The icon set and the `icons` key stay (AM27, AM36), now only for the Extensions page and the toolbar. #A11 gets the title "Extension package: `make package`, the extension zip, the icons, the notices in each artifact, the notice tests, and the public suffix list". UC18 reads "each shipped artifact (the release archive and the extension zip)". Gate step REL makes one zip two times. |
+| AM68 | D11, S5, E12, section 8.2 (V2), AM29, AM30, AM47, AM53 | **The version skew texts for an unpacked copy.** Chrome never updates an unpacked copy, so the text "so that Chrome updates the LBA extension" would be false. S5, extension older, gets the fix: "Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome." Panel state V2 keeps its reason. Its step: "Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the Extensions page." Its help line: "The reload ends a Stop and each answer \"for this session\"." The link to the fault guide stays, and the part of state V2 in `FAULTS.md` gives the commands of the README part "Upgrade". The three other S5 fixes and state V1 do not change. E12 reads: an update of the extension is a step of the person (a new folder and a reload), and the session state is empty after it. A release with a new protocol version is one GitHub release with the program and the zip, and the README part "Upgrade" gives both steps in one order: the install command, the zip, the reload, and a new start of the client. So the three steps of AM29 and of AM47 for `docs/RELEASE.md` reduce to that one release, with no pre-release. #A1 owns the S5 text in spec 17.6, #A6 the fix and the V2 copy, #B1 the README part, #B2 the fault guide, and #A5 the part of `docs/RELEASE.md`. |
+| AM69 | D16, S16, UC19, CC9, AM11, AM25, AM42 | **`file_upload` and the file access switch.** An unpacked copy has file access by default, and Chrome shows the switch "Allow access to file URLs" for it (research CWS-15, from the Chromium source; the row `A17-off` proves it on a scratch Chrome). So the manifest gets no `activeTab`, and rule R8 and T17 keep their pins. UC19 gets the tag `changed` and reads: "As a stranger, when \"Allow access to file URLs\" is off for the LBA extension, `file_upload` returns an error whose fix names that setting, so that I never get \"Not allowed\" with no fix." The check, the code `file_access_off`, the message of AM11, and the fix of S16 stay with #A17 and #A1. #A17 proves UC19 with its unit test and its row `A17-off` in G1, and the row has no `proves` entry for CC9. Chain claim CC9 is withdrawn, because it is a claim about a store copy, and #514 closes. The three paths of #C2 and AM42 are withdrawn. The record of AM25 (does Chrome load the extension again at a press of the switch) stays in #A17. |
+| AM70 | D14, UC26, E12, panel state V3, AM56 | **The update of the extension.** UC26 moves to section 2.8 with the store. No `onUpdateAvailable` handler and no state V3. The limits page (#B3, UC13) says, with research TMS-23 as its source: Chrome does not update a copy from the zip; the reload of an upgrade ends a Stop, each mask, each session answer, and each `ask_each` mode; and a Chrome restart ends the same state. #B3 has "Proves: UC12, UC13". |
+| AM71 | Section 10.3, AM1, AM15, AM16, AM17, AM18, AM56, AM59 | **Gate step INV-G replaces INV-S.** Four rows of INV-S prove claims that have no tie to the store, and they need the release build in a guest (AM2). They stay, with their ids, as gate step INV-G: one part, in a new tart guest, after S1, with the release 0.5.0 of the public repository and the copy from the zip. KS4: what the removal of the extension on the Extensions page removes from `chrome.storage.local` (for `UNINSTALL.md`). KS6: a tool ban of an organization `policy.md` that root owns (AM15). KS7: a session under `sandbox-exec` with the profile of #A14 (AM16). KS8: a second run of the install command on the release build, with the same version 0.5.0: exit 0, `lba version` prints 0.5.0, the registration file does not change, and the next session works. The proof of a change of the version stays with CC3 on the host (the gate archives 0.5.0 and 0.5.1 of #A2), and the first later release repeats KS8 with its new version (AM72). The rows KS1, KS2, KS3, and KS5 are withdrawn. #C1 gets the title "The guest rows: the script of gate step INV-G", the folder `test/acceptance/m5/guest/` with `INV-G.md`, `inv-g-rows.json`, and `inv-g.sh`, and the line "Proves: infrastructure for UC7, UC10, UC12, UC20". When a record differs from a statement of a user document, the gate files a defect issue with the label `found-by:UC10` (KS4), `found-by:UC20` (KS6), `found-by:UC12` (KS7), or `found-by:UC7` (KS8), and that issue corrects the statement (the rule of AM56, now for each row). |
+| AM72 | D7, section 9, section 10.3, AM1, AM18, AM48, AM59 | **The release order, and the close.** The order: the code and the documents; the security review; REL; PUB with the release 0.5.0; S1; INV-G. The gate steps STORE, G51, R51, and S2 are withdrawn. M5 makes no version 0.5.1, and #C2 closes. Its part "Release 0.5.1" of `docs/RELEASE.md` becomes the part "A later release", which #A5 owns: the gate steps G1, G2, IMG, G3, SIZE, and REL on the release commit, the public commit and the tag, `make check-addresses`, the release, the compare of each published asset with the REL record, and KS8 with the new version in a guest. A code repair after a tag follows that part (AM48). Milestone M-C has UC2 and UC22, and its exit is: the public repository exists with the release, S1 passes, and INV-G is recorded. **M5 closes when S1 passes and INV-G is recorded.** |
+| AM73 | UC2, UC9, UC10, UC22, CC1, CC8, S1, AM58 | **S1 takes the uninstall.** UC2 gets the tag `changed` and reads: "As a stranger, I install the extension from the release zip with \"Load unpacked\", and the native messaging file accepts its ID, so that the extension connects with no other step by hand." The stranger recipe of #CC8 has one run, S1: the parts 1 to 4, then the uninstall guide with `lba uninstall` on a terminal through `/usr/bin/expect` (the uninstall steps of part 5, AM58), then the judge. The second guest and the store route of part 5 are withdrawn. The hops of CC8 read: the quick start -> `install.sh` -> the release zip ("Load unpacked") -> the client entry -> the first site prompt -> T8 -> the uninstall guide. In the hops of CC1, "the store origin" reads "the origin of the extension ID". S1 takes about 105 minutes. |
+| AM74 | UC17, D18, AM27, AM31, AM37, AM41, AM44, AM47, AM54, IMG | **No store listing.** #B6 closes. `docs/store/` leaves the public paths of AM37, the image `store-panel` leaves gate step IMG, and `b6.json` leaves the list of #A2. The README names no store: the sentence "the store item is in review" of AM31 and AM47 is withdrawn, and the zip route is its one route. `PRIVACY.md` is the privacy statement and no longer the policy of a store item. The part "After a release" of `docs/RELEASE.md` names the download counts and the reports. The license reading of AM44 moves to PUB: before the push, the person confirms the reading of MPL-2.0 section 3.2 and of Apache-2.0 section 4 for the release zip and for the public tree, or names a reader. |
+| AM75 | Section 10.2, section 13, AM14, AM55, AM64 | **Blocks and waves.** #495 leaves "Blocked by" of #498, #505, #511, and #515, and #510 leaves that of #511 and #515. No other block names a closed issue. #511 moves from wave 11 to wave 10, and #515 from 12 to 11. The board has the epic and 33 issues: P0 (M-A) 24, P1 (M-B) 7, and P2 (M-C) 2. |
+| AM76 | The epic #516 | **The epic.** The steps of the person before START: one step, the backup of the key (AM66). The registry, the chain claims, the gate criteria, the gate steps, the state matrix (the row "The store item" becomes "The extension copy": none -> loaded from the zip (CC1, S1) -> older than the program (V2, CC2) -> replaced and loaded again (README "Upgrade", `LIMITS.md`) -> removed (`UNINSTALL.md`, KS4)), and "Out of scope" follow this section. The decisions comment has no open value. The sign-off page gets version 2 from the changed filed state, and the person approves it before `/project-orc 15`. |
+
+### 14.3 The issue list after the waiver
+
+Closed as "not planned": A16 (#495), B6 (#510), C2 (#513), CC9 (#514).
+
+| Draft | Issue | Change |
+|---|---|---|
+| A0 | #479 | The facts that it checks lose the store items. |
+| A1 | #480 | S5 (AM68), E12, no S11, S14 as AM67, no marker, the code `file_access_off` stays. |
+| A2 | #481 | No `b6.json`. The gate archives 0.5.0 and 0.5.1 stay (CC3). |
+| A3 | #482 | Text only: the rows that named INV-S name INV-G or nothing. K1 to K14 do not change. |
+| A4 | #483 | The intake does not serve UC17. |
+| A5 | #484 | No store zip in `release/`. `docs/RELEASE.md`: no part "STORE", the part "A later release" (AM72), one release for a new protocol version (AM68), and the license line at PUB (AM74). |
+| A6 | #485 | The fix of an older extension and the V2 copy (AM68). |
+| A7, A8, A9, A10 | #486 to #489 | Text only: S2, INV-S, and #495 leave the citations. |
+| A11 | #490 | One zip, and the new title (AM67). |
+| A12, A14, CC5, CC7 | #491, #493, #502, #504 | KS6 and KS7 are rows of INV-G. |
+| A13, A15, A18 | #492, #494, #497 | Text only, or no change. |
+| A17 | #496 | Proves UC19 alone (AM69). No path of #513. |
+| CC1 | #498 | No block on #495. The origin of the extension ID. S1, not S2. |
+| CC2 | #499 | The fix of AM68 in its rows. |
+| CC3 | #500 | KS8 as AM71. |
+| CC4, CC6 | #501, #503 | S1 in place of S2. |
+| B1 | #505 | No block on #495. No "in review" sentence. The test name of AM66. The upgrade part of AM68. |
+| B2 | #506 | The V2 part of the fault guide (AM68). The uninstall guide names the zip copy only. KS4 through INV-G. |
+| B3 | #507 | The limits of AM69 and AM70. Proves UC12, UC13. |
+| B4 | #508 | `file_access_off` in the reference and the guide, with no path 3. |
+| B5 | #509 | The threat model has no store part. |
+| CC8 | #511 | One run, S1, with the uninstall (AM73). No block on #495 and #510. |
+| C1 | #512 | The guest rows, INV-G (AM71). |
+| B7 | #515 | No block on #495 and #510. The records of S1 and INV-G. The spec and `CLAUDE.md` say that the store is waived. |
+| E | #516 | AM76. |
+
+### 14.4 The gate steps after the waiver
+
+START, INV, G1, G2, IMG, G3, SIZE, REL, and PUB stay as in section 10.3, with these changes: G1 has no run of record in G51; IMG has no image `store-panel`; REL makes one zip; and PUB has the license line of AM74. Then:
+
+| Step | Command | What it runs | Who | Time (estimate) | On a failure |
+|---|---|---|---|---|---|
+| S1 | `test/acceptance/m5/STRANGER.md`, each part, then the check command and the judge | The stranger test in a new tart guest: `install.sh` from the public release, the extension by "load unpacked" from the release zip, Claude Code, T8, and then the uninstall guide with `lba uninstall` on a terminal (AM73). | A gate subagent, and a second subagent as the judge. The person puts a model credential in the guest. | About 105 minutes. Cost: Claude Code usage for 5 tasks, 2 runs each. Window: after PUB, with the computer idle and unlocked, one live run at a time. | A step from outside the documents fails the step. The document issue repairs it, and a document commit puts the repair on the public `main` (AM48). One rerun. |
+| INV-G | `test/acceptance/m5/guest/INV-G.md`, with `bash test/acceptance/m5/guest/inv-g.sh stage <dir>` | The rows KS4, KS6, KS7, and KS8 in a new tart guest, with the release build 0.5.0 and the copy from the zip (AM71). | A gate subagent | About 45 minutes. Cost: the usage of the gate subagent, no model call through LBA, and one guest place. Window: after S1, with the internet in the guest, the computer idle and unlocked, one live run at a time. | A record that differs from a user document becomes a defect issue of the gate (AM71). |
+
+### 14.5 The gate criteria after the waiver
+
+The rows UC17 and UC26 leave the table (deferred, section 2.8). Each other row of section 10.4 stays, with these changes:
+
+| ID | Criterion | Kind | Proved by |
+|---|---|---|---|
+| UC2 | The extension from the release zip connects to the installed program with no other step by hand. | A | A11, CC1, S1 |
+| UC7 | A second run of the install command gives the new version to the next session. | T | A10, CC3, G2, INV-G |
+| UC9 | `lba uninstall` removes each LBA file that is not data of the person, asks about the logs, and LBA does not come back. | T | A9, CC4, G2, IMG, S1 |
+| UC10 | The uninstall guide removes each other trace. | A | B2, S1, INV-G |
+| UC12 | The program and the extension open no network connection of their own, and the privacy statement says what LBA stores. | T | A14, CC7, B3, G1, INV-G |
+| UC19 | With "Allow access to file URLs" off, `file_upload` returns `file_access_off` with the fix that names the setting, and with it on the file goes to the page. | T | A17, G1 |
+| UC20 | A banned tool leaves the list, a call returns `tool_blocked` with its source, and no page loads. | T | A12, CC5, G1, INV-G |
+| UC22 | A clean guest with only the public documents installs LBA, and at least 9 of the 10 T8 runs pass, with each task passed one time or more. | A | CC8, S1 |
+| EARLIER | The earlier gate targets pass on the M5 code, and each tool list stays under 3,000 tokens. | T | G3, SIZE |
