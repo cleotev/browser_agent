@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "bind_prompt", "args": {"browser_id": "<uuid>", "label": "Work", "profile_directory": "Profile 1", "client_name": "claude-code", "client_path": "/path/to/claude"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "control", "name": "bind_prompt", "args": {"browser_id": "<uuid>", "label": "Work", "profile_directory": "Profile 1", "client_name": "claude-code", "client_path": "/path/to/claude"}}

@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 // threeProfiles is twoProfiles with a third profile that has no name.
@@ -72,7 +73,7 @@ func TestHelloForms(t *testing.T) {
 	first := f.nextHello(t, "the first form")
 	if first.Client != h.client || first.ClientName != h.cfg.Identity.Name() || first.ClientPath == nil ||
 		*first.ClientPath != h.cfg.Identity.Path() || string(first.Lists) != emptyLists ||
-		first.ProtocolVersion != proto.ProtocolVersion {
+		first.ProtocolVersion != proto.ProtocolVersion || first.LBAVersion != version.Release {
 		t.Errorf("first form %+v", first)
 	}
 	if first.Label != nil || first.ProfileDirectory != nil || first.Paired != nil {

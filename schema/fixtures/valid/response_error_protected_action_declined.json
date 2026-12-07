@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "protected_action_declined", "message": "The user declined this action (source: builtin).", "fix": "Do not try this action again. Ask the user what to do.", "source": "builtin"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "protected_action_declined", "message": "The user declined this action (source: builtin).", "fix": "Do not try this action again. Ask the user what to do.", "source": "builtin"}}

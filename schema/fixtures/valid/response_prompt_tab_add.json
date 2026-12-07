@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "tab_add", "rules": ["tab_add"], "source": "builtin"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "tab_add", "rules": ["tab_add"], "source": "builtin"}}

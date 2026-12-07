@@ -14,6 +14,11 @@ import (
 // readLoop handles messages until the link ends. A line that does not decode is
 // skipped, because the next line can still be good. It never logs a line, because
 // a line can hold page text.
+//
+// The forward rule (spec 17.6, S3; AM13, AM40): the versions of a hello are read
+// before the full decode. A hello of another version that does not decode still
+// marks and greets the link. Another line that does not decode marks the link when
+// its v is another version, and it is a bad line otherwise.
 func (d *Daemon) readLoop(l *link) {
 	defer d.closeLink(l)
 	for {
@@ -24,12 +29,25 @@ func (d *Daemon) readLoop(l *link) {
 			}
 			return
 		}
-		e, err := proto.Decode(raw)
-		if err != nil {
-			d.logf("link %d: bad line: %v", l.seq, err)
-			continue
+		h, isHello := proto.PeekHello(raw)
+		skew := isHello && h.Protocol != proto.ProtocolVersion &&
+			(h.From == proto.FromHost || h.From == proto.FromExtension)
+		if skew {
+			d.markMismatch(l, *versionError(h.From, h.Protocol))
 		}
-		d.inbound(l, e)
+		e, err := proto.Decode(raw)
+		switch {
+		case err == nil:
+			d.inbound(l, e)
+		case skew:
+			d.onUnreadHello(l, h)
+		default:
+			if v, ok := proto.PeekV(raw); ok && v != proto.ProtocolVersion {
+				d.markMismatch(l, *versionError(proto.FromExtension, v))
+			} else {
+				d.logf("link %d: bad line: %v", l.seq, err)
+			}
+		}
 	}
 }
 
@@ -142,6 +160,21 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	d.broadcastLocked()
 	d.mu.Unlock()
 	d.checkVersion(l, e)
+	d.spawn(func() { d.greet(l) })
+}
+
+// onUnreadHello is onHostHello or onExtensionHello for a hello of another version
+// that did not decode. readLoop put the mark already, from the versions of h. The
+// browser_id is not read, so the table learns the browser from the inner status.
+func (d *Daemon) onUnreadHello(l *link, h proto.HelloVersions) {
+	d.mu.Lock()
+	switch {
+	case h.From == proto.FromHost:
+		l.hostHello = true
+	case h.From == proto.FromExtension && h.Extension != "":
+		l.extVersion = h.Extension
+	}
+	d.mu.Unlock()
 	d.spawn(func() { d.greet(l) })
 }
 

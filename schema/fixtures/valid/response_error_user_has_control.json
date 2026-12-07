@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "user_has_control", "message": "The user has control of this tab.", "fix": "Call `wait_for` with `until: user_done`.", "source": "builtin"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "user_has_control", "message": "The user has control of this tab.", "fix": "Call `wait_for` with `until: user_done`.", "source": "builtin"}}

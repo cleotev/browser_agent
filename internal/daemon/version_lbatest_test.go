@@ -178,6 +178,62 @@ func TestPingResponseMismatchMarks(t *testing.T) {
 	h.wantMismatch(t, extensionMismatch().Message)
 }
 
+// TestForwardRule is the forward rule (spec 17.6, S3; AM13, AM40): a hello of
+// another version that does not decode still marks and greets the link, and so
+// does another line of another version, with no bad line in the log.
+func TestForwardRule(t *testing.T) {
+	write := func(t *testing.T, f *fakeHost, line string) {
+		t.Helper()
+		if _, err := proto.Decode([]byte(line)); err == nil {
+			t.Fatalf("the line decodes, so it does not test the rule: %s", line)
+		}
+		if _, err := f.c.Write([]byte(line + "\n")); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	wantNoBadLine := func(t *testing.T, h *testDaemon) {
+		t.Helper()
+		h.stop()
+		if n := strings.Count(h.stderr.String(), "bad line"); n != 0 {
+			t.Errorf("%d bad lines logged, want 0: %s", n, h.stderr.String())
+		}
+	}
+	t.Run("host hello", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.dial(t)
+		write(t, f, fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"host","protocol_version":%[1]d,`+
+			`"lba_version":"0.6.0","future":true,"host_pid":"7"}`, otherVersion))
+		h.waitMismatch(t, f)
+		f.nextHello(t, "the daemon hello")
+		h.wantMismatch(t, mismatchText("host"))
+		wantNoBadLine(t, h)
+	})
+	t.Run("extension hello", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.dial(t)
+		f.hello(t, proto.ProtocolVersion)
+		write(t, f, fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"extension","protocol_version":%[1]d,`+
+			`"future":true,"browser_id":7,"extension_version":"0.6.0"}`, otherVersion))
+		h.waitMismatch(t, f)
+		h.wantMismatch(t, mismatchText("extension"))
+		h.mu.Lock()
+		got := f.l.extVersion
+		h.mu.Unlock()
+		if got != "0.6.0" {
+			t.Errorf("extension version %q, want 0.6.0", got)
+		}
+		wantNoBadLine(t, h)
+	})
+	t.Run("response", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		write(t, f, fmt.Sprintf(`{"v":%d,"id":"late","type":"response","ok":true,"result":{},"tab_id":"12"}`, otherVersion))
+		h.waitMismatch(t, f)
+		h.wantMismatch(t, mismatchText("extension"))
+		wantNoBadLine(t, h)
+	})
+}
+
 func TestVersionErrorText(t *testing.T) {
 	if e := versionError("host", proto.ProtocolVersion); e != nil {
 		t.Errorf("same version: %v", e)

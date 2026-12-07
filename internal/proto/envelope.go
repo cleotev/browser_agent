@@ -5,6 +5,7 @@ package proto
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,11 @@ import (
 	"strings"
 )
 
-// ProtocolVersion is the current value of v and protocol_version (spec 17.5, New
+// ProtocolVersion is the current value of v and protocol_version (spec 17.6, New
 // shapes). A side with another value refuses each call with protocol_mismatch.
 // Keep the line as it is: lifecycle_test.go and m1_lifecycle.sh read it with a
 // regex.
-const ProtocolVersion = 4
+const ProtocolVersion = 5
 
 // Values of Envelope.Type.
 const (
@@ -157,6 +158,8 @@ const (
 	CodeScriptOff               ErrorCode = "script_off"
 	CodeNotRecording            ErrorCode = "not_recording"
 	CodeClipboardDenied         ErrorCode = "clipboard_denied"
+	CodeToolBlocked             ErrorCode = "tool_blocked"
+	CodeFileAccessOff           ErrorCode = "file_access_off"
 )
 
 // ErrorSource is a value of Error.Source. It names the origin of a rule.
@@ -207,6 +210,8 @@ var errorCodes = []ErrorCode{
 	CodeScriptOff,
 	CodeNotRecording,
 	CodeClipboardDenied,
+	CodeToolBlocked,
+	CodeFileAccessOff,
 }
 
 var errorSources = []ErrorSource{SourceBuiltin, SourceUser, SourceOrganization}
@@ -389,6 +394,7 @@ type Envelope struct {
 
 	From             string          `json:"from,omitempty"`
 	ProtocolVersion  int             `json:"protocol_version,omitempty"`
+	LBAVersion       string          `json:"lba_version,omitempty"` // The release version of the host or of the daemon (spec 17.6, S2).
 	HostPID          *int            `json:"host_pid,omitempty"`
 	ClientName       string          `json:"client_name,omitempty"`
 	ClientPath       *string         `json:"client_path,omitempty"` // "" is valid.
@@ -396,7 +402,8 @@ type Envelope struct {
 	Label            json.RawMessage `json:"label,omitempty"`             // Absent, null, or a string.
 	ProfileDirectory json.RawMessage `json:"profile_directory,omitempty"` // Absent, null, or a string.
 	Paired           *bool           `json:"paired,omitempty"`
-	Profiles         []Profile       `json:"profiles,omitzero"` // [] stays [].
+	Profiles         []Profile       `json:"profiles,omitzero"`        // [] stays [].
+	ProfilesError    string          `json:"profiles_error,omitempty"` // "no_access": macOS refused the read of Local State (spec 17.6, S19).
 	BrowserID        string          `json:"browser_id,omitempty"`
 	ExtensionVersion *string         `json:"extension_version,omitempty"` // "" is valid.
 
@@ -644,6 +651,75 @@ func PeekRoute(raw []byte) (Route, error) {
 		return Route{}, ErrBadEnvelope
 	}
 	return r, nil
+}
+
+// HelloVersions is what PeekHello reads: who sent the hello, its protocol, and the
+// release texts. A missing or malformed value is the zero value.
+type HelloVersions struct {
+	From      string // FromHost, FromDaemon, or FromExtension.
+	Protocol  int    // protocol_version, or v when protocol_version is absent.
+	LBA       string // lba_version. "" for a build of protocol 4 or less (E9).
+	Extension string // extension_version.
+}
+
+// helloPeek holds the raw values that PeekHello reads. Each one stays raw, so a
+// value with another JSON type cannot fail the read of the line.
+type helloPeek struct {
+	Type             json.RawMessage `json:"type"`
+	Name             json.RawMessage `json:"name"`
+	From             json.RawMessage `json:"from"`
+	V                json.RawMessage `json:"v"`
+	ProtocolVersion  json.RawMessage `json:"protocol_version"`
+	LBAVersion       json.RawMessage `json:"lba_version"`
+	ExtensionVersion json.RawMessage `json:"extension_version"`
+}
+
+// PeekHello reads the versions of a hello and no other field (spec 17.6, S3). It
+// reports false for a line that is not a hello event. It does not fail on a field
+// that this build does not know, or on a known field with another JSON type: a
+// missing or malformed value is the zero value.
+func PeekHello(raw []byte) (HelloVersions, bool) {
+	var p helloPeek
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return HelloVersions{}, false
+	}
+	if peek[string](p.Type) != TypeEvent || peek[string](p.Name) != EventHello {
+		return HelloVersions{}, false
+	}
+	return HelloVersions{
+		From:      peek[string](p.From),
+		Protocol:  cmp.Or(peek[int](p.ProtocolVersion), peek[int](p.V)),
+		LBA:       peek[string](p.LBAVersion),
+		Extension: peek[string](p.ExtensionVersion),
+	}, true
+}
+
+// PeekV reads the number v of a line and no other field (spec 17.6, S3). It
+// reports false when the line is no JSON object, or when v is absent or is no
+// integer number.
+func PeekV(raw []byte) (int, bool) {
+	var p struct {
+		V json.RawMessage `json:"v"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return 0, false
+	}
+	var v *int
+	if err := json.Unmarshal(p.V, &v); err != nil || v == nil {
+		return 0, false
+	}
+	return *v, true
+}
+
+// peek decodes one raw value by itself. An absent value, a null, or a value of
+// another JSON type gives the zero value.
+func peek[T any](raw json.RawMessage) T {
+	var v T
+	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil {
+		var zero T
+		return zero
+	}
+	return v
 }
 
 // ResponsePrompt returns the prompt object of a response. It returns nil if e has

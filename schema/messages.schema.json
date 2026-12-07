@@ -26,9 +26,9 @@
   ],
   "$defs": {
     "version": {
-      "description": "Spec 17.5 (New shapes): 4 on every link. 1 (M1), 2 (M2.1), and 3 (M2.2) fail. A later value passes, so that a message of a later build reaches the version compare.",
+      "description": "Spec 17.6 (New shapes): 5 on every link. 1 (M1), 2 (M2.1), 3 (M2.2), and 4 (M4) fail. A later value passes, so that a message of a later build reaches the version compare.",
       "type": "integer",
-      "minimum": 4
+      "minimum": 5
     },
     "id": { "type": "string", "minLength": 1 },
     "client": { "type": "string", "minLength": 1 },
@@ -82,7 +82,9 @@
         "declined",
         "script_off",
         "not_recording",
-        "clipboard_denied"
+        "clipboard_denied",
+        "tool_blocked",
+        "file_access_off"
       ]
     },
     "error_source": { "enum": ["builtin", "user", "organization"] },
@@ -797,7 +799,7 @@
     "event_hello_host": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "from", "protocol_version", "host_pid"],
+      "required": ["v", "type", "name", "from", "protocol_version", "lba_version", "host_pid"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -805,13 +807,17 @@
         "name": { "const": "hello" },
         "from": { "const": "host" },
         "protocol_version": { "$ref": "#/$defs/version" },
+        "lba_version": {
+          "description": "Spec 17.6 (New shapes, S2): the release version of the program that sent the hello.",
+          "type": "string"
+        },
         "host_pid": { "type": "integer" }
       }
     },
     "event_hello_daemon": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["v", "type", "name", "from", "protocol_version", "client_name", "client_path", "lists"],
+      "required": ["v", "type", "name", "from", "protocol_version", "lba_version", "client_name", "client_path", "lists"],
       "properties": {
         "v": { "$ref": "#/$defs/version" },
         "client": { "$ref": "#/$defs/client" },
@@ -819,6 +825,7 @@
         "name": { "const": "hello" },
         "from": { "const": "daemon" },
         "protocol_version": { "$ref": "#/$defs/version" },
+        "lba_version": { "type": "string" },
         "client_name": { "$ref": "#/$defs/client_name" },
         "client_path": { "type": "string" },
         "lists": { "$ref": "#/$defs/lists" },
@@ -829,6 +836,10 @@
           "description": "Spec 17.3 (Profile pick, item 1): the profiles of Local State. A parse failure gives an empty list.",
           "type": "array",
           "items": { "$ref": "#/$defs/profile" }
+        },
+        "profiles_error": {
+          "description": "Spec 17.6 (New shapes, S19): macOS refused the read of Local State, and profiles is then [].",
+          "enum": ["no_access"]
         }
       },
       "dependentRequired": {
@@ -1004,19 +1015,26 @@
     "fields_browser_status": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["paired", "protocol_version", "extension_version", "group", "permissions"],
+      "required": ["paired", "protocol_version", "extension_version", "lba_version", "host_version", "group", "permissions"],
       "properties": {
         "paired": { "type": "boolean" },
         "protocol_version": { "$ref": "#/$defs/version" },
         "extension_version": { "type": "string" },
+        "lba_version": { "type": "string" },
+        "host_version": {
+          "description": "Spec 17.6 (New shapes, S4): the release of the host of the link, null with no link.",
+          "type": ["string", "null"]
+        },
         "group": { "$ref": "#/$defs/group" },
-        "permissions": { "const": "site permissions (M2.2)" },
+        "permissions": { "const": "site permissions" },
         "user_policy": { "$ref": "#/$defs/policy_status" },
         "organization_policy": { "$ref": "#/$defs/policy_status" },
         "user_policy_rules": { "$ref": "#/$defs/count" },
         "user_policy_skipped": { "$ref": "#/$defs/count" },
         "organization_policy_rules": { "$ref": "#/$defs/count" },
         "organization_policy_skipped": { "$ref": "#/$defs/count" },
+        "user_policy_tools": { "$ref": "#/$defs/count" },
+        "organization_policy_tools": { "$ref": "#/$defs/count" },
         "started": { "type": "boolean" },
         "stopped": { "type": "boolean" }
       }

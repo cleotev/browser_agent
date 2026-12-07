@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "grant": {"kind": "site", "rules": ["site"], "source": "builtin", "site": "example.com", "id": "<prompt id>"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": true, "result": {}, "grant": {"kind": "site", "rules": ["site"], "source": "builtin", "site": "example.com", "id": "<prompt id>"}}

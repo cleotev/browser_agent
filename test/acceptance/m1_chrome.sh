@@ -1110,7 +1110,7 @@ cc1_t2() {
     and .browser.profile == "Default" and (.browser.label|type) == "string"
     and .browser.chrome_version == $V and (.browser|has("browser_id")|not)
     and .result.extension_version == $E and .result.paired == true
-    and .result.permissions == "site permissions (M2.2)" and .result.group == [] and (has("tab_id")|not)' \
+    and .result.permissions == "site permissions" and .result.group == [] and (has("tab_id")|not)' \
     "browser_status" --arg H "$host" --arg V "$M1_CHROME_VERSION" --arg E "$version"
   cc1_close
   m1_note "chrome_version $M1_CHROME_VERSION equals CFBundleShortVersionString, which stands in for chrome://version. Extension $version"
@@ -1410,7 +1410,7 @@ cc1_uc22() {
   cc1_open
   cc1_once uc22 "$CC2_STATUS" --profile Default
   cc1_want_once uc22 1 '.code == null and .browser.name == "Google Chrome" and .browser.host == $H
-    and .result.permissions == "site permissions (M2.2)" and (.result.extension_version|length > 0)' \
+    and .result.permissions == "site permissions" and (.result.extension_version|length > 0)' \
     "browser_status" --arg H "$host"
   cc1_close
   m1_note "A new daemon got the open browser with no wait"
