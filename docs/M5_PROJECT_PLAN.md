@@ -155,6 +155,8 @@ The facts that decide the most (each from the notes, with its source there):
 15. A same-user program can speak to a daemon socket as a host, or to the extension as a host through a changed registration file, and then it skips each daemon-side protection (TMS-8, TMS-9; readings of the code, not runs). The spec accepts the same-user limit, and the threat model must state these two paths.
 16. The repository has no user document at all: no README, no changelog, no privacy statement (FRE-13).
 
+Base check of 2026-12-07 (#479): the correction list is in `docs/M5_ISSUE_DRAFTS.md`, section Base check (A0).
+
 ## 6. Phase 2 decisions (frozen 2026-11-30)
 
 On 2026-11-30 the person answered "yes" to two questions: the registry and the decisions as recommended, and the board P15 at the start of Phase 5. So each recommendation below is the decision. The planner posts no issue without the word of the person.
