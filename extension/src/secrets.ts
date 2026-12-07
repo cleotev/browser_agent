@@ -1,8 +1,9 @@
 // Secrets in the extension (spec 17.4, Secrets; plan D48 to D55, A7 to A9, R7, R12): the site
 // keys of secret_site and of the check of type_secret, the attempt count, the read-back mask of
-// each reader of the tree, and the end rules of a masked node. The value of a secret goes only
-// into the Input commands of type_secret: takeSecret takes it out of the args before any other
-// step, and no store, prompt, grant, log line, error, or response holds it.
+// each reader of the tree, the end rules of a masked node, and the eval_js refusal while a tab of
+// the client holds a secret (#544, #548). The value of a secret goes only into the Input commands
+// of type_secret and of form_fill: takeSecret and takeFieldSecrets take it out of the args before
+// any other step, and no store, prompt, grant, log line, error, or response holds it.
 
 import { siteOfFrame, topSite } from "./checks/site.js";
 import type { ToolCall } from "./dispatch.js";
@@ -10,8 +11,9 @@ import { ToolError, objectOf } from "./dispatch.js";
 import type { NodeRef } from "./locate.js";
 import type { ProtocolError } from "./proto.js";
 import type { MaskedNode, NodeKey, TabSafety } from "./store.js";
-import { STORAGE_KEYS, changeSession } from "./store.js";
-import { masksAll, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
+import { STORAGE_KEYS, changeSession, getTabs, safetyWithDefaults } from "./store.js";
+import type { FieldKind } from "./tab_safety.js";
+import { masksAll, safetyEntries, safetyOf, sameKey, unmaskWhere } from "./tab_safety.js";
 import { nodeKey } from "./target.js";
 import type { ReadMask, RefTable } from "./tree.js";
 import { NO_MASK, freshTable, holdsValue } from "./tree.js";
@@ -44,6 +46,12 @@ function secretVisibleError(): ProtocolError {
   };
 }
 
+// The copy or the cut chord of act key on a secret (#419; plan 7.1, D34), as the fixture
+// response_error_secret_visible_chord.json has it.
+function copySecretError(): ProtocolError {
+  return { ...secretVisibleError(), fix: "Do not copy a secret. Use act with action type_secret to enter it." };
+}
+
 export function passwordKeyError(): ProtocolError {
   return {
     code: "bad_args",
@@ -72,9 +80,29 @@ export interface Secret {
 // handler, so no prompt record, log, or error can read it. The daemon sends a site and a value
 // that is not empty (#258); null means a request with no such secret.
 export function takeSecret(call: ToolCall): Secret | null {
-  const { site, value } = objectOf(call.args.secret);
-  delete call.args.secret;
+  return takeFrom(call.args);
+}
+
+// `secret` of the holder, which leaves it: a site and a value that is not empty, else null.
+function takeFrom(holder: Record<string, unknown>): Secret | null {
+  const { site, value } = objectOf(holder.secret);
+  delete holder.secret;
   return typeof site === "string" && typeof value === "string" && value !== "" ? { site, value } : null;
+}
+
+// The secrets of the fields of a form_fill (spec 17.5, form_fill, item 7; AM50): each `secret`
+// leaves `call.args.fields` at the start of the handler, before any other step, so no prompt
+// record, log, or error of the call can read it. The map is by `index`. A field whose secret has
+// no site or an empty value, or that has no integer index, has no entry, and the handler gives
+// it the error of a request with no secret.
+export function takeFieldSecrets(call: ToolCall): Map<number, Secret> {
+  const taken = new Map<number, Secret>();
+  for (const item of Array.isArray(call.args.fields) ? call.args.fields : []) {
+    const field = objectOf(item);
+    const secret = takeFrom(field);
+    if (secret !== null && Number.isInteger(field.index)) taken.set(field.index as number, secret);
+  }
+  return taken;
 }
 
 // A key name of the secrets file that holds "password", in any case (R7 (1)).
@@ -137,10 +165,91 @@ export async function maskedRecord(tabId: number, node: NodeRef): Promise<Masked
   return (await safetyOf(tabId)).masked.find((key) => isKey(tabId, key, node.sessionId, node.backendNodeId));
 }
 
-// A screenshot while a mask holds returns secret_visible, before any command (spec 17.4,
-// Secrets, items 10 and 12).
+// The error of checkScript, as schema/fixtures/valid/response_error_secret_visible_eval_js.json
+// has it (AM57).
+function scriptSecretError(): ProtocolError {
+  return { ...secretVisibleError(), fix: "A page script works again after the page changes." };
+}
+
+// A tab whose document can hold a secret now (spec 17.5, eval_js, item 4): a mask holds (maskOf: a
+// masked node, or R7 (4)), or the document got a type_secret (secret_in_page, #544), whose value can
+// stay in the page after its masked node ended. The mask also covers the moment between the record
+// and the flag of secretFill.
+function holdsSecret(tabId: number, entry: TabSafety): boolean {
+  return entry.secret_in_page === true || maskOf(tabId, entry) !== NO_MASK;
+}
+
+// eval_js while a secret is in the reach of a script (spec 17.5, eval_js, item 4, which has the
+// reasons; AM44, AM57, AM80; #544, #548): the called tab holds one, or another tab of the set of the
+// client holds one on the top site of the called tab, or on any site when the called tab has no site
+// key. A script reaches the documents of its origin in other tabs through window.opener and the
+// handle of window.open. The calls of two tabs run at the same time (tabChains), so each of the two
+// checks of the handler reads the entries, the set, and the URLs again and keeps no copy. It reads
+// the set and the URLs only when a tab holds a secret, which is rare. topSite gives the site of both
+// sides, so they compare by one rule. A holding tab that is gone at the read (unknown_tab of readTab)
+// is skipped, because its entry and its place in the set go at onRemoved; any other failure of that
+// read refuses (the safe side).
+export async function checkScript(client: string, tabId: number): Promise<void> {
+  const entries = await safetyEntries();
+  const holding = Object.keys(entries)
+    .map(Number)
+    .filter((id) => holdsSecret(id, safetyWithDefaults(entries[id])));
+  if (holding.includes(tabId)) throw new ToolError(scriptSecretError());
+  if (holding.length === 0) return;
+  const tabs = await getTabs(client);
+  const others = holding.filter((id) => tabs.includes(id));
+  if (others.length === 0) return;
+  const [site, sites] = await Promise.all([topSite(tabId), Promise.allSettled(others.map(topSite))]);
+  const reaches = (read: PromiseSettledResult<string | null>) =>
+    read.status === "fulfilled" ? site === null || read.value === site : !isGoneTab(read.reason);
+  if (sites.some(reaches)) throw new ToolError(scriptSecretError());
+}
+
+// The error of readTab for a tab that is gone (tabFailure of cdp_errors.ts).
+const isGoneTab = (thrown: unknown): boolean => thrown instanceof ToolError && thrown.error.code === "unknown_tab";
+
+// A screenshot while a mask holds (a masked node, or R7 (4)) returns secret_visible, before any
+// command (spec 17.4, Secrets, items 10 and 12). A hidden field shows nothing, so secret_in_page
+// alone does not refuse an image (#544).
 export async function checkShot(tabId: number): Promise<void> {
   if ((await readMask(tabId)) !== NO_MASK) throw new ToolError(secretVisibleError());
+}
+
+// The nodes of a copy or a cut chord, and `focusMayMove`: the focus at the key may be on a node
+// that is not in `nodes`: the hit node of a point, whose click can move the focus, as a <label>
+// into its field; the ref of an <iframe>, whose DOM.focus moves it into the frame; or a chord with
+// no target whose walk found no focused node.
+export interface CopyNodes {
+  nodes: readonly NodeRef[];
+  focusMayMove?: boolean;
+}
+
+// An INPUT or a TEXTAREA, whose copy holds only its own value (store.ts, MaskedNode). A record
+// with no kind counts as `other`.
+const plainField = (kind: FieldKind | undefined): boolean => kind === "input" || kind === "textarea";
+
+// The copy check of a copy or a cut chord, before its first key event and before DOM.focus (#419;
+// spec 17.5, clipboard and the chords, item 4; plan D34, AM45). It throws secret_visible on a tab
+// after a history move (R7 (4)), when a node of the chord has a masked record, and when the tab has
+// a masked node that is no plain field (plainField), unless each node of the chord is a plain field
+// (`kindOf`). With `focusMayMove` each record counts as no plain field, so a chord with no node
+// refuses on any record. `kindOf` runs only for that last rule, node by node, so a tab with no such
+// record sends no command. It reads the entry of the tab once.
+export async function refuseSecretCopy(
+  tabId: number,
+  { nodes, focusMayMove = false }: CopyNodes,
+  kindOf: (node: NodeRef) => Promise<FieldKind>,
+): Promise<void> {
+  const entry = await safetyOf(tabId);
+  const mask = maskOf(tabId, entry);
+  if (mask.all) throw new ToolError(copySecretError());
+  if (mask === NO_MASK) return;
+  if (nodes.some((node) => mask.node(node.sessionId, node.backendNodeId))) throw new ToolError(copySecretError());
+  if (!focusMayMove && entry.masked.every(({ field }) => plainField(field))) return;
+  if (nodes.length === 0) throw new ToolError(copySecretError());
+  for (const node of nodes) {
+    if (!plainField(await kindOf(node))) throw new ToolError(copySecretError());
+  }
 }
 
 // The node of a session and a backend node id has the key: nodeKey of the two is the key. The id

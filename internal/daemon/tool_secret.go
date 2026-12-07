@@ -96,14 +96,10 @@ func (d *Daemon) typeSecret(ctx context.Context, tab int, a actTarget, raw json.
 	// for the loop breaker unless step 2 is a join too (sendStep sets NoCount again).
 	rec.NoCount = false
 
-	value, err := secrets.Lookup(d.cfg.Settings.SecretsFile, top, frame, a.Field)
+	value, err := d.lookupSent(top, frame, a.Field)
 	if err != nil {
 		return toolOutcome{Reply: errorReply(first.Reply, secretRefusal(err))}
 	}
-	// The JSON of the request puts U+FFFD for each byte that is not UTF-8, so the
-	// value takes that form first: the memory holds what the extension types.
-	value = string([]rune(value))
-	d.keepSent(value)
 	secret, _ := proto.EncodeValue(secretArg{Site: top, Value: value}) // These values always encode.
 	act := withArg(withQuietMS(raw, d.cfg.Settings.QuietMS), "secret", secret, false)
 	second := d.sendWithPrompt(ctx, req, func(ctx context.Context) Reply { return d.callTab(ctx, tab, "act", act) })
@@ -154,6 +150,20 @@ func secretRefusal(err error) proto.Error {
 func secretSiteMismatch() proto.Error {
 	return proto.MustError(proto.CodeSecretSiteMismatch, "The user has this secret for another site, not for this page.",
 		"Do not type it here. Tell the user. If this site is right, the user must add an entry for it.", proto.SourceBuiltin)
+}
+
+// lookupSent returns the value of the key name for the two site keys of a step, read
+// from the secrets file, and keeps it in the sent values. The JSON of the request puts
+// U+FFFD for each byte that is not UTF-8, so the value takes that form first: the
+// memory holds what the extension types. type_secret and form_fill read each secret here.
+func (d *Daemon) lookupSent(top, frame, key string) (string, error) {
+	value, err := secrets.Lookup(d.cfg.Settings.SecretsFile, top, frame, key)
+	if err != nil {
+		return "", err
+	}
+	value = string([]rune(value))
+	d.keepSent(value)
+	return value, nil
 }
 
 // keepSent adds a value that the daemon sends to the extension to the sent values,

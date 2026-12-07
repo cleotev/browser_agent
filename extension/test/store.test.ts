@@ -289,6 +289,24 @@ test("#225 a port loss keeps the records of the three newest exits, and a hello 
   assert.deepEqual(session.data.gone, ["102", "103", "104", "105"]);
 });
 
+// Four identities, so the cap of three drops the oldest exit, 101, at the port loss.
+test("#407 AM62: a port loss keeps the download_log lists, and the list of an id whose record droppedExits drops goes in the same write", async (t) => {
+  const env = await bootWorker(t);
+  for (const client of ["101", "102", "103", "104"]) await sayHello(env, `client-${client}`, client);
+  const session = env.chrome.storage.session;
+  const entry = (id: number) => ({ id, name: `f-${id}.txt`, url: `http://127.0.0.1:8765/files/f-${id}.txt`, state: "held", tab_id: 12, at: 1 });
+  session.data.download_log = { "101": [entry(1)], "104": [entry(2)] };
+  const changes: Record<string, unknown>[] = [];
+  session.onChanged.addListener((change: Record<string, unknown>) => changes.push(change));
+
+  await env.mods.store.markAllGone();
+  assert.deepEqual(Object.keys(session.data.clients), ["102", "103", "104"]);
+  assert.deepEqual(session.data.download_log, { "104": [entry(2)] });
+  const withClients = changes.filter((change) => "clients" in change);
+  assert.equal(withClients.length, 1);
+  assert.ok("download_log" in withClients[0], "one write");
+});
+
 test("a client record survives client_gone", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(daemonHello());
@@ -817,7 +835,7 @@ test("ensureBrowserId returns one value and keeps it in local storage", async (t
 });
 
 // #255: a write of sticky ids only shows nothing, so the badge and the pages skip its repaint
-// (#254). The masked nodes and the two flags of a type_secret show nothing either (#259). Each
+// (#254). The masked nodes and the flags of a type_secret show nothing either (#259, #544). Each
 // other change of a watched key shows.
 test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type_secret flags only, and shows each other change of a watched key", () => {
   const entry = (fields: object = {}) => ({ state: "agent", mode: null, sticky: [], masked: [], ...fields });
@@ -831,7 +849,8 @@ test("shownChange skips a tab_safety change of sticky ids, masked nodes, or type
     ["a masked node", change(undefined, { 12: entry({ masked: [{ node: 3 }] }) })],
     ["the last masked node goes", change({ 12: entry({ masked: [{ frame: "F1", node: 3 }] }) }, { 12: entry() })],
     ["the mark of a password field on a masked node (#309)", change({ 12: entry({ masked: [{ node: 3 }] }) }, { 12: entry({ masked: [{ node: 3, password: true }] }) })],
-    ["secret_typed", change(undefined, { 12: entry({ secret_typed: true }) })],
+    ["secret_typed and secret_in_page", change(undefined, { 12: entry({ secret_typed: true, secret_in_page: true }) })],
+    ["secret_in_page goes at a commit (#544)", change({ 12: entry({ secret_typed: true, secret_in_page: true }) }, { 12: entry({ secret_typed: true }) })],
     ["history_move", change({ 12: entry({ secret_typed: true }) }, { 12: entry({ secret_typed: true, history_move: true }) })],
     ["a mask beside a mode", change({ 12: entry({ mode: { mode: "ask_each" } }) }, { 12: entry({ mode: { mode: "ask_each" }, masked: [{ node: 3 }] }) })],
   ];

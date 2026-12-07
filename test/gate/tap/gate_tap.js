@@ -26,9 +26,12 @@
 //   created      tabs.onCreated: tab, window.
 //   notify_create  A notification that Chrome made: id, title.
 //   notify_ids   The notifications that Chrome holds: n, ids (a JSON array).
+//   download_created  downloads.onCreated: id, state, start (the startTime, or none), url
+//                (with clipped=1 if it was cut).
 //
 // The two notify kinds come only when chrome.notifications exists, so only when the
-// manifest of the copy has the permission.
+// manifest of the copy has the permission. download_created comes only when
+// chrome.downloads exists.
 
 // gaterun rewrites the line below in its copy, to the port of its page server. It finds
 // the line by its start, so keep the line whole and keep only one such line.
@@ -167,22 +170,23 @@ function recordedBadge(...args) {
   return done;
 }
 
-// One line for each key. A long value is cut, because the line is a path.
+// A text over VALUE_MAX is cut, because the line is a path, and the line gets clipped=1.
+// A cut inside a surrogate pair leaves half a character. encodeURIComponent throws on it,
+// and the lines of this post and of the posts after it would be lost.
+function clip(text) {
+  if (text.length <= VALUE_MAX) return [text, {}];
+  return [text.slice(0, VALUE_MAX).replace(/[\uD800-\uDBFF]$/, ""), { clipped: 1 }];
+}
+
+// One line for each key. A long value is cut (clip).
 function postStored(changes, area) {
   for (const [key, change] of Object.entries(changes)) {
     if (!Object.hasOwn(change, "newValue")) {
       post("stored", { area, key, gone: 1 });
       continue;
     }
-    const value = JSON.stringify(change.newValue) ?? "null";
-    if (value.length > VALUE_MAX) {
-      // A cut inside a surrogate pair leaves half a character. encodeURIComponent
-      // throws on it, and the lines of this key and of the keys after it would be lost.
-      const cut = value.slice(0, VALUE_MAX).replace(/[\uD800-\uDBFF]$/, "");
-      post("stored", { area, key, value: cut, clipped: 1 });
-    } else {
-      post("stored", { area, key, value });
-    }
+    const [value, mark] = clip(JSON.stringify(change.newValue) ?? "null");
+    post("stored", { area, key, value, ...mark });
   }
 }
 
@@ -252,6 +256,12 @@ chrome.tabs.onCreated.addListener((tab) => {
   post("created", { tab: tab.id, window: tab.windowId });
   windowsSoon();
 });
+if (chrome.downloads !== undefined) {
+  chrome.downloads.onCreated.addListener((item) => {
+    const [url, mark] = clip(item.url); // A data: url can be long.
+    post("download_created", { id: item.id, state: item.state, start: item.startTime ?? "none", url, ...mark });
+  });
+}
 for (const event of [chrome.tabs.onAttached, chrome.tabs.onDetached]) {
   event.addListener((tabId) => {
     sample(tabId);

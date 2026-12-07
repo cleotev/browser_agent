@@ -54,17 +54,69 @@ type browserHeader struct {
 // and a value of another type fails the decode, so it cannot carry text. An empty
 // Items or Matches stays [], because an empty read is an answer (UC38).
 // InjectionMatch is the match of the detector, and only the daemon sets it (D67):
-// scanPages clears the value of the browser before the scan.
+// scanPages clears the value of the browser before the scan. The six keys after
+// Dialog are the page keys of the P1 tools (spec 17.5, D13, AM40). An empty list
+// stays [] too, as the requests of the first network_read.
 type pageBlock struct {
-	Untrusted       bool        `json:"untrusted"`
-	URL             string      `json:"url"`
-	Title           string      `json:"title"`
-	InjectionMatch  string      `json:"injection_match,omitempty"`
-	SkippedEditable bool        `json:"skipped_editable,omitempty"`
-	Text            *string     `json:"text,omitempty"`
-	Items           []pageItem  `json:"items,omitzero"`
-	Matches         []pageMatch `json:"matches,omitzero"`
-	Dialog          *pageDialog `json:"dialog,omitempty"`
+	Untrusted       bool           `json:"untrusted"`
+	URL             string         `json:"url"`
+	Title           string         `json:"title"`
+	InjectionMatch  string         `json:"injection_match,omitempty"`
+	SkippedEditable bool           `json:"skipped_editable,omitempty"`
+	Text            *string        `json:"text,omitempty"`
+	Items           []pageItem     `json:"items,omitzero"`
+	Matches         []pageMatch    `json:"matches,omitzero"`
+	Dialog          *pageDialog    `json:"dialog,omitempty"`
+	Console         []pageConsole  `json:"console,omitzero"`
+	Requests        []pageRequest  `json:"requests,omitzero"`
+	Headers         *pageHeaders   `json:"headers,omitempty"`
+	Script          *string        `json:"script,omitempty"`
+	Clipboard       *string        `json:"clipboard,omitempty"`
+	Downloads       []pageDownload `json:"downloads,omitzero"`
+}
+
+// pageConsole is one entry of console_read (spec 17.5, D19). URL is absent when the
+// entry has none (AM64).
+type pageConsole struct {
+	Level  string `json:"level"`
+	Source string `json:"source"`
+	Text   string `json:"text"`
+	URL    string `json:"url,omitempty"`
+}
+
+// pageRequest is one request of network_read (spec 17.5, D20). Status is a pointer,
+// because 0 is a status, and it is absent while no response came. Error is the
+// errorText of a failed load, and absent if not (AM46, AM64).
+type pageRequest struct {
+	ID     string `json:"id"`
+	Method string `json:"method"`
+	URL    string `json:"url"`
+	Status *int   `json:"status,omitempty"`
+	Type   string `json:"type"`
+	Error  string `json:"error,omitempty"`
+}
+
+// headerPair is one header of a request or of its response (spec 17.5, D20).
+type headerPair struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// pageHeaders are the headers of the network_read with an id (spec 17.5, D20, AM37).
+// goodPage needs both lists.
+type pageHeaders struct {
+	Request  []headerPair `json:"request"`
+	Response []headerPair `json:"response"`
+}
+
+// pageDownload is one download of downloads_list (spec 17.5, D29, D30). Path is
+// absent while the file has none, as for a held download (AM64).
+type pageDownload struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	URL   string `json:"url"`
+	State string `json:"state"`
 }
 
 // pageItem is one item of read_page, or of an act that changed the page (spec 17.3,
@@ -124,7 +176,8 @@ type failureBlock struct {
 // innerResult is the part of a successful Reply that the block uses. browser_id,
 // the flat browser_status fields, and cdp have no field here, so they cannot pass.
 // image is the PNG that readSuccess took out of a screenshot result, and hits are
-// the pages that the detector marked.
+// the pages with a tab that the detector marked. A marked page with no tab, the page
+// of downloads_list, has its injection_match and no hit (spec 17.5, AM40).
 type innerResult struct {
 	TabID  *int            `json:"tab_id"`
 	Page   *pageBlock      `json:"page"`
@@ -246,7 +299,7 @@ func compose(o toolOutcome, events []proto.Envelope, v composeArgs) ([]byte, com
 			Events:             list,
 			Browser:            browserHeaderOf(o.Reply.Browser, v.Host),
 			TabID:              inner.TabID,
-			InjectionSuspected: len(inner.hits) > 0,
+			InjectionSuspected: len(inner.hits) > 0 || (inner.Page != nil && inner.Page.InjectionMatch != ""),
 			Page:               inner.Page,
 			Result:             inner.Result,
 		}
@@ -300,9 +353,13 @@ func goodFailurePage(code proto.ErrorCode, p proto.FailurePage) bool {
 	return false
 }
 
-// goodPage reports whether p keeps the wire contract of a page: untrusted, and
-// skipped_editable only with a text.
-func goodPage(p *pageBlock) bool { return p.Untrusted && !(p.SkippedEditable && p.Text == nil) }
+// goodPage reports whether p keeps the wire contract of a page: untrusted,
+// skipped_editable only with a text, and headers only with both lists, so a list is
+// never null in the block.
+func goodPage(p *pageBlock) bool {
+	return p.Untrusted && !(p.SkippedEditable && p.Text == nil) &&
+		(p.Headers == nil || (p.Headers.Request != nil && p.Headers.Response != nil))
+}
 
 // readSuccess returns the checked inner result of o, with the hits of the detector
 // (scanPages). It reports false if o breaks the wire contract.
@@ -318,7 +375,9 @@ func readSuccess(o toolOutcome, v composeArgs) (innerResult, bool) {
 	if inner.TabID != nil && *inner.TabID < 0 {
 		return innerResult{}, false
 	}
-	if inner.Page != nil && (inner.TabID == nil || !goodPage(inner.Page)) {
+	// A page with no tab passes only with downloads, the page of downloads_list
+	// (AM6, AM40), as the MCP schema has it. downloads null is no list.
+	if inner.Page != nil && (!goodPage(inner.Page) || (inner.TabID == nil && inner.Page.Downloads == nil)) {
 		return innerResult{}, false
 	}
 	if o.Result != nil {
@@ -369,10 +428,13 @@ type listTab struct {
 // tab_list the page of each tab in fields, which it encodes again. A tab page is a
 // page block, so a key that the schema does not name drops out, as it does for the
 // top page. It clears the injection_match of each page first, so the browser cannot
-// set it, and it keeps one hit for each marked page, with the tab of that page. The
-// detector is the last step, so a step of v.Steps, such as the secret step of #258,
-// changes what it scans and what a match can hold (ruling R7 (2)). It reports false
-// if the tabs of a tab_list break the wire contract, so no tab passes unscanned.
+// set it, and it keeps one hit for each marked page with a tab, with that tab. A
+// marked page with no tab, the page of downloads_list, keeps only its
+// injection_match, which sets injection_suspected, and no hit, so no tab gets a mode
+// (spec 17.5, AM40). The detector is the last step, so a step of v.Steps, such as
+// the secret step of #258, changes what it scans and what a match can hold (ruling
+// R7 (2)). It reports false if the tabs of a tab_list break the wire contract, so no
+// tab passes unscanned.
 func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeArgs) bool {
 	var tabs []listTab
 	if raw, ok := fields["tabs"]; ok && v.Tool == "tab_list" {
@@ -386,13 +448,13 @@ func scanPages(inner *innerResult, fields map[string]json.RawMessage, v composeA
 		}
 	}
 	all := tabs
-	if inner.Page != nil { // readSuccess checked that a page has a tab.
+	if inner.Page != nil { // readSuccess checked that a page has a tab, or downloads.
 		all = append([]listTab{{TabID: inner.TabID, Page: inner.Page}}, tabs...)
 	}
 	for _, tab := range all {
 		tab.Page.InjectionMatch = ""
 		eachPageString(tab.Page, append(slices.Clip(v.Steps), detectStep(tab.Page))...)
-		if m := tab.Page.InjectionMatch; m != "" {
+		if m := tab.Page.InjectionMatch; m != "" && tab.TabID != nil {
 			inner.hits = append(inner.hits, injectionHit{TabID: *tab.TabID, Match: m})
 		}
 	}
@@ -409,9 +471,15 @@ type pageStep func(url bool, s string) string
 
 // eachPageString is the one walk over the strings of a page (ruling R7 (2)), and
 // scanPages runs it on each page of a result. It visits, in this order: url, title,
-// text, the name and the value of each item, the name of each match, and the
-// message and the default prompt of the dialog. It gives each string to each step
-// in turn, and each step sees each string, also after a hit of the detector.
+// text, the name and the value of each item, the name of each match, the message
+// and the default prompt of the dialog, the text and the url of each console entry,
+// the method, the url, the type, and the error of each request, the name and the
+// value of each request header and then of each response header, script,
+// clipboard, and the name, the path, and the url of each download (spec 17.5, D13,
+// AM40). Each url and each header value goes as a URL. An absent optional string
+// is "", which each step keeps "", so it stays absent. The request id and the enum
+// words are not page text. It gives each string to each step in turn, and each
+// step sees each string, also after a hit of the detector.
 func eachPageString(p *pageBlock, steps ...pageStep) {
 	visit := func(url bool, s *string) {
 		for _, step := range steps {
@@ -437,6 +505,40 @@ func eachPageString(p *pageBlock, steps ...pageStep) {
 		if p.Dialog.DefaultPrompt != nil {
 			visit(false, p.Dialog.DefaultPrompt)
 		}
+	}
+	for i := range p.Console {
+		visit(false, &p.Console[i].Text)
+		visit(true, &p.Console[i].URL)
+	}
+	for i := range p.Requests {
+		r := &p.Requests[i]
+		visit(false, &r.Method)
+		visit(true, &r.URL)
+		visit(false, &r.Type)
+		visit(false, &r.Error)
+	}
+	if p.Headers != nil {
+		// A header value goes as a URL: Referer, Location, Origin, and the :path of
+		// HTTP/2 hold a URL, and a sent value in their query is escaped there. The URL
+		// form of each step also covers the plain form.
+		for _, list := range [][]headerPair{p.Headers.Request, p.Headers.Response} {
+			for i := range list {
+				visit(false, &list[i].Name)
+				visit(true, &list[i].Value)
+			}
+		}
+	}
+	if p.Script != nil {
+		visit(false, p.Script)
+	}
+	if p.Clipboard != nil {
+		visit(false, p.Clipboard)
+	}
+	for i := range p.Downloads {
+		d := &p.Downloads[i]
+		visit(false, &d.Name)
+		visit(false, &d.Path)
+		visit(true, &d.URL)
 	}
 }
 

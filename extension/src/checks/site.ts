@@ -18,8 +18,13 @@ import type { Check } from "./pipeline.js";
 // The tools that check the top site of their tab (D19). The inner secret_site of #259 takes
 // the checks of an act. navigate and tab_open check their target URL, and each other tool
 // has no gate: browser_status, tab_list, tab_close, hand_over, tab_add, and wait_for with
-// `until: user_done`.
-const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for"];
+// `until: user_done`. Each P1 tool issue adds its name here (D12); the pipeline table test
+// reads this list (AM55). form_fill checks the top site as an act (#403). record_gif checks the
+// top site only with op start, and a stop is not gated, as tab_list (D12, #415). clipboard checks
+// the top site for both ops (#416). network_read checks the top site (D12, #414). eval_js checks the
+// top site (D12, #406). console_read checks the top site (D12, #405). file_upload checks the top site
+// (D12, #404), and its handler checks the frame of the target (D24).
+export const TOP_TOOLS = ["act", "secret_site", "read_page", "page_text", "find", "screenshot", "wait_for", "form_fill", "record_gif", "clipboard", "network_read", "eval_js", "console_read", "file_upload"];
 
 // D26, with the texts of spec 17.4, Error codes.
 function siteDeclinedError(): ProtocolError {
@@ -65,7 +70,11 @@ export async function topSite(tabId: number): Promise<string | null> {
 
 // The calls that check the URL of their tab, for the site and for the block lists (#253).
 export function checksTop({ tool, args }: ToolCall): boolean {
-  return TOP_TOOLS.includes(tool) && !(tool === "wait_for" && args.until === "user_done");
+  return (
+    TOP_TOOLS.includes(tool) &&
+    !(tool === "wait_for" && args.until === "user_done") &&
+    !(tool === "record_gif" && args.op !== "start")
+  );
 }
 
 // A request with a target URL (navigate and tab_open with a `url`, and the URL of checkTarget)
@@ -131,4 +140,12 @@ export async function landedSite(call: ToolCall, url: string | undefined): Promi
 // `more_cursor` when this is false.
 export async function landedOk(call: ToolCall, url: string | undefined): Promise<boolean> {
   return (await landedSite(call, url)) === null;
+}
+
+// The site rule of a frame of a recording (spec 17.5, record_gif, item 3; D28, AM47): the top site
+// of the tab has a saved answer, or this call holds a grant for it, or the URL has no site key.
+// It reads the stored answer and opens no prompt, for each tool, gated or not, so it does not
+// read checksTop.
+export async function siteAllows(call: ToolCall, tabId: number): Promise<boolean> {
+  return passes(call, await askFor(await topSite(tabId)));
 }

@@ -133,6 +133,10 @@ func checkField(f field, value []byte, args *checkedArgs) *proto.Error {
 	if string(value) == "null" && !f.required {
 		return new(f.refusal(true))
 	}
+	if f.kind == kindFormFields {
+		_, refusal := formItems(f, value) // The refusal names the index of a bad item.
+		return refusal
+	}
 	if _, ok := f.value(value); !ok {
 		return new(f.refusal(false))
 	}

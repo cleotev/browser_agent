@@ -120,13 +120,14 @@ export interface Row {
   fields?: readonly number[];
 }
 
-// The nodes of one read, before the walk. The quiet wait compares only these, so it
-// walks only the read that it stores.
+// The nodes of one read, before the walk, with their count and hash. The quiet wait
+// compares only these, so it walks only the read that it stores.
 export interface NodesRead {
   state: TabState | undefined; // The link that the read belongs to.
   events: number; // The frame event count before the read.
   url: string;
   count: number;
+  hash: number; // hashOf of the units: the roles, names, values, and states (#521).
   units: readonly UnitTree[];
 }
 
@@ -430,6 +431,56 @@ function readFrames(session: CdpSession, tabId: number, state: TabState): Promis
   return Promise.all(frameUnits(tabId, state).map((frame) => readFrame(session, tabId, frame)));
 }
 
+// The states of the hash: each state of ITEM_STATES but `focused`, because a click moves the
+// focus and the tree shows it (spec 17.3, Quiet wait, decision of 2026-12-04).
+const HASH_STATES = ITEM_STATES.filter((state) => state !== "focused");
+const FNV_OFFSET = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+
+// A field of a node as text for the hash: a string as is, a finite number or a boolean in its
+// String form, and else "".
+function hashText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) ? String(value) : "";
+}
+
+// One unit into a 32-bit FNV-1a hash.
+function mix(hash: number, unit: number): number {
+  return Math.imul(hash ^ unit, FNV_PRIME);
+}
+
+// The code units of a text and then a 0 unit, so "ab" + "c" and "a" + "bc" differ.
+function mixText(hash: number, value: unknown): number {
+  const part = hashText(value);
+  for (let index = 0; index < part.length; index++) hash = mix(hash, part.charCodeAt(index));
+  return mix(hash, 0);
+}
+
+// One bit for each state of HASH_STATES that the node has.
+function stateBits(node: AXNode): number {
+  let bits = 0;
+  for (let index = 0; index < HASH_STATES.length; index++) if (hasState(node, HASH_STATES[index])) bits |= 1 << index;
+  return bits;
+}
+
+// The hash of a read (spec 17.3, Quiet wait, decision of 2026-12-04): a 32-bit FNV-1a over the
+// role, the name, and the value of each node that is not ignored, in the order of the units and
+// of each reply, and one unit with its state bits. It reads only the replies, so it sends
+// nothing. The number stays in the memory of the worker, so no result or log has it.
+function hashOf(units: readonly UnitTree[]): number {
+  let hash = FNV_OFFSET;
+  for (const { nodes } of units) {
+    for (const node of nodes) {
+      if (node.ignored) continue;
+      hash = mixText(hash, node.role?.value);
+      hash = mixText(hash, node.name?.value);
+      hash = mixText(hash, node.value?.value);
+      hash = mix(hash, stateBits(node));
+    }
+  }
+  return hash >>> 0;
+}
+
 // One read of the top document, of every frame session, and of every same-process
 // frame (spec 17.3, Refs, record item 10). With a link, all of them read at once. With
 // none, the top read makes the link (as in screenshot), and the frames read after it.
@@ -454,6 +505,7 @@ export async function readNodes(session: CdpSession, tabId: number): Promise<Nod
     events,
     url: typeof url === "string" ? url : "",
     count: units.reduce((sum, unit) => sum + unit.nodes.length, 0),
+    hash: hashOf(units),
     units,
   };
 }
@@ -505,7 +557,7 @@ function staying(old: RefTable | undefined, read: TreeRead): RefTable | undefine
 
 // A stored unit keeps only what nodeOf and the CAPTCHA check read, so a big page does not
 // keep its whole AX reply alive for the life of the link. The check skips an ignored node,
-// as the J9 record of #244 did (captcha.ts). A node under a text field keeps the list of
+// as the J9 record of #244 did (captcha_match.ts). A node under a text field keeps the list of
 // fieldsOf, which the mask of a name reads (#305), because the unit keeps no parent ids.
 function slim({ nodes, ...place }: UnitTree): UnitTree {
   const above = fieldsOf(nodes);
@@ -523,7 +575,10 @@ function slim({ nodes, ...place }: UnitTree): UnitTree {
 // the next free number, so a ref number is used once for each tab while the worker
 // runs. The counters move only after the write. `force` raises the generation also
 // for the same tree, as the quiet wait does when the page changed (spec 17.3, Quiet
-// wait).
+// wait). The calls that commit a tree run checkCaptcha (captcha.ts) before their answer:
+// an act with page_changed, the load of a navigate or a tab_open, read_page, find when it
+// reads, and wait_for with a tree `until` (spec 17.4, Hand over and CAPTCHA, item 6; #468).
+// A new tool that commits a tree checks too.
 export function commitTree(tabId: number, read: TreeRead, force = false): RefTable {
   const old = force ? undefined : staying(read.state?.tree, read);
   const base = old === undefined ? refBase(lastRefs.get(tabId) ?? 0, read.kept.length) : 0;

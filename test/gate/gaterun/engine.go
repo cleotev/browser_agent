@@ -82,10 +82,9 @@ func prereq(format string, args ...any) error {
 	return &stageError{"prereq", fmt.Errorf(format, args...)}
 }
 
-// runLive runs the rows of one gate step. run calls it after the table passed the
-// validator and after the check gate binaries.
-func runLive(o runOptions, t *Table, stdout io.Writer) int {
-	rows := t.stepRows(o.step)
+// runLive runs the rows of one gate step, those of Table.pick. run calls it after the
+// table passed the validator and after the check gate binaries.
+func runLive(o runOptions, rows []*Row, stdout io.Writer) int {
 	if len(rows) == 0 {
 		fmt.Fprintf(stdout, "FAIL table: no row of step %s\n", o.step)
 		return 1
@@ -174,8 +173,8 @@ func (e *engine) run() int {
 
 // setup makes the environment of the run: the main home with its server, its pairing,
 // and its seed, or with no Chrome only the two folders. Either way it makes the
-// evidence folder and the log of the run. Then it drops the lines of this step from
-// images.md.
+// evidence folder and the log of the run. Then it drops the lines of this step, or
+// with --only those of its rows, from images.md.
 func (e *engine) setup() error {
 	if anyChrome(e.rows) {
 		worker := filepath.Join(e.repo, "extension", "dist", "worker.js")
@@ -216,7 +215,7 @@ func (e *engine) setup() error {
 			return prereq("%v", err)
 		}
 	}
-	if err := cleanImages(e.imagesFile(), e.o.step); err != nil {
+	if err := cleanImages(e.imagesFile(), e.o.step, e.o.only); err != nil {
 		return prereq("%v", err)
 	}
 	return nil

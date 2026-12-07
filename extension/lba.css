@@ -235,7 +235,10 @@ input[aria-invalid="true"] {
   white-space: nowrap;
 }
 
-.panel {
+/* The side panel (issue 204) and the open prompt window (issue 464): a column of the view
+   height. */
+.panel,
+.prompt-window {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -250,7 +253,10 @@ input[aria-invalid="true"] {
   flex-direction: column;
 }
 
-.stop-area {
+/* The stop area of the side panel (issue 204) and the answer area of the prompt window
+   (issue 464): in normal flow below the scroll area, so they stay in view. */
+.stop-area,
+.answer-area {
   flex: none;
   display: flex;
   flex-direction: column;

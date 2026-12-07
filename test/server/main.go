@@ -2,13 +2,15 @@
 // [::1] with one port, so localhost reaches it whichever address the browser tries
 // first. It writes one JSON line for each request as the request arrives, so a
 // test can read what a browser sent even if the client aborts. The line of a POST
-// with a form comes after its body, because the line holds the form.
+// with a form, and of /upload, comes after its body, because the line holds the form.
 package main
 
 import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -37,9 +39,19 @@ const (
 	defaultSlowDelay = 2 * time.Second
 
 	maxFormBody      = 4 << 10
+	maxUploadBody    = 1 << 20
 	maxDownloadSize  = 20 << 20
 	maxRedirectDelay = 10 * time.Second
+
+	authToken = "lba-test-token" // The token of /auth (AM36). The log never holds it.
 )
+
+// uploadDone is the page of a request to /upload that got a file.
+const uploadDone = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>LBA upload done</title>\n</head>\n<body>\n<p>LBA-UPLOAD-DONE</p>\n</body>\n</html>\n"
+
+// tripAnswer is the body of /m4/trip, the round trip of
+// test/pages/m4/popup_trip.html (plan D39, AM19).
+const tripAnswer = "{\"v\":\"LBA-TRIP-1\"}"
 
 // downloadNameRE is the rule for the name of /download.
 var downloadNameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}\.txt$`)
@@ -53,7 +65,8 @@ type Options struct {
 
 // logLine is one log record. The field order is the key order of the line. A nil
 // header field is an absent header, which encodes as null. A nil Host is an empty
-// Host. Form is there only for a POST with a form body.
+// Host. Form is there only for a POST with a form body, a request to /upload with a
+// file, and a request to /auth.
 type logLine struct {
 	Time         string            `json:"time"`
 	Method       string            `json:"method"`
@@ -107,6 +120,62 @@ func postForm(r *http.Request) map[string]string {
 		form[k] = v[0]
 	}
 	return form
+}
+
+// readUpload reads the body of a request to /upload. It returns the form of the log
+// line, with file.name, file.size (bytes, as text), and file.sha256 (lower-case hex)
+// of the first part with a file name, and the status: 405 for another method, 400 for
+// another type, a body above maxUploadBody, a bad body, or no file part. It reads the
+// whole body, so the log line comes after it.
+func readUpload(w http.ResponseWriter, r *http.Request) (map[string]string, int) {
+	if r.Method != http.MethodPost {
+		return nil, http.StatusMethodNotAllowed
+	}
+	if t, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || t != "multipart/form-data" {
+		return nil, http.StatusBadRequest
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBody)
+	parts, err := r.MultipartReader()
+	if err != nil {
+		return nil, http.StatusBadRequest
+	}
+	var form map[string]string
+	for {
+		part, err := parts.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, http.StatusBadRequest
+		}
+		if form != nil || part.FileName() == "" {
+			if _, err := io.Copy(io.Discard, part); err != nil {
+				return nil, http.StatusBadRequest
+			}
+			continue
+		}
+		sum := sha256.New()
+		n, err := io.Copy(sum, part)
+		if err != nil {
+			return nil, http.StatusBadRequest
+		}
+		form = map[string]string{"file.name": part.FileName(), "file.size": strconv.FormatInt(n, 10), "file.sha256": hex.EncodeToString(sum.Sum(nil))}
+	}
+	if form == nil {
+		return nil, http.StatusBadRequest
+	}
+	return form, http.StatusOK
+}
+
+// authState is the form value auth of a request to /auth: ok, missing, or wrong.
+func authState(r *http.Request) string {
+	switch {
+	case len(r.Header.Values("Authorization")) == 0:
+		return "missing"
+	case r.Header.Get("Authorization") == "Bearer "+authToken:
+		return "ok"
+	}
+	return "wrong"
 }
 
 // serveDownload answers /download?name=<file>&size=<bytes> with an attachment.
@@ -195,8 +264,10 @@ func (w noStoreWriter) WriteHeader(code int) {
 }
 
 // newHandler returns the server's handler: logging and no-store on every
-// response, then /204, /download, /redirect, the delayed /slow.html, and the
-// files of o.Pages.
+// response, then /upload (a multipart POST, logged after its body with the name,
+// size, and SHA-256 of its file), /auth (logged with ok, missing, or wrong for its
+// bearer token, never with the token), /204, /download, /redirect, /m4/trip, the
+// delayed /slow.html, and the files of o.Pages.
 func newHandler(o Options) http.Handler {
 	delay := o.SlowDelay
 	if delay == 0 {
@@ -205,7 +276,7 @@ func newHandler(o Options) http.Handler {
 	files := http.FileServerFS(os.DirFS(o.Pages))
 
 	var logMu sync.Mutex
-	writeLog := func(r *http.Request) {
+	writeLog := func(r *http.Request, form map[string]string) {
 		var line bytes.Buffer
 		enc := json.NewEncoder(&line)
 		enc.SetEscapeHTML(false)
@@ -219,7 +290,7 @@ func newHandler(o Options) http.Handler {
 			SecFetchUser: firstHeader(r, "Sec-Fetch-User"),
 			SecFetchSite: firstHeader(r, "Sec-Fetch-Site"),
 			Referer:      firstHeader(r, "Referer"),
-			Form:         postForm(r),
+			Form:         form,
 		})
 		logMu.Lock()
 		defer logMu.Unlock()
@@ -227,10 +298,40 @@ func newHandler(o Options) http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeLog(r)
 		w.Header().Set("Cache-Control", "no-store")
 		w = noStoreWriter{w}
 
+		switch r.URL.Path {
+		case "/upload":
+			form, status := readUpload(w, r)
+			writeLog(r, form)
+			switch status {
+			case http.StatusOK:
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, uploadDone)
+			case http.StatusMethodNotAllowed:
+				w.Header().Set("Allow", http.MethodPost)
+				http.Error(w, "use POST with multipart/form-data", status)
+			default:
+				http.Error(w, "want multipart/form-data of 1 MiB at most with one file part", status)
+			}
+			return
+		case "/auth":
+			state := authState(r)
+			writeLog(r, map[string]string{"auth": state})
+			w.Header().Set("Content-Type", "application/json")
+			if state != "ok" {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="lba-test"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, "{\"ok\": false}\n")
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "lba_session", Value: authToken, Path: "/", SameSite: http.SameSiteLaxMode})
+			_, _ = io.WriteString(w, "{\"ok\": true}\n")
+			return
+		}
+
+		writeLog(r, postForm(r))
 		switch r.URL.Path {
 		case "/204":
 			w.WriteHeader(http.StatusNoContent)
@@ -240,6 +341,10 @@ func newHandler(o Options) http.Handler {
 			return
 		case "/redirect":
 			serveRedirect(w, r)
+			return
+		case "/m4/trip":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, tripAnswer)
 			return
 		case "/slow.html":
 			if !wait(r, delay) {

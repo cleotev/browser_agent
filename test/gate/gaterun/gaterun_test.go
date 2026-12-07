@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -40,11 +41,62 @@ const timesRow = `[{"id": "TIMES", "step": "g1", "uc": ["UC2"], "title": "Two sa
    {"kind": "check", "what": "within_ms", "from": "t_end", "to": "t_note", "ms": %s}
  ]}]`
 
+// axBare is a read of the window with only the own controls of Chrome and a page.
+// axFull adds the side panel and the extension window. The browser window title
+// starts with "LBA m22", not "LBA - ", so it is no extension window.
+const (
+	axBare = `[0] role=AXApplication depth=0 AXTitle="Google Chrome"
+[1] role=AXWindow depth=1 AXTitle="LBA m22 counter - Google Chrome"
+[2] role=AXButton depth=2 AXDescription="Reload"
+[3] role=AXWebArea depth=2 AXTitle="LBA m22 counter"
+[4] role=AXButton depth=3 AXTitle="Add one"
+`
+	axFull = axBare + `[5] role=AXWebArea depth=2 AXTitle="Local Browser Agent"
+[6] role=AXStaticText depth=3 AXValue="Allow gate-alpha to use 127.0.0.1:8080?"
+[7] role=AXButton depth=3 AXTitle="Allow once"
+[8] role=AXWindow depth=1 AXTitle="LBA - Your Chrome"
+[9] role=AXWebArea depth=2 AXTitle="LBA"
+[10] role=AXButton depth=3 AXTitle="Allow download"
+`
+)
+
 // TestWrongResultFailsTheRun is the one test that spec 10.1, rule 4, gives the runner
 // (issue 242). It runs the live engine on rows with no Chrome: a row with the right
 // expect passes the run, and one wrong value fails it and names the row. The same
-// holds for the two saved times, which come in two units.
+// holds for the two saved times, which come in two units. It also gives axVerdict a
+// read with no panel and no extension window, and one with both (#559).
 func TestWrongResultFailsTheRun(t *testing.T) {
+	// A row with chrome: false has no ax check, so these cases have no row.
+	bare, full := axtree.ParseDump(axBare), axtree.ParseDump(axFull)
+	for _, tc := range []struct {
+		name string
+		rows []axtree.Row
+		k    CkAX
+		want string // A part of the error, or "" for a pass.
+	}{
+		{"ax lacks, no window", bare, CkAX{In: "window", Lacks: "Allow download"},
+			"the read has no scope window, so the check read nothing, see step-07.ax"},
+		{"ax lacks, no panel", bare, CkAX{In: "panel", Lacks: "Allow once"}, "the read has no scope panel"},
+		{"ax lacks, text in another scope", full, CkAX{In: "window", Lacks: "Allow once"}, ""},
+		{"ax lacks, text there", full, CkAX{In: "window", Lacks: "Allow download"}, `the text "Allow download" is in window`},
+		{"ax absent, no window", bare, CkAX{In: "window", Absent: true}, ""},
+		{"ax absent, a window", full, CkAX{In: "window", Absent: true}, "the read has the scope window"},
+		{"ax contains, no panel", bare, CkAX{In: "panel", Contains: "Allow once"}, "the read has no scope panel"},
+		{"ax contains, text there", full, CkAX{In: "panel", Contains: "Allow gate-alpha"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := axVerdict(tc.rows, &tc.k, "step-07.ax")
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("axVerdict = %v, want a pass", err)
+			case tc.want != "" && err == nil:
+				t.Errorf("axVerdict passed, want an error with %q", tc.want)
+			case tc.want != "" && !strings.Contains(err.Error(), tc.want):
+				t.Errorf("axVerdict = %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+
 	fake, err := repo.Build(t.TempDir(), "./test/fakeserver")
 	if err != nil {
 		t.Fatal(err)

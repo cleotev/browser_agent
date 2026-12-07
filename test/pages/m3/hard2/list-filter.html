@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LBA m3 hard2-filter</title>
+<style>
+body { margin: 0; }
+#items { margin: 0; padding: 0; list-style: none; }
+#items li { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+</style>
+</head>
+<body>
+<p><label for="filter">Filter names</label> <input id="filter" type="text"></p>
+<p id="status">Type at least 3 letters to see the items.</p>
+<ul id="items"></ul>
+<script>
+var seq = 0;
+function report(ev, e, v, more) {
+  var q = {page: "hard2-filter", ev: ev};
+  if (e) {
+    q.id = (e.target && e.target.id) || "";
+    q.trusted = String(e.isTrusted);
+    if ("buttons" in e) {
+      q.button = e.button;
+      q.buttons = e.buttons;
+      q.x = e.clientX;
+      q.y = e.clientY;
+    }
+    if ("key" in e) {
+      q.key = e.key;
+      q.mods = [e.altKey && "alt", e.ctrlKey && "ctrl", e.metaKey && "meta", e.shiftKey && "shift"].filter(Boolean).join(",");
+    }
+  }
+  if (v !== undefined) {
+    q.v = v;
+  }
+  for (var k in more) {
+    q[k] = more[k];
+  }
+  q.n = ++seq;
+  var query = new URLSearchParams(q);
+  fetch("/204?" + query, {keepalive: true});
+}
+// The names. Some contain the text of others: "reef 37" is inside "reef 370".
+var NAMES = [
+  "reef 37", "reef 73", "reef 370", "reef 3", "coral 37", "tide 1", "shoal 2", "cove 3",
+  "dune 4", "gull 5", "pier 6", "buoy 7", "skiff 8", "crab 9", "eel 10", "kelp 28", "mast 11", "sail 12"
+];
+var filter = document.getElementById("filter");
+var status = document.getElementById("status");
+var items = document.getElementById("items");
+var timer = 0;
+// The list answers after 800 ms, so a read right after the typing sees the old state.
+function show(text) {
+  timer = 0;
+  items.textContent = "";
+  var found = NAMES.filter(function (name) { return name.indexOf(text) >= 0; });
+  status.textContent = found.length ? "" : "No names match.";
+  found.forEach(function (name) {
+    var li = document.createElement("li");
+    var span = document.createElement("span");
+    span.textContent = name;
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Pick " + name;
+    li.appendChild(span);
+    li.appendChild(document.createTextNode(" "));
+    li.appendChild(button);
+    items.appendChild(li);
+  });
+}
+filter.addEventListener("input", function (e) {
+  var text = filter.value.trim().toLowerCase();
+  report("filter", e, filter.value, {t: Date.now()});
+  clearTimeout(timer);
+  items.textContent = "";
+  if (text.length < 3) {
+    status.textContent = "Type at least 3 letters to see the items.";
+    return;
+  }
+  status.textContent = "Searching...";
+  timer = setTimeout(function () { show(text); }, 800);
+});
+items.addEventListener("click", function (e) {
+  var button = e.target.closest("button");
+  if (button) report("pick", e, button.textContent.replace(/^Pick /, ""), {t: Date.now()});
+});
+window.addEventListener("load", function () { report("load", null, undefined, {t: Date.now()}); });
+document.addEventListener("click", function (e) { report("click", e, undefined, {t: Date.now()}); });
+</script></body></html>

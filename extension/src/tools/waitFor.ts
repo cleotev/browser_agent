@@ -10,7 +10,8 @@
 // of the tab in tab_safety. In a handover of kind `request` that is all, and it sends no
 // CDP command. In a CAPTCHA handover it also reads the tree for the widget (#257).
 
-import { widgetIn } from "../captcha.js";
+import { checkCaptcha } from "../captcha.js";
+import { widgetIn } from "../captcha_match.js";
 import { type CdpSession, withCall } from "../cdp.js";
 import { staleRefError, staleSessionError } from "../cdp_errors.js";
 import { landedPage } from "../checks/pipeline.js";
@@ -168,7 +169,9 @@ async function waitUserDone(call: ToolCall): Promise<ToolResult> {
 }
 
 // Only the tree of the result is stored, so a poll uses up no ref numbers (spec 17.3,
-// Refs, record item 8). If the tree changed, the generation goes up.
+// Refs, record item 8). If the tree changed, the generation goes up. The CAPTCHA check runs
+// on that stored tree after the commit, met or not, and the response waits for the start of
+// a handover (#468). The polls before it store nothing and check nothing.
 const waitTree: ToolHandler = (call) =>
   withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
@@ -182,6 +185,7 @@ const waitTree: ToolHandler = (call) =>
     if ("dialog" in polled) throw await dialogOpenError(call, tabId, polled.dialog);
     const page = await landedPage(call, tabId);
     const table = commitTree(tabId, keptOf(polled.last));
+    await checkCaptcha(tabId, call.client);
     return { tab_id: tabId, page, result: { met: polled.met, waited_ms: waited, generation: table.generation } };
   });
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -320,6 +321,154 @@ func TestExitEndsOpenCall(t *testing.T) {
 	}
 }
 
+// nextCancel reads the next line that is not a hello, and fails unless it is the
+// control cancel of request id.
+func (f *fakeHost) nextCancel(t *testing.T, id string) proto.Envelope {
+	t.Helper()
+	e := f.nextControl(t, proto.ControlCancel)
+	var args proto.CancelArgs
+	if err := json.Unmarshal(e.Args, &args); err != nil {
+		t.Fatalf("args: %v", err)
+	}
+	if args.ID != id {
+		t.Fatalf("cancel of %q, want %q", args.ID, id)
+	}
+	return e
+}
+
+// wantNoCancel fails if the daemon wrote a control cancel to f so far. Other lines
+// can be there.
+func wantNoCancel(t *testing.T, h *testDaemon, f *fakeHost) {
+	t.Helper()
+	for _, e := range h.flush(t, f) {
+		if e.Type == proto.TypeControl && e.Name == proto.ControlCancel {
+			t.Errorf("a cancel left the daemon: %+v", e)
+		}
+	}
+}
+
+// TestCancelGoesToExtension is the daemon side of UC33 (spec 17.5, Cancel of a call):
+// a cancel of the client sends the control cancel for the request that is out, on
+// its link, and so does the stop of the send of a loop key whose last call left. Exit,
+// the end of stdin, a control, and a call with no request out send none.
+func TestCancelGoesToExtension(t *testing.T) {
+	hour := func(tm *timings) { tm.request = time.Hour }
+	t.Run("cancel", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: hour})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := callAsync(ctx, h.Daemon, "navigate", nil)
+		req := f.next(t, "the request")
+		cancel()
+		r := reply(t, ch)
+		wantCode(t, r, proto.CodeTimeout)
+		if !strings.Contains(r.Envelope.Error.Message, "cancelled") {
+			t.Errorf("message %q", r.Envelope.Error.Message)
+		}
+		h.wantNoPending(t, f.l) // The control takes no entry.
+		c := f.nextCancel(t, req.ID)
+		f.ok(t, c.ID) // The daemon drops both answers.
+		f.ok(t, req.ID)
+		h.wantNoLines(t, f)
+	})
+	t.Run("loop key send", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := mcpSend(ctx, cs, "act", clickArgs)
+		f.sendPrompt(t, f.nextTool(t, "act").ID, "p1", siteGrant)
+		f.promptResult(t, "p1", proto.AnswerAllow, nil)
+		send := f.nextTool(t, "act")
+		cancel()
+		if r := mcpWait(t, ch); r.err == nil {
+			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+		}
+		f.nextCancel(t, send.ID)
+		waitUntil(t, "no wait", func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return len(h.promptKeys) == 0 && len(h.prompts) == 0
+		})
+		h.waitNoPending(t, f)
+	})
+	// The join keeps the send after the allow, so the cancel of the first call sends
+	// nothing, and the answer to that send is the outcome of the join.
+	t.Run("loop key send with a live call", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := mcpSend(ctx, cs, "act", clickArgs)
+		f.sendPrompt(t, f.nextTool(t, "act").ID, "p1", siteGrant)
+		h.waitPrompts(t, 1)
+		join := mcpSend(t.Context(), cs, "act", clickArgs)
+		f.sendPrompt(t, f.nextTool(t, "act").ID, "p1", siteGrant)
+		f.promptResult(t, "p1", proto.AnswerAllow, nil)
+		send := f.nextTool(t, "act")
+		cancel()
+		if r := mcpWait(t, ch); r.err == nil {
+			t.Fatalf("a cancelled call ended with a result: %+v", r.res)
+		}
+		waitUntil(t, "the join alone on the key", func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			var calls []int
+			for _, keys := range h.promptKeys {
+				for _, w := range keys {
+					calls = append(calls, len(w.calls))
+				}
+			}
+			return slices.Equal(calls, []int{1})
+		})
+		h.wantNoLines(t, f)
+		f.sendFixture(t, send.ID, "act")
+		wantSuccess(t, mcpBlock(t, join))
+	})
+	// Exit cancels d.ctx, and serve holds, so the link stays open and a cancel that
+	// went into its queue would show.
+	t.Run("exit", func(t *testing.T) {
+		held := make(chan struct{})
+		h := startDaemon(t, daemonOpts{tune: hour, serve: func(context.Context, *Daemon) error {
+			<-held
+			return nil
+		}})
+		t.Cleanup(func() { close(held) }) // Before stop, which waits for serve.
+		f := h.connect(t, "b1")
+		ch := callAsync(context.Background(), h.Daemon, "navigate", nil)
+		f.next(t, "the request")
+		h.cancel()
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
+		wantNoCancel(t, h, f)
+	})
+	t.Run("end of stdin", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: hour})
+		f := h.connect(t, "b1")
+		ctx, stop := context.WithCancelCause(t.Context())
+		ch := callAsync(ctx, h.Daemon, "navigate", nil)
+		f.next(t, "the request")
+		stop(io.EOF) // As the SDK ends each handler when its read ends.
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
+		wantNoCancel(t, h, f)
+	})
+	t.Run("control", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{tune: hour})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		ch := controlAsync(ctx, h.Daemon, "b1", proto.ControlPing, nil)
+		f.nextControl(t, proto.ControlPing)
+		cancel()
+		wantCode(t, reply(t, ch), proto.CodeTimeout)
+		wantNoCancel(t, h, f)
+	})
+	t.Run("before the request left", func(t *testing.T) {
+		h := startDaemon(t, daemonOpts{})
+		f := h.connect(t, "b1")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		wantCode(t, h.Call(ctx, "navigate", nil), proto.CodeTimeout)
+		h.wantNoLines(t, f)
+	})
+}
+
 // TestRouteAnsweredNilCDPIsEmpty shows that an answer with no list becomes an empty
 // list, because null on an end line means that no list is known.
 func TestRouteAnsweredNilCDPIsEmpty(t *testing.T) {
@@ -401,7 +550,10 @@ func TestLateResponseDropped(t *testing.T) {
 		f := h.connect(t, "b1")
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		check(t, ctx, h, f, cancel)
+		check(t, ctx, h, f, func() {
+			cancel()
+			f.nextControl(t, proto.ControlCancel) // The cancel goes before the late answer.
+		})
 	})
 }
 

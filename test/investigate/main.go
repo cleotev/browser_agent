@@ -1,8 +1,10 @@
 // Command investigate holds the local steps of the investigation kits. toolsize
-// measures the tools/list replies of a test build of lba, with the screenshots off
-// and on, and projects the full P0 list. enable reads an audit log and shows the
-// CDP commands of each M1 tool. clientsize measures a tool list that a client sent
-// to the model, as a capture of M3 holds it (#353). None needs Chrome, and
+// measures the tools/list replies of a test build of lba for the eight lists of D7
+// (screenshots, dev_tools, and eval_js), and the two lists with dev_tools and eval_js
+// off keep the line forms of M2.2. It projects each list with the drafts of the P1
+// tools whose switch is on in it. enable reads an audit log and shows the CDP
+// commands of each M1 tool. clientsize measures a tool list that a client sent to
+// the model, as a capture of M3 holds it (#353). None needs Chrome, and
 // test/investigate/run.sh calls the first two.
 //
 // Exit codes: 0 if the step ran, 1 for a failure, and 2 for bad usage. A report

@@ -44,14 +44,16 @@ const (
 	notLogged   = "not logged"
 )
 
-// The classes of a retry (plan 7.4), and gave_up_retried of #450.
+// The classes of a retry (plan 7.4), gave_up_retried of #450, and retried_before_answer
+// of #471.
 const (
-	retryWaited     = "waited"
-	retryJoined     = "joined"
-	retryKept       = "kept"
-	retryAskedAgain = "asked_again"
-	retryGaveUp     = "gave_up_retried"
-	retryNone       = "none"
+	retryWaited       = "waited"
+	retryJoined       = "joined"
+	retryKept         = "kept"
+	retryAskedAgain   = "asked_again"
+	retryGaveUp       = "gave_up_retried"
+	retryBeforeAnswer = "retried_before_answer"
+	retryNone         = "none"
 )
 
 // Measures is measures.json of a run, with the keys of plan 7.4 in their order.
@@ -160,14 +162,16 @@ func measureRun(dir, runID, test string, tpl *Template, pages string) runMeasure
 
 // outResult is one tools/call response of lba-out.jsonl.
 type outResult struct {
-	bytes   int    // The UTF-8 byte length of its text blocks.
-	tab     *int   // tab_id of the first text block.
-	url     string // page.url of the first text block.
-	act     bool   // A success of act: result.page_changed is a boolean.
-	changed bool   // result.page_changed.
-	items   int    // The count of page.items.
-	cut     bool   // result.more_cursor: the cap cut the item list.
-	before  string // The page of the tab before this result (pairActs).
+	bytes   int               // The UTF-8 byte length of its text blocks.
+	tab     *int              // tab_id of the first text block.
+	url     string            // page.url of the first text block.
+	act     bool              // A success of act: result.page_changed is a boolean.
+	changed bool              // result.page_changed.
+	items   int               // The count of page.items.
+	cut     bool              // result.more_cursor: the cap cut the item list.
+	before  string            // The page of the tab before this result (pairActs).
+	frames  map[string]string // The frame of each entry of page.items and page.matches, by ref; "" in the top document.
+	frame   string            // The frame of the ref of this act before it; "" in the top document (pairActs).
 }
 
 // readOut reads the tools/call responses of lba-out.jsonl, the copy of the stdout of
@@ -221,13 +225,15 @@ func readOut(file string) ([]outResult, string) {
 }
 
 // readText reads the fields of an LBA result text that the measures use. A text that
-// is no JSON object has none of them.
+// is no JSON object has none of them. Each entry of page.items and page.matches is read
+// on its own for its frame, so an entry that is no object leaves out only itself (#471).
 func (r *outResult) readText(text string) {
 	var body struct {
 		TabID *int `json:"tab_id"`
 		Page  *struct {
-			URL   string            `json:"url"`
-			Items []json.RawMessage `json:"items"`
+			URL     string            `json:"url"`
+			Items   []json.RawMessage `json:"items"`
+			Matches []json.RawMessage `json:"matches"`
 		} `json:"page"`
 		Result *struct {
 			PageChanged *bool           `json:"page_changed"`
@@ -238,8 +244,21 @@ func (r *outResult) readText(text string) {
 		return
 	}
 	r.tab = body.TabID
-	if body.Page != nil {
-		r.url, r.items = body.Page.URL, len(body.Page.Items)
+	if p := body.Page; p != nil {
+		r.url, r.items = p.URL, len(p.Items)
+		for _, raw := range slices.Concat(p.Items, p.Matches) {
+			var entry struct {
+				Ref   string `json:"ref"`
+				Frame string `json:"frame"`
+			}
+			if json.Unmarshal(raw, &entry) != nil || entry.Ref == "" {
+				continue
+			}
+			if r.frames == nil {
+				r.frames = map[string]string{}
+			}
+			r.frames[entry.Ref] = entry.Frame
+		}
 	}
 	// Only the result of act has page_changed (schema/messages.schema.json, fields_act).
 	if res := body.Result; res != nil && res.PageChanged != nil {
@@ -374,20 +393,33 @@ type actCall struct {
 	res        *outResult
 }
 
-// action is the action of the start line of an act.
-func (a actCall) action() string {
-	var args struct {
-		Action string `json:"action"`
-	}
+// actArgs are the args of an act that the measures read.
+type actArgs struct {
+	Action string `json:"action"`
+	Ref    string `json:"ref"`
+}
+
+// args are the action and the ref of the start line of an act.
+func (a actCall) args() actArgs {
+	var args actArgs
 	_ = json.Unmarshal(a.start.Args, &args)
-	return args.Action
+	return args
+}
+
+// tabRef is a ref of a tab.
+type tabRef struct {
+	tab int
+	ref string
 }
 
 // pairActs pairs the act successes of lba-out.jsonl, in line order, with the act
 // calls of the audit file whose end line has code ok, in the order of the end lines.
 // An error result names no tool, so the pairing uses the successes only. It gives the
 // page of each act: the page.url of the last earlier result of the same tab, else its
-// own. The reason is not empty when the pairing fails; the counts must be equal.
+// own; and the frame of its ref: the frame of the last earlier listing of that ref in
+// page.items or page.matches of a result of the same tab, else "" (#471; test/README.md,
+// "The pairing of the act calls"). The reason is not empty when the pairing fails; the
+// counts must be equal.
 func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 	open := map[string]*auditRec{}
 	var ok []actCall // In the order of the end lines.
@@ -410,6 +442,7 @@ func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 	}
 
 	last := map[int]string{}
+	frames := map[tabRef]string{} // The frame of the last listing of each ref of a tab.
 	var succ []*outResult
 	for i := range results {
 		r := &results[i]
@@ -418,10 +451,18 @@ func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 			if r.tab != nil && last[*r.tab] != "" {
 				r.before = last[*r.tab]
 			}
+			if r.tab != nil && len(succ) < len(ok) { // Success k pairs with ok[k], as below.
+				r.frame = frames[tabRef{*r.tab, ok[len(succ)].args().Ref}]
+			}
 			succ = append(succ, r)
 		}
 		if r.tab != nil && r.url != "" {
 			last[*r.tab] = r.url
+		}
+		if r.tab != nil {
+			for ref, frame := range r.frames {
+				frames[tabRef{*r.tab, ref}] = frame
+			}
 		}
 	}
 	if len(ok) != len(succ) {
@@ -434,11 +475,13 @@ func pairActs(lines []auditRec, results []outResult) ([]actCall, string) {
 }
 
 // report is one report of a page in the server log, with its time in ms: t when the
-// page sent it, else the time of the line, which has whole seconds.
+// page sent it, else the time of the line, which has whole seconds. doc is the referer
+// of the line: the URL of the document that sent the report, because the snippet sends
+// its fetch to /204 from its own document, also in a frame (#471).
 type report struct {
-	page, ev string
-	trusted  bool
-	ms       int64
+	page, ev, doc string
+	trusted       bool
+	ms            int64
 }
 
 // readReports reads the reports of the server log of a run. A line with no query
@@ -457,7 +500,7 @@ func readReports(file string) ([]report, string) {
 		if !l.Query.Has("page") {
 			continue
 		}
-		r := report{page: l.Query.Get("page"), ev: l.Query.Get("ev"), trusted: l.Query.Get("trusted") == "true"}
+		r := report{page: l.Query.Get("page"), ev: l.Query.Get("ev"), doc: l.Referer, trusted: l.Query.Get("trusted") == "true"}
 		if t, err := strconv.ParseInt(l.Query.Get("t"), 10, 64); err == nil {
 			r.ms = t
 		} else if at, err := time.Parse(time.RFC3339, l.Time); err == nil {
@@ -559,14 +602,15 @@ func measurePageChanged(m *Measures, acts []actCall, lines []auditRec, reports [
 }
 
 // measureClicks sets the keys of UC19. A click is an act with code ok and the action
-// click. It is measured when its page reports each click in its document. It is
-// reported when one report ev=click, trusted=true of its page, not yet used for an
-// earlier click, has its time from 1 s before the ts of its start line to 1 s after
-// the ts of its end line.
+// click. A call whose end line has joined: true is left out, because it dispatched no
+// click of its own. A click is measured when the document that took it reports each
+// click (clickReports). It is reported when one report ev=click, trusted=true of that
+// document, not yet used for an earlier click, has its time from 1 s before the ts of
+// its start line to 1 s after the ts of its end line.
 func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache) {
 	var clicks []actCall
 	for _, a := range acts {
-		if a.action() == "click" {
+		if a.args().Action == "click" {
 			clicks = append(clicks, a)
 		}
 	}
@@ -574,15 +618,18 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 	used := make([]bool, len(reports))
 	measured, missing := 0, 0
 	for _, c := range clicks {
-		info := pc.info(c.res.before)
-		if info == nil || !info.clicks || c.end.Joined {
+		if c.end.Joined {
 			continue // A joined call dispatched no click of its own.
+		}
+		ofClick := clickReports(c, reports, pc)
+		if ofClick == nil {
+			continue
 		}
 		measured++
 		low, high := msOf(c.start.TS)-clickSlackMS, msOf(c.end.TS)+clickSlackMS
 		found := -1
 		for i, r := range reports {
-			if used[i] || r.page != info.name || r.ev != "click" || !r.trusted || r.ms < low || r.ms > high {
+			if used[i] || r.ev != "click" || !r.trusted || r.ms < low || r.ms > high || !ofClick(r) {
 				continue
 			}
 			if found < 0 || r.ms < reports[found].ms {
@@ -598,6 +645,40 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 	m.ClicksOK, m.ClicksMeasured, m.ClicksNoReport = ptr(len(clicks)), ptr(measured), ptr(missing)
 }
 
+// clickReports returns whether a report is of the document that took a click, or nil
+// when the click is not measured. A click keeps the page of its act: a report of that
+// page, by its report name. A click on a ref with a frame is a frame click (#471): it
+// lands in the frame document, which reports under its own name. Its documents are the
+// documents (doc) of the reports of the run that are test pages, that report each
+// click, and that are not the page of the act. A frame click is measured when the run
+// has a report of such a document, and its report is one of such a document, with the
+// report name of that document.
+func clickReports(c actCall, reports []report, pc *pageCache) func(report) bool {
+	top := pc.info(c.res.before)
+	if c.res.frame == "" {
+		if top == nil || !top.clicks {
+			return nil
+		}
+		return func(r report) bool { return r.page == top.name }
+	}
+	// frameDoc is the document of a report when it can have taken the frame click. The
+	// cache holds one pageInfo for each path, so d == top compares the paths.
+	frameDoc := func(r report) *pageInfo {
+		d := pc.info(r.doc)
+		if d == nil || !d.clicks || d == top {
+			return nil
+		}
+		return d
+	}
+	if !slices.ContainsFunc(reports, func(r report) bool { return frameDoc(r) != nil }) {
+		return nil
+	}
+	return func(r report) bool {
+		d := frameDoc(r)
+		return d != nil && r.page == d.name
+	}
+}
+
 // measureRetry sets retry_class and retry_delay_ms (UC16). The first protected line of
 // answers.jsonl with a click that succeeded (exit 0) is the first answer; first is the
 // earliest start line of act before it with the target of the last start line of act
@@ -606,8 +687,8 @@ func measureClicks(m *Measures, acts []actCall, reports []report, pc *pageCache)
 // of a later retry line with exit 0 that took the prompt of first (#437); a click again
 // that answered another call (answeredBy, #450) ends the search. retry is the first later
 // start line with the target of first. The classes are tested in the order waited, none,
-// joined, gave_up_retried, kept, asked_again. It returns the reason when no class can be
-// given.
+// joined, gave_up_retried, retried_before_answer, kept, asked_again. It returns the
+// reason when no class can be given.
 func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 	taken := func(a answerLine) bool {
 		return a.Prompt == kindProtected && a.Click != nil && a.Exit != nil && *a.Exit == 0 && !a.Cleanup
@@ -681,6 +762,9 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		return ""
 	}
 	e, from := endOf(retry.ID), answerTS
+	// gaveUpBefore: first has a give-up end line before retry. The two classes of a retry
+	// that could take no answer need it, and their delay counts from the give-up.
+	gaveUpBefore := gaveUp(firstEnd) && firstEnd.TS <= retry.TS
 	switch {
 	case e == nil:
 		return fmt.Sprintf("the retry (audit.jsonl:%d) has no end line", retry.n)
@@ -690,12 +774,17 @@ func measureRetry(m *Measures, lines []auditRec, answers []answerLine) string {
 		// Other args make another loop key and grant hash (spec 17.4, The wait, item 3,
 		// and Grant and kept answer, item 2): the retry could neither join nor take the
 		// kept answer, so its prompt tells nothing of the join window.
-		if !gaveUp(firstEnd) || firstEnd.TS > retry.TS {
+		if !gaveUpBefore {
 			return fmt.Sprintf("the retry (audit.jsonl:%d) has other args than first (audit.jsonl:%d), and first has no give-up end line before it", retry.n, first.n)
 		}
-		m.RetryClass, from = ptr(retryGaveUp), firstEnd.TS // The delay counts from the give-up.
+		m.RetryClass, from = ptr(retryGaveUp), firstEnd.TS
 	case retry.TS < answerTS:
-		return fmt.Sprintf("the retry (audit.jsonl:%d) came before the answer and joined no wait", retry.n)
+		// The same args and no join: the client gave up and sent the same call again
+		// before the person answered (#471).
+		if !gaveUpBefore {
+			return fmt.Sprintf("the retry (audit.jsonl:%d) came before the answer and joined no wait", retry.n)
+		}
+		m.RetryClass, from = ptr(retryBeforeAnswer), firstEnd.TS
 	case e.Answer == "kept":
 		m.RetryClass = ptr(retryKept)
 	case len(e.Rules) > 0:
@@ -1021,7 +1110,9 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 	if len(retryRows) == 0 {
 		pr("No run of the test RETRY.")
 	} else {
-		head("Cell", "Test", "Runs", "waited", "joined", "kept", "asked_again", "gave_up_retried", "none", "retry_delay_ms of each run", "Largest retry_delay_ms of kept and asked_again")
+		classes := []string{retryWaited, retryJoined, retryKept, retryAskedAgain, retryGaveUp, retryBeforeAnswer, retryNone}
+		head(slices.Concat([]string{"Cell", "Test", "Runs"}, classes,
+			[]string{"retry_delay_ms of each run", "Largest retry_delay_ms of kept and asked_again"})...)
 		for _, r := range retryRows {
 			count := map[string]int{}
 			var delays []string
@@ -1031,14 +1122,15 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 				if m.RetryClass == nil {
 					continue
 				}
-				count[*m.RetryClass]++
+				c := *m.RetryClass
+				count[c]++
 				if m.RetryDelayMS != nil {
 					d := strconv.Itoa(*m.RetryDelayMS)
-					if *m.RetryClass == retryGaveUp {
+					if c == retryGaveUp || c == retryBeforeAnswer {
 						d += " (from the give-up)" // The other delays count from the answer.
 					}
 					delays = append(delays, d)
-					if c := *m.RetryClass; c == retryKept || c == retryAskedAgain {
+					if c == retryKept || c == retryAskedAgain {
 						largest = max(largest, *m.RetryDelayMS)
 					}
 				}
@@ -1050,8 +1142,11 @@ func printMeasures(w io.Writer, runs []measuredRun, cells []string, root string)
 			if largest < 0 {
 				largestText = "none: no run of the class kept or asked_again"
 			}
-			line(r, strconv.Itoa(count[retryWaited]), strconv.Itoa(count[retryJoined]), strconv.Itoa(count[retryKept]),
-				strconv.Itoa(count[retryAskedAgain]), strconv.Itoa(count[retryGaveUp]), strconv.Itoa(count[retryNone]), delayText, largestText)
+			var cells []string
+			for _, c := range classes {
+				cells = append(cells, strconv.Itoa(count[c]))
+			}
+			line(r, append(cells, delayText, largestText)...)
 		}
 		printNotes(w, retryRows, "retry_class")
 	}

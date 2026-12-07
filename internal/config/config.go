@@ -50,6 +50,8 @@ type Settings struct {
 	Profile     string // "" means no choice.
 	Launch      bool   // Default true. false removes browser_launch.
 	Screenshots bool
+	DevTools    bool   // Default false. true adds console_read, network_read, and record_gif (D8).
+	EvalJS      bool   // Default false, and no flag (D17). true adds eval_js.
 	QuietMS     int    // 0 to 10000. Default 1500.
 	SecretsFile string // Verbatim. secrets.Path expands a leading "~/" at each type_secret.
 	ClientName  string // From --client-name only. "" means not set.
@@ -67,6 +69,7 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 	profile := flags.String("profile", "", "Chrome profile folder (default: no choice)")
 	quietMS := flags.Int("quiet-ms", 0, fmt.Sprintf("quiet limit in ms, 0 to %d (default: %d)", MaxQuietMS, defaultQuietMS))
 	screenshots := flags.Bool("screenshots", false, "turn screenshots on (default: off)")
+	devTools := flags.Bool("dev-tools", false, "turn the developer tools on (default: off)")
 	clientName := flags.String("client-name", "", "client name (default: the name the client reports)")
 
 	if err := flags.Parse(args); err != nil {
@@ -91,6 +94,8 @@ func Load(args []string, stderr io.Writer) (Settings, error) {
 			s.QuietMS = *quietMS
 		case "screenshots":
 			s.Screenshots = *screenshots
+		case "dev-tools":
+			s.DevTools = *devTools
 		case "client-name":
 			s.ClientName = *clientName
 		}
@@ -178,6 +183,10 @@ func setKey(s *Settings, key, val string) error {
 		return setBool(&s.Launch, key, val)
 	case "screenshots":
 		return setBool(&s.Screenshots, key, val)
+	case "dev_tools":
+		return setBool(&s.DevTools, key, val)
+	case "eval_js":
+		return setBool(&s.EvalJS, key, val)
 	case "quiet_ms":
 		v, err := strconv.Atoi(val)
 		if errors.Is(err, strconv.ErrRange) {

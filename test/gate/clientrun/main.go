@@ -9,9 +9,9 @@
 //
 // Usage:
 //
-//	clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
-//	clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
-//	clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+//	clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
+//	clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
+//	clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
 //	clientrun clean <out folder>
 //	clientrun cause <run folder> [--cells <file>]
 //	clientrun measure <run folder>... [--cells <file>]
@@ -32,9 +32,9 @@ import (
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
-const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
-       clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
-       clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dry-run]
+const usage = `usage: clientrun run  --cell <cell> --task <id> [--mode eager|deferred] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
+       clientrun grid --test <T8|T9|T23|HARD|T25|RETRY> [--cell <cell>]... [--task <id>]... [--mode eager|deferred] [--runs <n>] [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
+       clientrun grid --resume <list file> [--out <dir>] [--bin <dir>] [--cells <file>] [--real-profile] [--dev-tools] [--dry-run]
        clientrun clean <out folder>
        clientrun cause <run folder> [--cells <file>]
        clientrun measure <run folder>... [--cells <file>]`
@@ -63,19 +63,20 @@ const testRetry = "RETRY"
 
 // options are the flags of one call.
 type options struct {
-	verb    string
-	cell    []string // run: one cell. grid: the --cell filter.
-	task    []string // run: one task. grid: the --task filter.
-	test    string
-	mode    string
-	runs    int
-	out     string
-	bin     string
-	cells   string
-	resume  string
-	dry     bool
-	real    bool   // --real-profile: the real Chrome profile and the release lba (#368).
-	cleanAt string // clean: the out folder.
+	verb     string
+	cell     []string // run: one cell. grid: the --cell filter.
+	task     []string // run: one task. grid: the --task filter.
+	test     string
+	mode     string
+	runs     int
+	out      string
+	bin      string
+	cells    string
+	resume   string
+	dry      bool
+	real     bool   // --real-profile: the real Chrome profile and the release lba (#368).
+	devTools bool   // --dev-tools: the tools/list helper lists the developer tools (#423).
+	cleanAt  string // clean: the out folder.
 }
 
 // listFlag is a flag that can repeat.
@@ -146,6 +147,7 @@ func parse(args []string, stderr io.Writer) (options, int) {
 	f.StringVar(&o.cells, "cells", "", "cell table, default "+defaultCells)
 	f.BoolVar(&o.dry, "dry-run", false, "read the tables and print the planned runs, start nothing")
 	f.BoolVar(&o.real, "real-profile", false, "run in the real Chrome profile with the release build <repo>/lba (#368)")
+	f.BoolVar(&o.devTools, "dev-tools", false, "the tools/list helper starts lba mcp with --dev-tools, as the config of the person sets dev_tools (#423)")
 	if o.verb == "grid" {
 		f.StringVar(&o.test, "test", "", "T8, T9, T23, HARD, T25, or RETRY")
 		f.IntVar(&o.runs, "runs", 0, "run count of each cell, task, and mode")
@@ -171,6 +173,8 @@ func parse(args []string, stderr io.Writer) (options, int) {
 		o.out = abs
 	}
 	switch {
+	case o.devTools && !o.real:
+		return badUsage(stderr, "--dev-tools needs --real-profile: the lba of a scratch run has no developer tools")
 	case o.verb == "run" && (len(o.cell) != 1 || len(o.task) != 1):
 		return badUsage(stderr, "run needs one --cell and one --task")
 	case o.verb == "grid" && o.resume != "":

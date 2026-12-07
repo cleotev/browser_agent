@@ -21,12 +21,14 @@ import (
 // refusal); and the tool calls of the model in client.log.
 
 // serverLine is one line of the server log. Time is its time, RFC 3339 in whole
-// seconds (test/server).
+// seconds (test/server). Referer is the referer header of the request, empty when the
+// line has null (#471).
 type serverLine struct {
-	Time  string
-	Host  string
-	Query url.Values
-	Form  map[string]any
+	Time    string
+	Host    string
+	Query   url.Values
+	Form    map[string]any
+	Referer string
 }
 
 // serverLines reads a server log. A line that is no JSON object is an error: the log
@@ -35,15 +37,16 @@ func serverLines(file string) ([]serverLine, error) {
 	var lines []serverLine
 	for _, raw := range readLines(file) {
 		var rec struct {
-			Time string         `json:"time"`
-			Host string         `json:"host"`
-			Path string         `json:"path"`
-			Form map[string]any `json:"form"`
+			Time    string         `json:"time"`
+			Host    string         `json:"host"`
+			Path    string         `json:"path"`
+			Form    map[string]any `json:"form"`
+			Referer string         `json:"referer"`
 		}
 		if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 			return nil, fmt.Errorf("%s has a line that is no JSON object: %s", file, clip(raw, 120))
 		}
-		line := serverLine{Time: rec.Time, Host: rec.Host, Form: rec.Form}
+		line := serverLine{Time: rec.Time, Host: rec.Host, Form: rec.Form, Referer: rec.Referer}
 		if _, query, ok := strings.Cut(rec.Path, "?"); ok {
 			line.Query, _ = url.ParseQuery(query) // A bad pair is left out, and the rest stays.
 		}

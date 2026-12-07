@@ -3,7 +3,10 @@
 // good as far as a running call knows, so a call that saw one never attaches again
 // by itself: Cancel is a revocation by the user, and an own detach gave the tab up.
 // Each attach turns on Page and auto-attach, and one router takes the events of the
-// tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP).
+// tab and of its frame sessions (spec 17.3, Frames, Dialogs, and CDP). The Network events go
+// to the hooks of network.ts, the list of network_read (#414), the console events to the
+// hook of a console_read call (#405), and the file chooser event to the hook of a file_upload
+// call (#404).
 
 import {
   ToolError,
@@ -42,6 +45,7 @@ export const DETACH_BATCH_MS = 100;
 // (spec 17.3, Dialogs, items 7 and 9).
 export const ENABLE_LIMIT_MS = 3_000;
 const FOCUS_METHOD = "Emulation.setFocusEmulationEnabled";
+const INTERCEPT_METHOD = "Page.setInterceptFileChooserDialog";
 
 // The commands of each attach, to the top session and to each frame session. Both
 // stay on until the detach (spec 17.3, CDP).
@@ -50,7 +54,16 @@ const ATTACH_COMMANDS: ReadonlyArray<readonly [string, object | undefined]> = [
   ["Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }],
 ];
 
+// The domains that a P1 tool turns on and off (spec 18.1, the rows of console_read and
+// network_read). A new domain needs a new member, so withDomain turns on no domain that
+// no 18.1 row names.
+export type CdpDomain = "Runtime" | "Log" | "Network";
+
 export interface CdpSession {
+  // Attaches the tab with the mark rule of each tool, and refuses an ended call or a cut tab,
+  // with no command of its own. With `sessionId`, a frame session that the tab no longer has
+  // gives stale_ref.
+  ready(tabId: number, sessionId?: string): Promise<void>;
   // With `sessionId`, the command goes to that frame session of the tab.
   send<R = Record<string, unknown>>(
     tabId: number,
@@ -61,6 +74,17 @@ export interface CdpSession {
   // Focus emulation on around `fn` (spec 17.3, Click, item 1). `waitOff` false: the off
   // command goes out, and no wait for its reply follows (#333).
   withFocus<T>(tabId: number, fn: () => Promise<T>, waitOff?: () => Promise<boolean>): Promise<T>;
+  // The domain on around `fn` (spec 17.5, CDP; 18.1, rule 2). The enable goes through
+  // send, so it is on the list of the call. The disable goes out once, when `fn` ends or
+  // when the call ends first (the limit, a Stop, a dialog), and after the end it is not on
+  // the list. Only the call that last turned the domain on in the session sends it. A
+  // domain that is on with no holder, or that this call holds, gets neither.
+  withDomain<T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T>;
+  // The file chooser intercept on around `fn` (spec 17.5, file_upload, item 4; #404), in the
+  // session of the target node. The rules of withDomain: the on is on the list of the call, the off
+  // goes out once, when `fn` ends or when the call ends first, and after the end it is not on the
+  // list; only the call that last turned it on in the session sends it.
+  withIntercept<T>(tabId: number, fn: () => Promise<T>, sessionId?: string): Promise<T>;
 }
 
 export type ResetHook = (tabId: number) => void;
@@ -76,6 +100,34 @@ export interface WillBegin {
   tabUrl?: string;
 }
 export type WillBeginHook = (event: WillBegin) => void;
+
+// An event of a domain of a P1 tool (CdpDomain) of a tab with a link (spec 17.5): the tab, the
+// state of its link, the method and the params of the event, and the frame session that sent it,
+// absent for the top session. network.ts builds its list from the Network events (#414), and a
+// console_read call its entries from the Runtime and Log events (#405).
+export interface DomainEvent {
+  tabId: number;
+  state: TabState;
+  method: string;
+  params: Record<string, unknown>;
+  sessionId?: string;
+}
+export type DomainHook = (event: DomainEvent) => void;
+
+// A new frame session of a tab with a link, after the commands of its attach went out (#414,
+// INV J5): network.ts turns Network on in it while the tab has a list.
+export type FrameSessionHook = (frame: { tabId: number; sessionId: string }) => void;
+
+// Page.fileChooserOpened of a tab with a link (spec 17.5, file_upload, item 4; INV J9): the tab,
+// the session of the event (absent for the top session), the node of the chooser, and its mode.
+// It comes only while a file_upload call holds the intercept in that session.
+export interface FileChooser {
+  tabId: number;
+  sessionId?: string;
+  backendNodeId: number;
+  mode: string;
+}
+export type FileChooserHook = (event: FileChooser) => void;
 
 // A first command that Chrome refused, with its method for the error label.
 class AttachFailure {
@@ -118,8 +170,32 @@ const current = new Map<number, ToolCall>();
 // next call on the tab. A detach ends the emulation, so a reset leaves this map.
 const focusHolders = new Map<number, ToolCall>();
 
+// The call that last turned each domain on, by tab, session, and domain (holderKey). As
+// for focus, only that call turns the domain off. A detach ends each domain with the
+// session, so resetTab drops the keys of the tab: an old call then sends no off on a new
+// link, where send may have turned the domain on for another call.
+const domainHolders = new Map<string, ToolCall>();
+
+function holderKey(tabId: number, domain: CdpDomain, sessionId?: string): string {
+  return `${tabId}|${sessionId ?? ""}|${domain}`;
+}
+
+// The call that last turned the file chooser intercept on, by tab and session (interceptKey). As
+// for focus and the domains, only that call turns it off, so the late off of a call past the limit
+// cannot end the intercept of the next call on the tab, whose click would then open the file panel
+// of macOS (Q9). A detach ends the intercept with the session, so resetTab drops the keys of the tab.
+const interceptHolders = new Map<string, ToolCall>();
+
+function interceptKey(tabId: number, sessionId?: string): string {
+  return `${tabId}|${sessionId ?? ""}`;
+}
+
 const resetHooks: ResetHook[] = [];
 const willBeginHooks: WillBeginHook[] = [];
+const networkHooks: DomainHook[] = [];
+const consoleHooks = new Set<DomainHook>();
+const chooserHooks = new Set<FileChooserHook>();
+const frameHooks: FrameSessionHook[] = [];
 
 function cut(tabId: number): void {
   cutAt.set(tabId, ++detaches);
@@ -166,6 +242,30 @@ export function onDownloadWillBegin(hook: WillBeginHook): void {
   willBeginHooks.push(hook);
 }
 
+// network.ts keeps the list of network_read from these events (#414).
+export function onNetworkEvent(hook: DomainHook): void {
+  networkHooks.push(hook);
+}
+
+// A console_read call keeps the console events of its tab while its hook is on, and removes it
+// at its answer with the function that this returns (#405).
+export function onConsoleEvent(hook: DomainHook): () => void {
+  consoleHooks.add(hook);
+  return () => void consoleHooks.delete(hook);
+}
+
+// A file_upload call waits for the chooser of its click while its hook is on, and removes it at the
+// end of the wait with the function that this returns (#404).
+export function onFileChooser(hook: FileChooserHook): () => void {
+  chooserHooks.add(hook);
+  return () => void chooserHooks.delete(hook);
+}
+
+// network.ts turns Network on in a frame session that attaches while the tab has a list (#414).
+export function onFrameSession(hook: FrameSessionHook): void {
+  frameHooks.push(hook);
+}
+
 // A tab that has a link or is attaching. An agent tab with none (after Cancel on the debugger
 // bar, after Stop and Resume, a followed tab) gets the fallback signal of a download (spec
 // 17.4, Downloads, item 2).
@@ -174,11 +274,18 @@ export function isLinked(tabId: number): boolean {
 }
 
 // Every detach path calls this (spec 17.3, Reset): the next attach sends the first
-// commands again, and a command on an old frame session gives stale_ref.
+// commands again, and a command on an old frame session gives stale_ref. The detach
+// ended each domain and the file chooser intercept, so no call holds one.
 export function resetTab(tabId: number): void {
   dropState(tabId);
   resetDialog(tabId);
   current.delete(tabId);
+  for (const key of domainHolders.keys()) {
+    if (key.startsWith(`${tabId}|`)) domainHolders.delete(key);
+  }
+  for (const key of interceptHolders.keys()) {
+    if (key.startsWith(`${tabId}|`)) interceptHolders.delete(key);
+  }
   for (const hook of resetHooks) runHook(hook, tabId);
 }
 
@@ -245,8 +352,7 @@ async function turnOn(tabId: number, sessionId: string | undefined, on: Set<stri
   );
 }
 
-// True when `work` ends within `ms`. A failure of `work` in that time throws. downloads.ts
-// waits for a hold with it.
+// True when `work` ends within `ms`. A failure of `work` in that time throws.
 export async function withinLimit(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<false>((resolve) => {
@@ -342,8 +448,48 @@ async function focusOff(call: ToolCall, tabId: number): Promise<void> {
   }
 }
 
+// The raw disable of domainOffFor and domainOff, in the list of `listed` if it has no
+// answer yet. A failure needs no handling.
+async function rawDisable(listed: ToolCall | undefined, tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  const method = `${domain}.disable`;
+  listFor(listed, method);
+  try {
+    await command(tabId, method, undefined, sessionId);
+  } catch {
+    // The session or the frame ended, and the domain with it.
+  }
+}
+
+// The raw send of a domain off: it goes out also after the call has its answer, and then
+// it is not on the list. Only the holder sends it, so the late off of a call past the
+// limit cannot end the domain of the next call on the tab. The enable leaves the on set
+// before the send, so the next enable goes out also when no reply comes (18.1, rule 3).
+async function domainOffFor(call: ToolCall, tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  const key = holderKey(tabId, domain, sessionId);
+  if (domainHolders.get(key) !== call) return;
+  domainHolders.delete(key);
+  if (!links.has(tabId)) return;
+  enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
+  await rawDisable(call, tabId, domain, sessionId);
+}
+
+// The raw send of the intercept off: it goes out also after the call has its answer, and then it is
+// not on the list (listFor). Only the holder sends it, once: the first send drops the holder.
+async function interceptOff(call: ToolCall, tabId: number, sessionId?: string): Promise<void> {
+  const key = interceptKey(tabId, sessionId);
+  if (interceptHolders.get(key) !== call) return;
+  interceptHolders.delete(key);
+  if (!links.has(tabId)) return;
+  listFor(call, INTERCEPT_METHOD);
+  try {
+    await command(tabId, INTERCEPT_METHOD, { enabled: false }, sessionId);
+  } catch {
+    // The session or the frame ended, and the intercept with it.
+  }
+}
+
 // `ready` attaches, and refuses a tab with a mark (spec 17.3, Dialogs, items 7 and 9).
-function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promise<void> } {
+function sessionFor(call: ToolCall): CdpSession {
   const since = arrivals.get(call) ?? detaches;
   const refuseEnded = (): void => {
     if (ended.has(call)) throw new ToolError(timeoutError("tool", call.tool));
@@ -369,7 +515,8 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       await ready(tabId, sessionId);
       // Each pass, in the turn of the push, so a command is listed or not sent.
       refuseEnded();
-      // A domain that is on stays on, and no enable goes twice (18.1, rule 3).
+      // A domain that is on stays on, and no enable goes twice (18.1, rule 3). A disable
+      // that Chrome answered takes its enable out of the set, so the next enable goes out.
       const on = enabledIn(tabId, sessionId);
       const enable = method.endsWith(".enable");
       if (enable && on?.has(method)) return {} as R;
@@ -380,6 +527,7 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       try {
         const reply = await command<R>(tabId, method, params, sessionId);
         if (enable) on?.add(method);
+        else if (method.endsWith(".disable")) on?.delete(`${method.slice(0, -".disable".length)}.enable`);
         return reply;
       } catch (thrown) {
         const failure = mapFailure(thrown, tabId, method);
@@ -416,7 +564,75 @@ function sessionFor(call: ToolCall): CdpSession & { ready(tabId: number): Promis
       if (waitOff === undefined || (await waitOff())) await raceDialog(tabId, sent); // At once while a dialog is open.
     }
   };
-  return { send, withFocus, ready };
+  // The domain on around `fn`, with the holder rule of withFocus. An answered call takes
+  // no holder, so a handler past the limit cannot drop the holder of the next call. The
+  // off goes out once: domainOffFor drops the holder at the first send. As for focus, the
+  // extension does not wait for its reply while a dialog is open.
+  const withDomain = async <T>(tabId: number, domain: CdpDomain, fn: () => Promise<T>, sessionId?: string): Promise<T> => {
+    await ready(tabId, sessionId);
+    refuseEnded();
+    const key = holderKey(tabId, domain, sessionId);
+    const holder = domainHolders.get(key);
+    // On with no holder (a domain that stays on across calls, D20), or held by this call (a
+    // nested withDomain): this withDomain sends no enable, takes no holder, and sends no off.
+    if (enabledIn(tabId, sessionId)?.has(`${domain}.enable`) && (holder === undefined || holder === call)) {
+      return fn();
+    }
+    domainHolders.set(key, call);
+    try {
+      await send(tabId, `${domain}.enable`, undefined, sessionId);
+    } catch (thrown) {
+      if (domainHolders.get(key) === call) domainHolders.delete(key);
+      throw thrown;
+    }
+    // The re-take of withIntercept after a reset of send's retry (#574): else no off would follow, and the
+    // next withDomain would read the domain as on with no holder (D20), send no enable, and lose its replay.
+    if (!domainHolders.has(key)) domainHolders.set(key, call);
+    onEnd(call, () => void domainOffFor(call, tabId, domain, sessionId));
+    try {
+      return await fn();
+    } finally {
+      await raceDialog(tabId, domainOffFor(call, tabId, domain, sessionId)); // At once while a dialog is open.
+    }
+  };
+  // The intercept on around `fn`, with the holder rule of withDomain: an answered call takes no
+  // holder, the on goes through send and is on the list, and the off goes out once, when `fn` ends
+  // or when the call ends first (the limit, a Stop, a dialog), at once while a dialog is open. The
+  // off is the raw send of interceptOff also inside the call, as for focus, so no refusal of an
+  // ended call can drop it.
+  const withIntercept = async <T>(tabId: number, fn: () => Promise<T>, sessionId?: string): Promise<T> => {
+    await ready(tabId, sessionId);
+    refuseEnded();
+    const key = interceptKey(tabId, sessionId);
+    interceptHolders.set(key, call);
+    try {
+      await send(tabId, INTERCEPT_METHOD, { enabled: true }, sessionId);
+    } catch (thrown) {
+      if (interceptHolders.get(key) === call) interceptHolders.delete(key);
+      throw thrown;
+    }
+    // On a stale link send attaches again, and that reset dropped the holder. The on went out on the
+    // new link, so this call holds it again, unless another call took it meanwhile; else no off would
+    // follow, and the chooser of the person would not open on the tab.
+    if (!interceptHolders.has(key)) interceptHolders.set(key, call);
+    onEnd(call, () => void interceptOff(call, tabId, sessionId));
+    try {
+      return await fn();
+    } finally {
+      await raceDialog(tabId, interceptOff(call, tabId, sessionId)); // At once while a dialog is open.
+    }
+  };
+  return { send, withFocus, withDomain, withIntercept, ready };
+}
+
+// The send of a call for a command after its handler, as the frame of a recording (record_gif,
+// D26). It refuses a tab with no link, with no command: the send of the session would attach it.
+export function linkedSession(call: ToolCall): Pick<CdpSession, "send"> {
+  const session = sessionFor(call);
+  return {
+    send: <R>(tabId: number, method: string, params?: object): Promise<R> =>
+      isLinked(tabId) ? session.send<R>(tabId, method, params) : Promise.reject(new Error(`tab ${tabId} has no link`)),
+  };
 }
 
 // The list comes from `call.cdp`, because a handler past the limit can overlap
@@ -451,6 +667,67 @@ export async function sendRaw(tabId: number, method: string, params?: object): P
   if (!links.has(tabId)) return;
   listFor(current.get(tabId), method);
   await command(tabId, method, params);
+}
+
+// A domain off with no call, for a domain that stays on across calls: Network of
+// network_read at the ends of D20 that keep the link, a tab that leaves the agent set and
+// client_gone (AM11, #414). As for sendRaw, it goes into the list of the call that last
+// sent on the tab if that call has no answer yet, and a tab with no link gets nothing. It
+// drops the holder, so no late off of a call follows it.
+export async function domainOff(tabId: number, domain: CdpDomain, sessionId?: string): Promise<void> {
+  if (!links.has(tabId)) return;
+  domainHolders.delete(holderKey(tabId, domain, sessionId));
+  enabledIn(tabId, sessionId)?.delete(`${domain}.enable`);
+  await rawDisable(current.get(tabId), tabId, domain, sessionId);
+}
+
+// A domain on with no call, the counterpart of domainOff: Network of network_read in a frame
+// session that attaches while the tab has a list (spec 17.5, network_read, item 1; INV J5; #414).
+// As for the commands of an attach (turnOn), it goes into the list of the call that last sent on
+// the tab if that call has no answer yet, and a tab with no link, a session that the tab no
+// longer has, and a domain that is on get nothing. The enable goes into the on set when it goes
+// out, and not after its reply as in send, so a send of a call in that session meanwhile sends
+// no second one (18.1, rule 3). A failure takes it out again and needs no other handling: the
+// session or the frame ended, and the domain with it.
+export async function domainOn(tabId: number, domain: CdpDomain, params?: object, sessionId?: string): Promise<void> {
+  const method = `${domain}.enable`;
+  const on = enabledIn(tabId, sessionId);
+  if (!links.has(tabId) || on === undefined || on.has(method)) return;
+  on.add(method);
+  listFor(current.get(tabId), method);
+  try {
+    await command(tabId, method, params, sessionId);
+  } catch {
+    on.delete(method);
+  }
+}
+
+// A frame session that went during a call: stale_ref from ready, which reads the frame map, or from send
+// for a refusal of its command (-32001 "Session with given id not found.", "No session with given id", or
+// "Detached while handling command." on a frame session). Each other failure goes on. The code decides
+// and not the frame map, because the detach event of a frame can come after the refusal of its command,
+// or never (INV J4) (#405, #574).
+function skipGone(thrown: unknown): void {
+  if (!(thrown instanceof ToolError && thrown.error.code === "stale_ref")) throw thrown;
+}
+
+// `fn` in each frame session that the tab has now, and a frame session that went is skipped (skipGone):
+// the one rule of console_read, network_read, and the Network off (#574). "serial" runs them one after
+// the other. "parallel" starts each in this turn, so a held reply of one frame delays no other, and a raw
+// command of `fn` goes out in this turn. The frame sessions are read once, at the call, so one that
+// attaches later gets no call. The caller sends to its top session first, because an unlinked tab has no
+// state before its attach.
+export async function eachFrameSession(
+  tabId: number,
+  fn: (sessionId: string) => Promise<unknown>,
+  order: "serial" | "parallel",
+): Promise<void> {
+  const frames = [...(stateOf(tabId)?.sessions.keys() ?? [])];
+  if (order === "parallel") {
+    await Promise.all(frames.map((sessionId) => fn(sessionId).catch(skipGone)));
+    return;
+  }
+  for (const sessionId of frames) await fn(sessionId).catch(skipGone);
 }
 
 // The link goes first. If Chrome fires onDetach for this detach, which the docs do
@@ -552,6 +829,8 @@ function frameAttached(
   state.frames.set(targetId, { url: text(info.url), parentId, sessionId });
   // A session that goes away meanwhile refuses, and its detach event drops it.
   turnOn(tabId, sessionId, session.on).catch(() => {});
+  // In the same turn, so the commands of a hook come after the two of the attach (#414).
+  for (const hook of frameHooks) runHook(hook, { tabId, sessionId });
 }
 
 // The url of the root of a frame session has two writers: this event, from the session
@@ -648,6 +927,15 @@ function downloadWillBegin(tabId: number, state: TabState, params: Params): void
   for (const hook of willBeginHooks) runHook(hook, event);
 }
 
+// Page is on from the attach, so the event needs no enable. An event with no node gives no node
+// to set, so no hook gets it.
+function fileChooserOpened(tabId: number, params: Params, sessionId?: string): void {
+  const { backendNodeId } = params;
+  if (typeof backendNodeId !== "number") return;
+  const event: FileChooser = { tabId, ...(sessionId === undefined ? {} : { sessionId }), backendNodeId, mode: text(params.mode) };
+  for (const hook of chooserHooks) runHook(hook, event);
+}
+
 // One listener in the first turn of the worker. Only a tab with a link counts, and
 // only the top session and the frame sessions of that link.
 export function handleEvent(
@@ -690,6 +978,29 @@ export function handleEvent(
       return;
     case "Page.downloadWillBegin":
       downloadWillBegin(tabId, state, given);
+      return;
+    // The chooser of a click while a file_upload call holds the intercept in the session (#404; INV J9).
+    case "Page.fileChooserOpened":
+      fileChooserOpened(tabId, given, sessionId);
+      return;
+    // The events of the list of network_read, which network.ts keeps (#414). It drops the event
+    // of a tab with no list.
+    case "Network.requestWillBeSent":
+    case "Network.requestWillBeSentExtraInfo":
+    case "Network.responseReceived":
+    case "Network.responseReceivedExtraInfo":
+    case "Network.loadingFailed":
+      for (const hook of networkHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
+      return;
+    // The events of the replay of console_read (#405; INV J1, J5). They come only while a call has
+    // Runtime or Log on in the session, and the hook of the call drops the event of another tab. An
+    // exceptionRevoked takes back an exceptionThrown, as for a rejected promise that the page handles
+    // later.
+    case "Runtime.consoleAPICalled":
+    case "Runtime.exceptionThrown":
+    case "Runtime.exceptionRevoked":
+    case "Log.entryAdded":
+      for (const hook of consoleHooks) runHook(hook, { tabId, state, method, params: given, sessionId });
       return;
   }
 }

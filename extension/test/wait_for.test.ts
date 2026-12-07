@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { detachedError } from "../dist/cdp_errors.js";
 import { unknownTabError } from "../dist/dispatch.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { buttons, byFrame, FRAME_URL, NO_FRAME_TEXT, node, PAGE_URL, prop, root, rootAt, type SessionTree, setTrees, TREE } from "./ax_trees.ts";
 import {
   answered,
@@ -811,7 +812,7 @@ test("UC42 in a CAPTCHA handover, with the widget gone from the tree at 2,500 ms
   assert.equal(response.ok, true, JSON.stringify(response.error));
   validateResult("wait_for", response.result);
   assert.deepEqual(response.result.result, { met: true, waited_ms: 4_000, generation: before + 1 });
-  assert.deepEqual(userDoneEvents(env), [{ v: 3, type: "event", name: "user_done", client: CLIENT, tab_id: TAB }]);
+  assert.deepEqual(userDoneEvents(env), [{ v: PROTOCOL_VERSION, type: "event", name: "user_done", client: CLIENT, tab_id: TAB }]);
   assert.equal(env.chrome.storage.session.data.tab_safety?.[TAB]?.state ?? "agent", "agent");
   // Reads at 0, 1,000, 2,000, 3,000, and 4,000 ms, each in the list of the call.
   assert.deepEqual(response.cdp, [TREE, TREE, TREE, TREE, TREE]);

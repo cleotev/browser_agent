@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,9 +15,10 @@ import (
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/test/gate/internal/axtree"
 )
 
-// This file holds the 14 check forms. A check reads only the lines of its row, but
+// This file holds the 15 check forms. A check reads only the lines of its row, but
 // audit with pairs: "run" reads the audit logs of the whole run.
 
 // cdpAccepted are the commands that each tool may send: the two of each attach, and
@@ -54,6 +56,8 @@ func (rr *rowRun) check(n int, c *CheckStep) error {
 		return expanded(rr, c.CDP, rr.checkCDP)
 	case ckImage:
 		return expanded(rr, c.Image, rr.checkImage)
+	case ckWindows:
+		return expanded(rr, c.Windows, rr.checkWindows)
 	}
 	return fmt.Errorf("unknown check form %q", c.What)
 }
@@ -168,7 +172,8 @@ func (rr *rowRun) checkReport(k *CkReport) error {
 	return nil
 }
 
-// checkFile wants a file at a path or a glob, or no file there.
+// checkFile wants a file at a path or a glob, or no file there. With a mode, each
+// file there, or folder, has exactly those permission bits.
 func checkFile(k *CkFile) error {
 	found, err := filepath.Glob(k.Path)
 	if err != nil {
@@ -179,6 +184,18 @@ func checkFile(k *CkFile) error {
 		return fmt.Errorf("no file %s", k.Path)
 	case k.State == "absent" && len(found) > 0:
 		return fmt.Errorf("the file %s is there", found[0])
+	case k.Mode == "": // The validator takes a mode only with state present.
+		return nil
+	}
+	want := modeBits(k.Mode)
+	for _, path := range found {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if got := info.Mode().Perm(); got != want {
+			return fmt.Errorf("%s has mode %04o, want %s", path, got, k.Mode)
+		}
 	}
 	return nil
 }
@@ -308,7 +325,7 @@ func (rr *rowRun) checkBadge(k *CkBadge) error {
 	return nil
 }
 
-// checkAX reads the texts of one scope of the window. The list goes to step-<n>.ax.
+// checkAX reads the window, keeps the list in step-<n>.ax, and lets axVerdict judge it.
 func (rr *rowRun) checkAX(n int, k *CkAX) error {
 	u, err := rr.needUI()
 	if err != nil {
@@ -320,16 +337,75 @@ func (rr *rowRun) checkAX(n int, k *CkAX) error {
 	if err != nil {
 		return err
 	}
+	return axVerdict(rows, k, file)
+}
+
+// axVerdict judges one read of the window for the check ax. A scope with no row in
+// the read is no evidence, so contains, lacks, and whole fail on it, and absent wants
+// just that (#559). file names the read in the message.
+func axVerdict(rows []axtree.Row, k *CkAX, file string) error {
 	texts, ok := scopeTexts(rows, k.In)
 	switch {
-	case k.Contains != "" && !ok:
-		return fmt.Errorf("the window has no %s, see %s", k.In, file)
+	case k.Absent && ok:
+		return fmt.Errorf("the read has the scope %s, see %s", k.In, file)
+	case k.Absent:
+		return nil
+	case !ok:
+		return fmt.Errorf("the read has no scope %s, so the check read nothing, see %s", k.In, file)
+	case len(k.Whole) > 0:
+		return axWhole(rows, k, file)
 	case k.Contains != "" && !hasText(texts, k.Contains):
 		return fmt.Errorf("no text %q in %s, see %s", k.Contains, k.In, file)
 	case k.Lacks != "" && hasText(texts, k.Lacks):
 		return fmt.Errorf("the text %q is in %s, see %s", k.Lacks, k.In, file)
 	}
 	return nil
+}
+
+// axWhole is the form whole of the check ax (test/README.md, #464). Chrome cuts the frame
+// of a node to the visible part (spec 17.1, Web page buttons), so a cut button is lower
+// than a whole one, or, when its whole row is cut alike at the edge of the page, it ends
+// on the edge of the web area; a cut by a scroller inside the page is not seen. The 1
+// point is the rounding of a frame to whole points: in step 1 of #464 the buttons of one
+// prompt, of one CSS height, had frames of height 28 and 29.
+func axWhole(rows []axtree.Row, k *CkAX, file string) error {
+	area, hasArea := scopeArea(rows, k.In)
+	frames, heights := make([]string, len(k.Whole)), make([]int, len(k.Whole))
+	for i, name := range k.Whole {
+		_, row, err := axtree.Find(rows, k.In, roleButton, name)
+		if err != nil {
+			return fmt.Errorf("%v, see %s", err, file)
+		}
+		f, ok := row.Box()
+		switch {
+		case !ok:
+			return fmt.Errorf("the button %q in %s has no frame, see %s", name, k.In, file)
+		case f[3] <= 0:
+			return fmt.Errorf("the button %q in %s has the frame %s, out of view, see %s", name, k.In, row.Frame, file)
+		case hasArea && (f[1] <= area[1] || f[1]+f[3] >= area[1]+area[3]):
+			return fmt.Errorf("the button %q in %s has the frame %s, on the edge of the web area %d,%d,%d,%d, cut, see %s",
+				name, k.In, row.Frame, area[0], area[1], area[2], area[3], file)
+		}
+		frames[i], heights[i] = row.Frame, f[3]
+	}
+	top := slices.Max(heights)
+	for i, h := range heights {
+		if h < top-1 {
+			return fmt.Errorf("the button %q in %s has the frame %s, cut: the largest height of the list is %d, see %s", k.Whole[i], k.In, frames[i], top, file)
+		}
+	}
+	return nil
+}
+
+// scopeArea returns the frame of the first web area of a scope: of the extension page
+// in window, of the side panel in panel. ok is false when the scope has none.
+func scopeArea(rows []axtree.Row, in string) (area [4]int, ok bool) {
+	for _, i := range axtree.InScope(rows, in) {
+		if rows[i].Role == "AXWebArea" {
+			return rows[i].Box()
+		}
+	}
+	return area, false
 }
 
 // checkNoText wants a text in none of the places.
@@ -491,8 +567,10 @@ func (rr *rowRun) checkInitialize(k *CkInitialize) error {
 // checkCDP is the check of t20Reasons of M2.1, with the lists as data. For each end
 // line of the row, the key is the tool, or for act the action from the start line
 // with the same id. Each command of the line is in the list of that key or is one of
-// the three accepted commands. Any other .enable fails. Each entry of cover has an
-// end line.
+// the three accepted commands. Any other .enable fails, unless enables names it for
+// that key (D14). For a key of paired, each X.enable of the line has an X.disable
+// after it, and for a key of require, the line has each of its commands (AM39). Each
+// entry of cover has an end line.
 func (rr *rowRun) checkCDP(k *CkCDP) error {
 	lines, err := rr.auditLines()
 	if err != nil {
@@ -524,14 +602,25 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 			continue
 		}
 		commands, _ := line.obj["cdp"].([]any)
+		var sent []string
 		for _, v := range commands {
 			cmd, _ := v.(string)
+			sent = append(sent, cmd)
 			switch {
 			case slices.Contains(cdpAccepted, cmd):
+			case slices.Contains(k.Enables[key], cmd): // The validator takes only .enable commands there.
 			case strings.HasSuffix(cmd, ".enable"):
 				faults = append(faults, fmt.Sprintf("%s sent %s", key, cmd))
 			case !slices.Contains(allowed, cmd):
 				faults = append(faults, fmt.Sprintf("%s sent %s, which is not in its list", key, cmd))
+			}
+		}
+		if slices.Contains(k.Paired, key) {
+			faults = append(faults, unpaired(key, sent)...)
+		}
+		for _, want := range k.Require[key] {
+			if !slices.Contains(sent, want) {
+				faults = append(faults, fmt.Sprintf("%s has no %s", key, want))
 			}
 		}
 	}
@@ -546,16 +635,65 @@ func (rr *rowRun) checkCDP(k *CkCDP) error {
 	return nil
 }
 
+// unpaired returns one fault for each domain X of an end line whose X.enable, other
+// than the accepted commands, has no X.disable after it in the same list (D14). Each
+// disable closes one open enable.
+func unpaired(key string, sent []string) []string {
+	open := map[string]int{}
+	for _, cmd := range sent {
+		if slices.Contains(cdpAccepted, cmd) {
+			continue
+		}
+		if d, ok := strings.CutSuffix(cmd, ".enable"); ok {
+			open[d]++
+		} else if d, ok := strings.CutSuffix(cmd, ".disable"); ok && open[d] > 0 {
+			open[d]--
+		}
+	}
+	var faults []string
+	for _, d := range slices.Sorted(maps.Keys(open)) {
+		if open[d] > 0 {
+			faults = append(faults, fmt.Sprintf("%s sent %s.enable with no %s.disable", key, d, d))
+		}
+	}
+	return faults
+}
+
+// checkWindows counts the windows of the scratch Chrome on the screen (AM39).
+func (rr *rowRun) checkWindows(k *CkWindows) error {
+	u, err := rr.needUI()
+	if err != nil {
+		return err
+	}
+	n, err := u.windowCount()
+	if err != nil {
+		return err
+	}
+	if n != *k.Count {
+		return fmt.Errorf("the scratch Chrome has %d windows on the screen, want %d", n, *k.Count)
+	}
+	return nil
+}
+
 // checkImage takes one image of a window of the scratch Chrome, and adds its line to
-// images.md. The check passes when the image is written. The verdict on the image is
-// the work of gate step IMG.
+// images.md. With in, the image is of the window of that scope, and with none, of the
+// front window, as uidrive shot takes it. The check passes when the image is written.
+// The verdict on the image is the work of gate step IMG.
 func (rr *rowRun) checkImage(k *CkImage) error {
 	u, err := rr.needUI()
 	if err != nil {
 		return err
 	}
 	file := filepath.Join(rr.dir, k.Name+".png")
-	if _, err := u.must("shot", file); err != nil {
+	args := []string{file}
+	if k.In != "" {
+		id, err := u.windowID(k.In)
+		if err != nil {
+			return err
+		}
+		args = append(args, id)
+	}
+	if _, err := u.must("shot", args...); err != nil {
 		return err
 	}
 	if info, err := os.Stat(file); err != nil || info.Size() == 0 {

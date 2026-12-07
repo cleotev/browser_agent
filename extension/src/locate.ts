@@ -20,9 +20,19 @@ export const WHEEL_PAUSE_MS = 50; // So the scroll of a wheel step or of the fal
 const MAX_FRAME_DEPTH = 10; // Frames in frames, as a guard against a loop.
 // The Chrome role of an <iframe> node in the AX tree (the Chrome 156 capture of
 // test/fixtures/ax_contenteditable.json).
-const IFRAME_ROLE = "Iframe";
+export const IFRAME_ROLE = "Iframe";
 // The message of a backend node id with no node, not of a gone frame session.
 const STALE_NODE = staleRefError().message;
+
+// The input types of a date or time field, whose parts (the month, the day, ...) are nodes of
+// the user agent shadow tree of the INPUT (#466).
+export const DATE_TIME_TYPES: ReadonlySet<string> = new Set(["date", "month", "week", "time", "datetime-local"]);
+
+// A described INPUT with a `type`, in any case, of DATE_TIME_TYPES (#466).
+export function isDateTimeInput(node: DomNode): boolean {
+  if (text(node.nodeName).toUpperCase() !== "INPUT") return false;
+  return attributesOf(node, "type").some((type) => DATE_TIME_TYPES.has(type.toLowerCase()));
+}
 
 export interface Rect {
   x: number;
@@ -67,11 +77,13 @@ export interface Place {
 
 // What a DOM.describeNode reply holds of a node (the CDP docs). `distributedNodes` lists
 // the nodes that a <slot> holds, each as a BackendNode with its backendNodeId and its
-// nodeName.
+// nodeName. `shadowRootType` is the type of a shadow root: `user-agent`, `open`, or
+// `closed`.
 export interface DomNode {
   backendNodeId?: unknown;
   nodeName?: unknown;
   nodeValue?: unknown;
+  shadowRootType?: unknown;
   distributedNodes?: unknown;
   attributes?: unknown;
   frameId?: unknown;
@@ -261,6 +273,11 @@ function nodesUnder(root: DomNode): DomNode[] {
 // A list of described nodes from a reply field, or none.
 function nodesIn(value: unknown): DomNode[] {
   return Array.isArray(value) ? value.map((entry) => objectOf(entry) as DomNode) : [];
+}
+
+// The user agent shadow roots of a described host, as of a date INPUT (#466).
+function userAgentRoots(node: DomNode): DomNode[] {
+  return nodesIn(node.shadowRoots).filter((root) => text(root.shadowRootType) === "user-agent");
 }
 
 // One walk of a described subtree: the backend node ids under its root, and the nodes
@@ -486,7 +503,8 @@ async function coverOf(tabId: number, hit: NodeRef, described: DomNode): Promise
 // `for`, or by holding it). The flat tree (the composed tree of the DOM spec, #164) is
 // the subtree of the target, and each node that a <slot> there holds with its subtree,
 // through a <slot> that a slot holds. The subtree of the target is read once for the
-// hit test, and each slotted element once.
+// hit test, and each slotted element once. A host of target text (#458) and a date or
+// time INPUT that holds the target in its user agent shadow tree (#466) are no cover either.
 class Reach {
   private subtree?: { root: DomNode; ids: Set<number>; slotted: DomNode[] };
   private flat?: { ids: Set<number>; texts: Set<number> };
@@ -571,6 +589,18 @@ class Reach {
     const { texts } = await this.flatTree();
     return own.every(({ backendNodeId }) => backendNodeId === target || (isNumber(backendNodeId) && texts.has(backendNodeId)));
   }
+
+  // A date or time INPUT whose user agent shadow tree holds the target, as the month
+  // spinbutton of a date field (#466): DOM.getNodeForLocation with no
+  // includeUserAgentShadowDOM gives the host of a hit in that tree, so a click at the center
+  // of a part hits the INPUT. Only such a hit sends one more DOM.describeNode, through its
+  // shadow roots (spec 17.3, Click, record item 16, verified live 2026-12-04). The button
+  // "Show date picker" is in the same tree, so its ref is reached too.
+  async hostsPart(hit: NodeRef, described: DomNode): Promise<boolean> {
+    if (!isDateTimeInput(described) || userAgentRoots(described).length === 0) return false;
+    const host = await describe(this.session, this.tabId, hit, true);
+    return userAgentRoots(host).some((root) => descendants(root).has(this.target.backendNodeId));
+  }
 }
 
 // The node at a page point (D10, D11, and the I3 and I4 records). A hit on the owner of
@@ -603,7 +633,9 @@ export async function hitTest(
     const home = reach !== undefined && reach.target.sessionId === sessionId;
     if (home && (await reach.under(hit))) return reach.target;
     const described = await describeWithChildren(session, tabId, hit);
-    if (home && ((await reach.labels(hit, described)) || (await reach.hostsText(described)))) return reach.target;
+    if (home && ((await reach.labels(hit, described)) || (await reach.hostsText(described)) || (await reach.hostsPart(hit, described)))) {
+      return reach.target;
+    }
     const frameId = text(described.frameId);
     const child = frameId === "" ? undefined : sessionOfFrame(tabId, frameId);
     const owner = child === undefined || depth >= MAX_FRAME_DEPTH ? null : await boxModelOf(session, tabId, hit);

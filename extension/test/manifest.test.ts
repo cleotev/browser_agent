@@ -11,7 +11,9 @@ const BANNED_KEYS = ["web_accessible_resources", "externally_connectable", "cont
 // notifications for the handover (D65, #254), then declarativeNetRequest for the session rules
 // of the block lists (D45, #253), which need no host permission, then downloads for the hold
 // of a download of an agent tab (D40, #260; R21), with the install warning "Manage your
-// downloads".
+// downloads". M4 adds clipboardRead and offscreen for the read of the clipboard, by the
+// decision of the person of 2026-12-04 (#528): Chrome leaves navigator.clipboard.readText
+// pending in a background agent window and shows its own prompt (INV J2, #400).
 const PERMISSIONS = [
   "debugger",
   "nativeMessaging",
@@ -25,6 +27,8 @@ const PERMISSIONS = [
   "notifications",
   "declarativeNetRequest",
   "downloads",
+  "clipboardRead",
+  "offscreen",
 ];
 // The icon of the handover notification (D65, #254). The manifest has no `icons` key.
 const NOTIFICATION_ICON = "icon128.png";
@@ -85,7 +89,7 @@ test("manifest.json has no banned key", () => {
   assert.deepEqual(bannedKeys(manifest()), []);
 });
 
-test("manifest.json has the exact M2.2 permissions, with notifications, declarativeNetRequest, and downloads, and still no banned key", () => {
+test("manifest.json has the exact M4 permissions, with clipboardRead and offscreen, and still no banned key", () => {
   assert.deepEqual(manifest().permissions, PERMISSIONS);
   assert.deepEqual(bannedKeys(manifest()), []);
   assert.equal("icons" in manifest(), false);

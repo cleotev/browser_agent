@@ -111,8 +111,9 @@ func TestLookupServed(t *testing.T) {
 	if model != "" || !strings.Contains(why, "HTTP 401") || strings.Contains(why, "another-key") || hits.Load() != 1 {
 		t.Fatalf("HTTP 401: model %q, why %q, %d requests", model, why, hits.Load())
 	}
-	// The run is void with model_mismatch, fail safe.
-	if res, reason := judge(evidence{hasModel: true, hasServed: true, servedErr: why}, nil); res != resultVoid || reason != voidModelMismatch {
+	// The run is void with lookup_failed: no refusal of the endpoint explains the
+	// missing answer (#470).
+	if res, reason := judge(evidence{hasModel: true, hasServed: true, servedErr: why}, nil); res != resultVoid || reason != voidLookupFailed {
 		t.Fatalf("judge with a lookup cause: %s %s", res, reason)
 	}
 

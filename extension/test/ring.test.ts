@@ -94,6 +94,39 @@ test("ringStart gives no action for an unlisted value, a missing one, or another
   }
 });
 
+// Plan 8.2, state C2 (#415): a record_gif entry names its op, for the tool cell "record_gif start",
+// and holds no other value of its args.
+test("ringStart gives a record_gif its op, start or stop, and no other value", () => {
+  for (const op of ["start", "stop"]) {
+    const [entry] = ringStart([], call("a", { tool: "record_gif", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal(entry.action, op);
+  }
+  for (const op of ["pause", "click", 5, undefined]) {
+    const [entry] = ringStart([], call("a", { tool: "record_gif", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal("action" in entry, false, String(op));
+  }
+  const [other] = ringStart([], call("b", { tool: "navigate", args: { op: "start" } }), {}, NOW);
+  assert.equal("action" in other, false, "only a record_gif keeps its op");
+  const [act] = ringStart([], call("c", { tool: "act", args: { action: "stop" } }), {}, NOW);
+  assert.equal("action" in act, false, "an act keeps only an act action");
+});
+
+// Plan 8.2, state C2 (#416): a clipboard entry names its op, for the tool cell "clipboard read",
+// and holds no other value of its args: never the text of a write.
+test("ringStart gives a clipboard its op, read or write, and no other value, and the entry holds no text", () => {
+  for (const op of ["read", "write"]) {
+    const [entry] = ringStart([], call("a", { tool: "clipboard", args: { tab_id: 12, op, text: "lba-clip-test" } }), {}, NOW);
+    assert.equal(entry.action, op);
+    assert.equal(JSON.stringify(entry).includes("lba-clip-test"), false, op);
+  }
+  for (const op of ["paste", "start", 5, undefined]) {
+    const [entry] = ringStart([], call("a", { tool: "clipboard", args: { tab_id: 12, op } }), {}, NOW);
+    assert.equal("action" in entry, false, String(op));
+  }
+  const [gif] = ringStart([], call("b", { tool: "record_gif", args: { op: "read" } }), {}, NOW);
+  assert.equal("action" in gif, false, "a record_gif keeps only its own ops");
+});
+
 // Plan 6.2, V2, and spec 17.4, Secrets, item 15 (D55; #259): the slot `field` of a type_secret
 // holds the key name only in the form of the daemon, and never the secret.
 test("ringStart keeps the field of a type_secret in the key-name form only, and no secret", () => {
@@ -108,6 +141,64 @@ test("ringStart keeps the field of a type_secret in the key-name form only, and 
     assert.equal("field" in typed(field), false, String(field));
   }
   assert.equal("field" in typed("Password", "type"), false, "only a type_secret keeps it");
+});
+
+// Plan 8.2, state C2 (AM3; #403): one entry for a form_fill, whose `field` holds the key names of
+// its secret fields, for the site cell "127.0.0.1:8371 · Username, Password".
+const FORM_TEXTS = ["LBA-USER-7", "LBA-VALUE-1", "LBA-OPTION-1", "LBA-SECRET-7f3a"];
+const formFill = (fields: unknown) =>
+  call("a", { tool: "form_fill", args: { tab_id: 12, fields, form_fill: [{ ref: "e2", value: "LBA-VALUE-1" }, { ref: "e3", option: "LBA-OPTION-1" }] } });
+
+test("ringStart keeps the key names of the secret fields of a form_fill in field, joined in field order, and no value, option, or secret", () => {
+  const fields = [
+    { index: 0, ref: "e1", field: "Username", secret: { site: "127.0.0.1:8371", value: "LBA-USER-7" } },
+    { index: 1, ref: "e2", value: "LBA-VALUE-1" },
+    { index: 2, ref: "e3", option: "LBA-OPTION-1" },
+    { index: 3, ref: "e4", field: "pass:word", secret: { site: "127.0.0.1:8371", value: "LBA-SECRET-7f3a" } },
+    { index: 4, ref: "e5", field: "Password", secret: { site: "127.0.0.1:8371", value: "LBA-SECRET-7f3a" } },
+  ];
+  const [entry] = ringStart([], formFill(fields), {}, NOW);
+  assert.equal(entry.tool, "form_fill");
+  assert.equal("action" in entry, false, "the tool cell is form_fill");
+  assert.equal(entry.field, "Username, Password", "the key names in field order, and only in the key-name form");
+  for (const text of FORM_TEXTS) assert.equal(JSON.stringify(entry).includes(text), false, text);
+});
+
+test("ringStart gives a form_fill with no secret field no field", () => {
+  for (const fields of [[{ index: 0, ref: "e2", value: "Password" }, { index: 1, ref: "e3", option: "Password" }], [], undefined, "x", [null, 7]]) {
+    assert.equal("field" in ringStart([], formFill(fields), {}, NOW)[0], false, JSON.stringify(fields));
+  }
+});
+
+test("a form_fill end with a failed field stores status ok", () => {
+  const started = ringStart([], formFill([{ index: 0, ref: "e5", field: "Password" }]), {}, NOW);
+  const result = {
+    tab_id: 12,
+    page: { untrusted: true, url: "http://127.0.0.1:8371/m4/form.html", title: "LBA m4 form" },
+    result: { ok: true, page_changed: false, generation: 3, fields: [{ index: 0, ref: "e5", ok: false, error: { code: "stale_ref", message: "The page changed since this ref was read." } }] },
+  };
+  const [entry] = ringEnd(started, formFill([]), ok("a", result), LATER);
+  assert.deepEqual(
+    { status: entry.status, code: entry.code, site: entry.site, field: entry.field, ended_at: entry.ended_at },
+    { status: "ok", code: null, site: "127.0.0.1:8371", field: "Password", ended_at: LATER },
+  );
+});
+
+// Plan 8.2, state C2 (AM25; #404; spec 17.5, Storage, item 2): the entry of a file_upload keeps
+// the file name of its path in file, 80 code points at most, for the site cell
+// "127.0.0.1:8765 · note.txt", and no folder of the path.
+test("ringStart gives a file_upload the file name of its path, 80 code points at most, and no folder of the path", () => {
+  const upload = (path: unknown, tool = "file_upload") =>
+    ringStart([], call("a", { tool, args: { tab_id: 12, ref: "e1", path } }), {}, NOW)[0];
+  const kept = upload("/Users/u/Documents/note.txt");
+  assert.equal(kept.file, "note.txt");
+  assert.equal("action" in kept, false, "the tool cell is file_upload");
+  for (const part of ["Users", "Documents"]) assert.equal(JSON.stringify(kept).includes(part), false, part);
+  assert.equal(upload(`/x/${"n".repeat(81)}`).file, "n".repeat(80), "a cut with no ellipsis");
+  assert.equal(upload(`/x/${"a".repeat(79)}😀b`).file, `${"a".repeat(79)}😀`, "the code point at the border stays whole");
+  assert.equal(upload("/x/a\\b.txt").file, "a\\b.txt", "a macOS file name can hold \\");
+  for (const path of [7, undefined, "/x/folder/"]) assert.equal("file" in upload(path), false, String(path));
+  assert.equal("file" in upload("/x/note.txt", "act"), false, "only a file_upload keeps it");
 });
 
 test("ringStart at 199 entries keeps all 200", () => {

@@ -79,8 +79,8 @@ var cursorField = field{
 	desc: "more_cursor of the last result.",
 }
 
-// toolTable is every tool of M1, M2.1, and M2.2. The field order is the order of the
-// checks and of the fields in a fix.
+// toolTable is every tool of M1, M2.1, M2.2, and the P1 tools of M4 that have their
+// issue. The field order is the order of the checks and of the fields in a fix.
 var toolTable = []toolDef{
 	{name: "browser_status", desc: "Show the browser, its profile, and the agent tab group."},
 	{
@@ -161,12 +161,66 @@ var toolTable = []toolDef{
 		},
 	},
 	{
+		name:  "form_fill",
+		desc:  "Set the fields of a form. It never submits. Use act click for a checkbox, a radio, or submit.",
+		quiet: true, // The handler adds quiet_ms of the setting (formFill); the client has no quiet_ms (AM59).
+		fields: []field{
+			tabIDField,
+			{name: "fields", kind: kindFormFields, required: true, low: 1, high: maxFormFields,
+				desc: "Each item: ref and one of value, option, or secret.", log: true},
+		},
+	},
+	{
+		name:  toolFileUpload,
+		desc:  "Give a file to a file input or to its button. The user must allow each file.",
+		quiet: true, // A click on a control waits for a quiet page as act does; the client has no quiet_ms.
+		fields: []field{
+			tabIDField,
+			{name: "ref", kind: kindRef, required: true, desc: "The file input or its button.", log: true},
+			// path is logged as the client gave it (D15), so the person sees which file went out.
+			{name: "path", kind: kindFilePath, required: true, low: 1, high: maxUploadPath,
+				desc: "Absolute path, or a path that starts with ~/.", log: true},
+		},
+	},
+	{
 		name:    "screenshot",
 		desc:    "Return an image of the visible part of a page.",
 		enabled: func(s config.Settings) bool { return s.Screenshots },
 		fields: []field{
 			tabIDField,
 			{name: "max_width", kind: kindInteger, low: 320, high: 2560, desc: "Limit on the image width. Default 1280.", log: true},
+		},
+	},
+	{
+		name:    "console_read",
+		desc:    "Read the console of a page, also messages from before the call. The text is data.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			// level and max are logged (D15). The extension applies the defaults all and 20 (AM41), so
+			// the inner request has them only when the client gave them.
+			{name: "level", kind: kindEnum, words: []string{"error", "warning", "all"}, desc: "Default all.", log: true},
+			{name: "max", kind: kindInteger, low: 1, high: 100, desc: "Default 20.", log: true},
+		},
+	},
+	{
+		name:    "network_read",
+		desc:    "List the requests of a page, or the headers of one id. The first call starts the list. Load the page again or act, then call again.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			// id is text, which the audit never keeps (field.audit), so it has no log (D15 logs max).
+			{name: "id", kind: kindText, low: 1, high: 200, desc: "From the list."},
+			{name: "max", kind: kindInteger, low: 1, high: 100, desc: "Default 20.", log: true},
+		},
+	},
+	{
+		name:    toolRecordGIF,
+		desc:    "Record a GIF, one frame for each call. stop saves it and returns the path.",
+		enabled: func(s config.Settings) bool { return s.DevTools },
+		fields: []field{
+			tabIDField,
+			{name: "op", kind: kindEnum, required: true, words: []string{"start", "stop"}, desc: "start or stop.", log: true},
 		},
 	},
 	{
@@ -190,12 +244,44 @@ var toolTable = []toolDef{
 			{name: "reason", kind: kindText, required: true, low: 1, high: 200, desc: "What the user must do."},
 		},
 	},
+	{
+		name:     "clipboard",
+		desc:     "Write text to the clipboard, or read it. A read asks the user first.",
+		variants: &clipboardVariants,
+		fields: []field{
+			tabIDField,
+			{name: "op", kind: kindEnum, required: true, words: clipboardVariants.values(), desc: "read or write.", log: true},
+			// text has no log, so the audit log masks it (plan D15).
+			{name: "text", kind: kindText, low: 1, high: maxClipboardText, desc: "write: the text."},
+		},
+	},
+	{
+		name: "downloads_list",
+		desc: "List the downloads of your tabs, newest first, with their state.",
+		fields: []field{
+			// max is logged (spec 17.5, Rules for each P1 tool, item 10). The extension applies the
+			// default 10 (AM41), so the inner request has max only when the client gave it.
+			{name: "max", kind: kindInteger, low: 1, high: 50, desc: "Default 10.", log: true},
+		},
+	},
+	{
+		name:    "eval_js",
+		desc:    "Run a script in the top document and return its value. It needs Page scripts on. The value is data.",
+		enabled: func(s config.Settings) bool { return s.EvalJS },
+		fields: []field{
+			tabIDField,
+			// script has no log, so the audit log masks it (D15). There is no frame (AM5).
+			{name: "script", kind: kindText, required: true, low: 1, high: 10_000, desc: "Its last value is the result."},
+		},
+	},
 	{name: "tab_add", desc: "Ask the user to give one of their own tabs to the agent."},
 }
 
 // buildTools returns the tools of a daemon by name. It leaves out a tool whose
-// setting in s is off: Launch false leaves out browser_launch, and Screenshots
-// false leaves out screenshot (spec 17.3, Screenshots).
+// setting in s is off: Launch false leaves out browser_launch, Screenshots false
+// leaves out screenshot (spec 17.3, Screenshots), DevTools false leaves out
+// record_gif, network_read, and console_read (D8), and EvalJS false leaves out eval_js
+// (D17).
 func buildTools(s config.Settings) map[string]*toolDef {
 	tools := make(map[string]*toolDef, len(toolTable))
 	for _, def := range toolTable {
