@@ -216,12 +216,13 @@ func TestForwardRule(t *testing.T) {
 			`"future":true,"browser_id":7,"extension_version":"0.6.0"}`, otherVersion))
 		h.waitMismatch(t, f)
 		h.wantMismatch(t, mismatchText("extension"))
-		h.mu.Lock()
-		got := f.l.extVersion
-		h.mu.Unlock()
-		if got != "0.6.0" {
-			t.Errorf("extension version %q, want 0.6.0", got)
-		}
+		// readLoop puts the mark before the full decode and keeps the release after
+		// it, so the release can come after the mark.
+		waitUntil(t, "the extension version 0.6.0", func() bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return f.l.extVersion == "0.6.0"
+		})
 		wantNoBadLine(t, h)
 	})
 	t.Run("response", func(t *testing.T) {
