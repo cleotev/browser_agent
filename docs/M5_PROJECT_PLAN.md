@@ -2,7 +2,7 @@
 
 Status: Approved (2026-12-02). Filed on GitHub (section 13): the epic #516 and the issues #479 to #515 on the board P15. The person approved the sign-off page v1 (https://claude.ai/artifact/Q668tjgfsp8A5i6EnGs1TF) with the merge policy `auto` and the recommendations of its questions Q1 to Q5, and the approval comment is on #516. M4 is not done, so the board starts only after gate step START.
 
-Amended on 2026-12-06: the person waived the store submittal (ruling P9) and approved the amendments AM65 to AM76 of section 14. The sign-off page v1 does not cover the amended plan. The person approved the sign-off page v2 (https://claude.ai/artifact/5Sg7Q8yPiefDHfSCaXd4i1) on 2026-12-07, with the merge policy `auto` and the recommendations of its questions Q1 to Q5 (the rulings W1 to W10 of section 14.6 stay as they are), and the second approval comment is on #516. M4 is not in `main`, so the board starts only after gate step START.
+Amended on 2026-12-06: the person waived the store submittal (ruling P9) and approved the amendments AM65 to AM76 of section 14. The sign-off page v1 does not cover the amended plan. The person approved the sign-off page v2 (https://claude.ai/artifact/5Sg7Q8yPiefDHfSCaXd4i1) on 2026-12-07, with the merge policy `auto` and the recommendations of its questions Q1 to Q5 (the rulings W1 to W10 of section 14.6 stay as they are), and the second approval comment is on #516. PR #584 merged `m4` into `main` on 2026-12-07, so gate step START can run, and the board starts after it.
 
 PLAN_STAGE: done (the correction of 2026-12-06, section 14, is filed, checked, and approved with the sign-off page v2 on 2026-12-07; the next steps are gate step START and then `/project-orc 15 --merge-rollup` with the base `m5`)
 
