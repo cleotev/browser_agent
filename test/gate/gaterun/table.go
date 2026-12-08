@@ -43,6 +43,10 @@ type Row struct {
 	// Cleanup holds the steps that run at the end of the row, also after a failed step
 	// (AM12): cmd, call, or ui.
 	Cleanup []Step `json:"cleanup"`
+	// Sandbox names a profile file of test/gate/sandbox, with no .sb (#493). The daemon of
+	// each client of the row and each native host of its home run under that profile.
+	// Default: "", no profile.
+	Sandbox string `json:"sandbox"`
 
 	file string // The path of the file of the row.
 	num  int    // The place of the row in its file, from 1.
@@ -58,6 +62,12 @@ func (r *Row) label() string {
 
 // clientKeys returns the client keys in the start order of the daemons.
 func (r *Row) clientKeys() []string { return slices.Sorted(maps.Keys(r.Clients)) }
+
+// homeSpec returns what the setup of the own home of the row needs.
+func (r *Row) homeSpec() homeSpec {
+	c := r.Chrome
+	return homeSpec{tap: c.Tap, next: c.Ext == extNext, noSeed: !c.seeded(), noRegister: !c.Registered, sandbox: r.Sandbox}
+}
 
 // ChromeSpec is the field chrome of a row. The value false gives Off: the row starts
 // no Chrome.
@@ -117,11 +127,6 @@ func (c ChromeSpec) links() bool { return c.Link && c.Ext != extNext }
 // profile, because the daemons have no pairing record.
 func (c ChromeSpec) bare() bool {
 	return !c.Off && !c.seeded() && (!c.Registered || !c.links())
-}
-
-// homeSpec returns what the setup of the own home of the row needs.
-func (c ChromeSpec) homeSpec() homeSpec {
-	return homeSpec{tap: c.Tap, next: c.Ext == extNext, noSeed: !c.seeded(), noRegister: !c.Registered}
 }
 
 // Client is one MCP client of a row: the name in initialize, the flags of lba mcp, and
