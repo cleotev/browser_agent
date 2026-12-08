@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	// mode starts each line that the command prints on stderr.
+	// mode starts each fault line on stderr.
 	mode = "lba uninstall"
 
 	usage = "usage: lba uninstall [--remove-logs | --keep-logs] [--force]"
@@ -65,8 +65,9 @@ type Env struct {
 type Options struct{ RemoveLogs, KeepLogs, Force bool }
 
 // Main is the mode lba uninstall with the arguments after the mode word. It returns
-// the exit code: 0, 1 with one line on stderr for each fault, or 2 with one line on
-// stderr for a bad flag, another argument, or --remove-logs with --keep-logs.
+// the exit code: 0, 1 with a line "lba uninstall: <error>" on stderr for each fault,
+// or 2 with one such line for a bad flag, another argument, or --remove-logs with
+// --keep-logs.
 func Main(args []string, stdin *os.File, stdout, stderr io.Writer) int {
 	return mainWith(args, stdout, stderr, func() (Env, error) { return realEnv(stdin) })
 }
@@ -193,7 +194,7 @@ func Run(env Env, o Options) int {
 	// cannot read, it cannot look, so it removes nothing.
 	n, err := r.liveDaemons()
 	if err != nil {
-		fmt.Fprintf(r.Stderr, "%s: %v\n", mode, err)
+		r.fail(err)
 		return 1
 	}
 	if n > 0 {
@@ -210,11 +211,11 @@ func Run(env Env, o Options) int {
 	// step runs when this one fails.
 	removed, err := install.Unregister(r.RegistrationDir)
 	if err != nil {
-		fmt.Fprintf(r.Stderr, "%s: %v\n", mode, err)
+		r.fail(err)
 		return 1
 	}
 	if removed {
-		fmt.Fprintf(r.Stdout, "removed %s\n", install.File(r.RegistrationDir))
+		r.done(install.File(r.RegistrationDir), nil)
 	}
 	// A stopped lba register can leave a temporary file, which Chrome does not read
 	// (AM58). The folder also holds the files of other programs, and they stay.
@@ -225,11 +226,7 @@ func Run(env Env, o Options) int {
 
 	// E1, step 3. The folder of a stopped run goes first (AM58). The host of that
 	// run can still watch it, so it goes with the write of removeWatched.
-	if info, err := os.Lstat(removedDir); err == nil && info.IsDir() {
-		r.removeWatched(removedDir, removedDir)
-	} else {
-		r.remove(removedDir)
-	}
+	r.removeWatched(removedDir, removedDir)
 	r.removeSocketDir(removedDir)
 
 	// E1, step 4. The command takes no lock. With no live daemon no writer exists.
@@ -278,8 +275,10 @@ func (r *run) liveDaemons() (int, error) {
 		if _, ok := paths.SocketPID(e.Name()); !ok {
 			continue
 		}
-		err := r.Dial(filepath.Join(r.SocketDir, e.Name()))
-		if err == nil || !(absent(err) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOTSOCK)) {
+		switch err := r.Dial(filepath.Join(r.SocketDir, e.Name())); {
+		case absent(err), errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ENOTSOCK):
+			// A dead socket.
+		default:
 			n++
 		}
 	}
@@ -333,11 +332,7 @@ func (r *run) removeLogs(logs []string) {
 // host makes the folder only at its start. The removed line names the old path. A
 // socket folder that is a symbolic link loses only the link.
 func (r *run) removeSocketDir(removedDir string) {
-	info, err := os.Lstat(r.SocketDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil || !info.IsDir() {
+	if info, err := os.Lstat(r.SocketDir); err != nil || !info.IsDir() {
 		r.remove(r.SocketDir)
 		return
 	}
@@ -351,14 +346,19 @@ func (r *run) removeSocketDir(removedDir string) {
 // removeWatched removes the renamed socket folder at dir with its files, and its
 // removed line names path. First it makes one new file in dir, which is the write
 // that the watch of a live host sees. CreateTemp makes a new name, so this is a write
-// of the folder also when the folder holds files.
+// of the folder also when the folder holds files. A dir that is no folder loses only
+// itself: a write through a symbolic link would be a write in its target.
 func (r *run) removeWatched(dir, path string) {
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		r.remove(dir)
+		return
+	}
 	f, err := os.CreateTemp(dir, "removed-*")
 	if err == nil {
 		err = f.Close()
 	}
 	if err != nil {
-		r.done(path, err)
+		r.fail(err)
 	}
 	r.done(path, os.RemoveAll(dir))
 }
@@ -370,15 +370,15 @@ func (r *run) removeStateDir() {
 	switch {
 	case errors.Is(err, syscall.ENOTEMPTY), errors.Is(err, syscall.EEXIST):
 		fmt.Fprintf(r.Stdout, "kept %s: it is not empty\n", r.StateDir)
-	case !errors.Is(err, fs.ErrNotExist):
+	case !absent(err):
 		r.done(r.StateDir, err)
 	}
 }
 
 // remove removes the file, the symbolic link, or the empty folder at path, and
-// prints its removed line.
+// prints its removed line. Nothing at path is no fault and no line.
 func (r *run) remove(path string) {
-	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(path); !absent(err) {
 		r.done(path, err)
 	}
 }
@@ -395,9 +395,12 @@ func (r *run) removeTree(path string) {
 }
 
 // removeMatches removes each file of dir whose name matches pattern. No folder is no
-// fault.
+// fault, and a folder that the command cannot read is one.
 func (r *run) removeMatches(dir, pattern string) {
-	entries, _ := os.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil && !absent(err) {
+		r.fail(err)
+	}
 	for _, e := range entries {
 		if ok, _ := filepath.Match(pattern, e.Name()); ok {
 			r.remove(filepath.Join(dir, e.Name()))
@@ -405,15 +408,20 @@ func (r *run) removeMatches(dir, pattern string) {
 	}
 }
 
-// done prints the removed line of path, or for an error the one line on stderr,
-// and then the run ends with 1.
+// done prints the removed line of path, or for an error the fault.
 func (r *run) done(path string, err error) {
 	if err != nil {
-		fmt.Fprintf(r.Stderr, "%s: %v\n", mode, err)
-		r.failed = true
+		r.fail(err)
 		return
 	}
 	fmt.Fprintf(r.Stdout, "removed %s\n", path)
+}
+
+// fail prints the one line of a fault on stderr, and the exit code of the run
+// becomes 1.
+func (r *run) fail(err error) {
+	fmt.Fprintf(r.Stderr, "%s: %v\n", mode, err)
+	r.failed = true
 }
 
 // anyExists reports whether a file, a folder, or a symbolic link is at one of the

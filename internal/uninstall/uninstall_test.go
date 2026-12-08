@@ -137,10 +137,16 @@ func (h *home) chmod(path string, mode fs.FileMode) {
 // nothing: no stdout, and one line on stderr that starts with the mode.
 func (h *home) wantFault() {
 	h.t.Helper()
+	h.wantFaultLine()
+	h.wantOutput("", h.errOut.String())
+}
+
+// wantFaultLine checks that stderr is one line that starts with the mode.
+func (h *home) wantFaultLine() {
+	h.t.Helper()
 	if got := h.errOut.String(); !strings.HasPrefix(got, "lba uninstall: ") || strings.Count(got, "\n") != 1 {
 		h.t.Errorf("stderr = %q, want one line that starts with lba uninstall:", got)
 	}
-	h.wantOutput("", h.errOut.String())
 }
 
 // install writes the full install: the registration file, the empty socket folder,
@@ -430,9 +436,7 @@ func TestRun(t *testing.T) {
 			args: []string{"--remove-logs"},
 			code: 1,
 			check: func(h *home) {
-				if got := h.errOut.String(); !strings.HasPrefix(got, "lba uninstall: ") || strings.Count(got, "\n") != 1 {
-					h.t.Errorf("stderr = %q, want one line that starts with lba uninstall:", got)
-				}
+				h.wantFaultLine()
 				h.wantOutput(removed(h.reg, h.env.AuditPath,
 					h.env.SocketDir, h.env.PairingPath, h.env.PairingLockPath, h.state("pairing-1.tmp"))+
 					"kept "+h.env.StateDir+": it is not empty\n"+
