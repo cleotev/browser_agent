@@ -505,3 +505,30 @@ func TestPrivacyNamesEachFile(t *testing.T) {
 		}
 	}
 }
+
+// TestUninstallGuideNamesEachFile reads the uninstall guide (#506). Each file and folder of
+// LBA below must have its step in docs/user/UNINSTALL.md, so a new path of this package that
+// LBA leaves behind fails here until the guide names it. The registration file is named by
+// internal/install, in the folder of RegistrationDir. The organization file is outside the
+// home folder, so the guide names its full path.
+func TestUninstallGuideNamesEachFile(t *testing.T) {
+	clearEnv(t)
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "UNINSTALL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := allPaths(t)
+	want := map[string]string{
+		"the registration file":  filepath.Base(install.File(paths["RegistrationDir"])),
+		"the full OrgPolicyPath": OrgPolicyPath(),
+	}
+	for _, name := range []string{"SocketDir", "PairingPath", "PairingLockPath", "AuditPath", "AuditOldPath",
+		"RecordingsDir", "ConfigPath", "UserPolicyPath", "AccountsPath", "OrgPolicyPath"} {
+		want[name] = filepath.Base(paths[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if !strings.Contains(string(data), want[name]) {
+			t.Errorf("docs/user/UNINSTALL.md does not name %s (%q)", name, want[name])
+		}
+	}
+}
