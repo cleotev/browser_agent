@@ -248,7 +248,8 @@ func (rr *rowRun) startChrome() error { return rr.chromeStart(rr.row.Chrome.link
 // browser first, and it runs the seed only when the row names a host of the page
 // server. A bare row (ChromeSpec.bare) never pairs: its first start is scratch start
 // only, and a later ready loop names no profile, as in pairHome, because the daemons of
-// the home have no pairing record.
+// the home have no pairing record. A start with no ready loop waits for a window of the
+// Chrome instead, so that a ui step can be the next step.
 func (rr *rowRun) chromeStart(link bool) error {
 	e, h, c := rr.e, rr.h, rr.row.Chrome
 	rr.scratch = true
@@ -260,7 +261,7 @@ func (rr *rowRun) chromeStart(link bool) error {
 		first := h.unpaired
 		h.unpaired = false
 		if first || !link {
-			return nil
+			return rr.ui.waitWindow()
 		}
 		return e.acts.waitReady(h, nil, errFile)
 	}
@@ -271,7 +272,7 @@ func (rr *rowRun) chromeStart(link bool) error {
 		h.unpaired = false
 	}
 	if !link {
-		return nil
+		return rr.ui.waitWindow()
 	}
 	return e.acts.waitReady(h, []string{"--profile", c.Profile}, errFile)
 }
