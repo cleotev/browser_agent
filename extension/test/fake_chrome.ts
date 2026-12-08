@@ -1138,6 +1138,13 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     connects: [] as string[], // The host name of each connectNative call.
     badFrames: [] as unknown[],
     listenersAtFirstStorage: () => listenersAtFirstStorage,
+    // "Allow access to file URLs" of the extension (#496), on as for an unpacked copy.
+    extension: {
+      fileAccess: true, // A test sets false for a copy with the switch off.
+      async isAllowedFileSchemeAccess() {
+        return chrome.extension.fileAccess;
+      },
+    },
     runtime: {
       lastError: undefined as { message: string } | undefined,
       onInstalled: new FakeEvent(),
