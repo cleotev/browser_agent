@@ -44,6 +44,13 @@ set -u
 
 KIT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 ROOT=$(cd "$KIT/../../../.." && pwd -P)
+# The main checkout, when ROOT is a linked worktree (such as one below .claude/worktrees/
+# of the main checkout): a folder of the main checkout is a folder of the repository too.
+MAIN=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)
+case $MAIN in
+  */.git) MAIN=$(cd "${MAIN%/.git}" 2> /dev/null && pwd -P) || MAIN=$ROOT ;;
+  *) MAIN=$ROOT ;;
+esac
 ME=$KIT/$(basename "${BASH_SOURCE[0]}")
 ROWS=$KIT/inv-g-rows.json
 DOC=$KIT/INV-G.md
@@ -98,10 +105,11 @@ section() {
   ' "$DOC"
 }
 
-# inside_repo <path> succeeds when the absolute path is the repository or below it.
+# inside_repo <path> succeeds when the absolute path is the repository or below it, in
+# this checkout or in the main checkout.
 inside_repo() {
   case $1/ in
-    "$ROOT"/*) return 0 ;;
+    "$ROOT"/* | "$MAIN"/*) return 0 ;;
   esac
   return 1
 }
@@ -162,6 +170,8 @@ dry_doc() {
     done
     # Each text of the row is in its section word for word.
     while IFS= read -r line; do
+      # An empty line would match each section: it means that the read of the row failed.
+      [ -n "$line" ] || fail "INV-G.md: no texts of the row $id to check"
       printf '%s\n' "$text" | grep -qF -- "$line" || fail "INV-G.md: the section of $id does not have the text of its row: $line"
     done << EOF
 $("$JQ" -r --arg id "$id" '.[] | select(.id == $id) | (.question, .research, .before, .owner, .expected[], (.decides[] | .outcome, .goes))' "$ROWS")
@@ -240,7 +250,7 @@ dry_run() {
 # === stage <dir> ===
 
 stage() {
-  local dir=$1 parent base bin=${INV_G_BIN:-$ROOT/test/gate/bin} tool f found
+  local dir=$1 parent base bin=${INV_G_BIN:-$ROOT/test/gate/bin} tool f found commit
   [ -n "$dir" ] || usage
   parent=$(dirname "$dir")
   base=$(basename "$dir")
@@ -254,6 +264,9 @@ stage() {
   fi
   case $ROOT/ in
     "$dir"/*) die "the stage $dir holds the repository $ROOT: give a new folder outside it" ;;
+  esac
+  case $MAIN/ in
+    "$dir"/*) die "the stage $dir holds the repository $MAIN: give a new folder outside it" ;;
   esac
   [ ! -e "$dir" ] || [ -d "$dir" ] || die "the stage $dir is no folder"
   for tool in uidrive probe server; do
@@ -285,7 +298,9 @@ stage() {
   done
   printf '  pages/ (%s files, with pages/m2/empty.html)\n' "$(find "$dir/pages" -type f | wc -l | tr -d ' ')"
   printf '  guest/ (%s)\n' "$LISTS"
-  printf 'commit of the kit: %s\n' "$(git -C "$ROOT" rev-parse HEAD 2> /dev/null || printf 'unknown')"
+  commit=$(git -C "$ROOT" rev-parse HEAD 2> /dev/null) || commit=unknown
+  [ -z "$(git -C "$ROOT" status --porcelain 2> /dev/null)" ] || commit="$commit, with changes that are not committed"
+  printf 'commit of the kit: %s\n' "$commit"
   # The lowest macOS of uidrive: a build on a newer macOS than the guest can refuse to start
   # there (INV-G.md, "The stage").
   printf 'uidrive minos: %s\n' "$(/usr/bin/vtool -show-build "$dir/uidrive" 2> /dev/null | awk '$1 == "minos" { print $2; exit }')"

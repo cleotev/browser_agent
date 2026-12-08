@@ -27,7 +27,8 @@ make gate-run-tools                       # runs make gate-tools (uidrive), and 
 export LBA_GATE_OUT=~/lba-gate-evidence/m5/inv-g-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$LBA_GATE_OUT"
 STAGE=~/lba-inv-g/stage                   # a folder outside the repository
-bash test/acceptance/m5/guest/inv-g.sh stage "$STAGE" | tee "$LBA_GATE_OUT/stage.txt"
+mkdir -p ~/lba-inv-g                      # the verb stage wants the folder above the stage
+bash test/acceptance/m5/guest/inv-g.sh stage "$STAGE" > "$LBA_GATE_OUT/stage.txt"; echo "stage exit $?"; cat "$LBA_GATE_OUT/stage.txt"
 ```
 
 The stage has `uidrive`, `probe`, `server`, `pages/` (a copy of `test/pages`, with `pages/m2/empty.html`), `guest/` (a copy of the five call lists), and `no-network.sb` (a copy of `test/gate/sandbox/no-network.sb` of #493). With no profile file the verb stops and names #493 and row K6 of gate step INV: row KS7 is then `blocked`, and the limit of AM16 stands. The verb refuses a folder inside the repository. It prints the commit of the kit, and the `minos` of `uidrive`: `swiftc` builds for the macOS of the host, so a `uidrive` that the host built on a newer macOS than the guest can refuse to start in the guest (from general knowledge). Then build it again for the guest and run the stage verb again: `swiftc -O -target arm64-apple-macos26.0 -o test/gate/bin/uidrive test/gate/uidrive/main.swift`.
@@ -37,6 +38,8 @@ The stage has `uidrive`, `probe`, `server`, `pages/` (a copy of `test/pages`, wi
 A new clone of the base image, as plan D26 has it. The clone costs no download (research, STE-10). The two shares: the stage, read-only, and `out`, the folder `$LBA_GATE_OUT` of the run, where the guest writes each image of a row, as the guest part of #511 does.
 
 ```sh
+export LBA_GATE_OUT=~/lba-gate-evidence/m5/inv-g-<UTC>          # the folder of the run
+STAGE=~/lba-inv-g/stage                                          # the stage of the part "The stage"
 tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest lba-inv-g
 nohup tart run --dir=stage:"$STAGE":ro --dir=out:"$LBA_GATE_OUT" lba-inv-g > "$LBA_GATE_OUT/tart-run.log" 2>&1 &
 n=0; until tart exec lba-inv-g true 2> /dev/null; do n=$((n + 1)); [ "$n" -lt 60 ] || break; sleep 5; done
@@ -314,6 +317,7 @@ Owners: #489, #500, #505, #507. Run order: 4 of 5. Plan AM17, AM68, AM70, and AM
    G 'rm -f ~/inv-tick-01'
    PROBE inv-session.json > "$LBA_GATE_OUT/KS8-session.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
    for i in $(seq 120); do grep -q '"status":"waiting"' "$LBA_GATE_OUT/KS8-session.jsonl" && break; sleep 1; done
+   grep -q '"status":"waiting"' "$LBA_GATE_OUT/KS8-session.jsonl" || echo "the live session did not reach its wait_file step: stop the row, it is blocked"
    G '<the command of the quick start>; echo "exit $?"' 2>&1 | tee "$LBA_GATE_OUT/KS8-install-2.txt"
    G 'touch ~/inv-tick-01'
    wait $p; echo "live session: probe exit $?"
