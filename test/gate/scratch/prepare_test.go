@@ -291,7 +291,7 @@ func TestPrepareListerErrorFails(t *testing.T) {
 
 func TestShellQuote(t *testing.T) {
 	for _, s := range []string{"", "plain", "a b", "it's", `"$HOME"`} {
-		out, err := exec.Command("/bin/sh", "-c", "printf %s "+shellQuote(s)).Output()
+		out, err := exec.Command("/bin/sh", "-c", "printf %s "+ShellQuote(s)).Output()
 		if err != nil {
 			t.Fatal(err)
 		}

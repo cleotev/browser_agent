@@ -69,7 +69,8 @@ INV5_SCRIPTS='run.sh k5_guest.sh k14_guest.sh k9_host.sh k13_host.sh'
 INV5_VERSIONS='0.5.0 0.5.1' # The gate archives of make gate-archive that the kit needs.
 # The key of the manifest that K7 tests (spec 17.6, S18).
 INV5_CSP="script-src 'self'; object-src 'self'; connect-src 'none'"
-# The profile of K6 (plan AM16). #493 puts it in test/gate/sandbox/no-network.sb.
+# The profile of K6 (plan AM16), as its record holds it. test/gate/sandbox/no-network.sb of the gate rows has the
+# same text (#493). This copy is the text that K6 ran, so it stays when the file changes.
 INV5_SB='(version 1)
 (allow default)
 (deny network* (with send-signal SIGKILL))
@@ -346,7 +347,7 @@ inv5_tap() {
   { printf 'import "./gate_tap.js";\n' && cat -- "$dest/dist/worker.js"; } > "$tmp" || m1_fail "no worker with the tap in $dest"
   mv -f -- "$tmp" "$dest/dist/worker.js"
   tmp=$dest/manifest.json.tap
-  /usr/bin/jq --arg host "http://127.0.0.1:$CC2_PORT/*" '.host_permissions = ((.host_permissions // []) + [$host])' \
+  /usr/bin/jq --arg host "http://127.0.0.1:$CC2_PORT/*" 'del(.content_security_policy) | .host_permissions = ((.host_permissions // []) + [$host])' \
     "$dest/manifest.json" > "$tmp" || m1_fail "the manifest of $dest is not JSON"
   mv -f -- "$tmp" "$dest/manifest.json"
 }
@@ -1252,13 +1253,17 @@ inv5_k7_copy() {
   tmp=$dest/dist/worker.js.inv5
   { printf 'import "./inv5_boot.js";\n' && cat -- "$dest/dist/worker.js"; } > "$tmp" || m1_fail "no worker with the boot file in $dest"
   mv -f -- "$tmp" "$dest/dist/worker.js"
+  [ "$4" != tap ] || inv5_tap "$dest"
+  # The manifest comes after the tap, because inv5_tap removes the key (#493). The product
+  # manifest has the key from #493 on, so each copy that is not csp removes it.
+  tmp=$dest/manifest.json.inv5
   if [ "$3" = csp ]; then
-    tmp=$dest/manifest.json.inv5
     /usr/bin/jq --arg csp "$INV5_CSP" '.content_security_policy = {extension_pages: $csp}' "$dest/manifest.json" > "$tmp" ||
       m1_fail "the manifest of $dest is not JSON"
-    mv -f -- "$tmp" "$dest/manifest.json"
+  else
+    /usr/bin/jq 'del(.content_security_policy)' "$dest/manifest.json" > "$tmp" || m1_fail "the manifest of $dest is not JSON"
   fi
-  [ "$4" != tap ] || inv5_tap "$dest"
+  mv -f -- "$tmp" "$dest/manifest.json"
 }
 
 # inv5_k7_fetch prints the count of the fetch lines of the copy $1 after the mark.
