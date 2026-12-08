@@ -539,7 +539,7 @@ func TestPickPinned(t *testing.T) {
 	if got, refusal := d.pick(ctx); got != l || refusal == nil || refusal.Code != proto.CodeExtensionAsleep {
 		t.Errorf("pick of an asleep pin = %v %+v, want extension_asleep with the pin", got, refusal)
 	}
-	l.mismatch = versionError("extension", proto.ProtocolVersion+1)
+	l.mismatch = versionError("extension", proto.ProtocolVersion+1, "")
 	if got, refusal := d.pick(ctx); got != nil || refusal == nil || *refusal != *l.mismatch {
 		t.Errorf("pick of a mismatched pin = %v %+v, want its mismatch with no link", got, refusal)
 	}
