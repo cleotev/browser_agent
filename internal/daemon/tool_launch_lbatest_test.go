@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1019,6 +1020,71 @@ func TestLaunchBrokenLocalStateWithProfile(t *testing.T) {
 		wantRefusal(t, mcpCall(t, cs, "browser_launch", ""), proto.CodeLaunchFailed, proto.SourceBuiltin)
 		h.wantRuns(t, 0)
 	})
+}
+
+// TestRefusedLocalState runs launch.Refused through the daemon (spec 17.6, S19 and
+// S20). A file with mode 000 gives the class of the refusal of macOS (EACCES and
+// EPERM are both fs.ErrPermission). A missing file and a file that is not JSON are
+// no refusal. Each case reads the browser_launch block with no pairing record and
+// the first hello form.
+func TestRefusedLocalState(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with mode 000")
+	}
+	for _, tt := range []struct {
+		name, state string
+		refused     bool
+	}{
+		{"mode 000", twoProfiles, true},
+		{"no file", "", false},
+		{"not JSON", "{", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := launchOpts(t, fakechrome.Hold, tt.state)
+			write := opts.before
+			opts.before = func(root string) {
+				write(root)
+				if !tt.refused {
+					return
+				}
+				path, err := paths.LocalStatePath()
+				if err != nil {
+					t.Fatalf("path: %v", err)
+				}
+				if err := os.Chmod(path, 0); err != nil {
+					t.Fatalf("chmod: %v", err)
+				}
+			}
+			h, cs := startMCPDaemon(t, opts)
+			_, err := launch.ReadProfiles()
+			if !errors.Is(err, launch.ErrLocalState) || launch.Refused(err) != tt.refused {
+				t.Errorf("read: %v, refused %v, want ErrLocalState and refused %v", err, launch.Refused(err), tt.refused)
+			}
+
+			block := mcpCall(t, cs, "browser_launch", "")
+			if tt.refused {
+				wantMCPFixture(t, block, "error_launch_failed_no_access")
+			} else {
+				wantRefusal(t, block, proto.CodeLaunchFailed, proto.SourceBuiltin)
+				if block["message"] != "the Chrome profile data cannot be read" || block["fix"] != "Set `profile` by hand." {
+					t.Errorf("block = %v", block)
+				}
+			}
+			h.wantRuns(t, 0)
+
+			f := h.dial(t)
+			f.hello(t, proto.ProtocolVersion)
+			e := f.nextHello(t, "the first form") // next checks the line against the schema.
+			wantProfiles(t, e, nil)
+			want := ""
+			if tt.refused {
+				want = "no_access"
+			}
+			if e.ProfilesError != want {
+				t.Errorf("profiles_error %q, want %q", e.ProfilesError, want)
+			}
+		})
+	}
 }
 
 // TestLaunchExecFailure has no fake at the path of the binary.
