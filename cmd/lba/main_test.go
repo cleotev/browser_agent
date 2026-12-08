@@ -85,7 +85,7 @@ func TestUsageNamesEachMode(t *testing.T) {
 	for _, line := range lines[1:] {
 		modes = append(modes, strings.Fields(line)[0])
 	}
-	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
+	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "doctor", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
 		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
 	}
 }
@@ -126,6 +126,28 @@ func TestUninstallCommand(t *testing.T) {
 	}
 	if got, want := wantOK(t, lbaCmd(t, root, "uninstall")), "LBA is not installed for this user.\n"; got != want {
 		t.Errorf("second run: stdout = %q, want %q", got, want)
+	}
+}
+
+// lba doctor runs its checks as the mode doctor of the program, with the exit code of
+// a fault, and lba doctor x is a usage fault (spec 17.6, S7 and S9). An empty root
+// gives the fault of the registration file, and the run leaves the root empty.
+// internal/doctor has the table test of each line.
+func TestDoctorCommand(t *testing.T) {
+	root := newRoot(t)
+	wantCmdUsage(t, lbaCmd(t, root, "doctor", "x"))
+	code, stdout, stderr := runLba(t, lbaCmd(t, root, "doctor"))
+	if code != 1 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and no stderr", code, stderr)
+	}
+	for _, part := range []string{"ok program: lba " + version.Release + ", protocol ", "\nfault registration: no file at " + regFile(root) + "\n",
+		"\nThe fault guide has more steps: " + version.DocsBase + "FAULTS.md\n"} {
+		if !strings.Contains(stdout, part) {
+			t.Errorf("stdout = %q, want %q", stdout, part)
+		}
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("the root holds %v, %v after lba doctor, want nothing", entries, err)
 	}
 }
 

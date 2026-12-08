@@ -1,0 +1,49 @@
+[
+  {"id": "A8-clean", "step": "g1", "uc": ["UC23", "UC5"], "proves": [], "tags": [],
+   "title": "On a scratch home with the extension and the registration of the setup, after one browser_status, lba doctor prints each check ok and no fault and exits 0, and under the profile no-local-state it prints the fault of the profile list with the Full Disk Access fix and the fault guide line and exits 1",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true}}}},
+     {"kind": "check", "what": "file", "path": "$root/state/sock", "state": "present"},
+     {"kind": "cmd", "argv": ["$bin/lba", "doctor"], "as": "clean",
+      "expect": {"exit": 0,
+                 "out": ["ok program: lba ", "\nok platform: macOS ", "\nok chrome: Google Chrome ",
+                         "\nok registration: $registration, program ",
+                         "\nok profiles: ", " profiles in $home/Library/Application Support/Google/Chrome/Local State\n",
+                         "\nok extension: ", " (Default), version ",
+                         "\nok state folder: $root/state, mode 0700\n", "\nok socket folder: $root/state/sock, mode 0700\n",
+                         "\nok socket path: ", " of 103 bytes\n",
+                         "\nok organization policy: "],
+                 "not_out": ["\nfault ", "  fix: ", "FAULTS.md"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/sandbox-exec", "-f", "$repo/test/gate/sandbox/no-local-state.sb", "$bin/lba", "doctor"], "as": "refused",
+      "expect": {"exit": 1,
+                 "out": ["\nfault profiles: macOS refuses the read of $home/Library/Application Support/Google/Chrome/Local State\n",
+                         "\n  fix: Give Full Disk Access to this terminal app and to the app that starts your MCP client: System Settings, Privacy & Security, Full Disk Access. Quit each of these apps and open it again. Then start the MCP client again.\n",
+                         "\nnote extension: the profile list cannot be read (see profiles)\n",
+                         "\nThe fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md\n"],
+                 "not_out": ["\nfault registration: ", "\nfault chrome: ", "\nfault state folder: "]}}
+   ]},
+  {"id": "A8-faults", "step": "g1", "uc": ["UC23"], "proves": [], "tags": [],
+   "title": "With no registration file, a secrets file with mode 0644, and a user policy file with mode 0666, lba doctor prints the three faults with their fix lines and the fault guide line, and exits 1",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {},
+   "files": [
+     {"path": "$root/config/policy.md", "mode": "0666", "text": "## Block\n"},
+     {"path": "$root/config/accounts.md", "mode": "0644", "text": "## example.com\n- **Password:** lba-gate-test\n"}
+   ],
+   "steps": [
+     {"kind": "check", "what": "file", "path": "$registration", "state": "present"},
+     {"kind": "cmd", "argv": ["$bin/lba", "unregister"], "expect": {"exit": 0}},
+     {"kind": "check", "what": "file", "path": "$registration", "state": "absent"},
+     {"kind": "cmd", "argv": ["$bin/lba", "doctor"], "as": "faults",
+      "expect": {"exit": 1,
+                 "out": ["\nfault registration: no file at $registration\n  fix: Run `lba register`.\n",
+                         "\nfault secrets file: $root/config/accounts.md or its folder lets other users read it\n  fix: Run `chmod 600 '$root/config/accounts.md'` and `chmod 700 '$root/config'`.\n",
+                         "\nfault user policy: $root/config/policy.md or its folder lets other users write it\n  fix: Run `chmod go-w` on the file and on its folder.\n",
+                         "\nThe fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md\n"]}}
+   ],
+   "cleanup": [{"kind": "cmd", "argv": ["$bin/lba", "register"]}]}
+]

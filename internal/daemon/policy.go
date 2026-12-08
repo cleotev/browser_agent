@@ -62,7 +62,7 @@ func newPolicyState(user, organization policy.File) policyState {
 // status, and it has no text of a file. No MCP result names a file or a path (spec
 // 17, refusal text).
 func (d *Daemon) loadPolicy() {
-	tools := bannable()
+	tools := Bannable()
 	user := policy.File{Status: policy.StatusUnsafe} // A path that fails is a file that cannot be read.
 	if path, err := paths.UserPolicyPath(); err != nil {
 		d.logf("user policy: %v", err)

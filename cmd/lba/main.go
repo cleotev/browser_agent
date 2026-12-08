@@ -1,8 +1,8 @@
 // Command lba is the Local Browser Agent program. It has the modes mcp, register,
-// unregister, version, uninstall, and host. Chrome starts the host with no mode word:
-// the first argument is the origin of the extension that asked for the host. Only the
-// origin of the LBA extension selects host mode, and each other origin is refused
-// (spec 17.6, S7).
+// unregister, version, uninstall, doctor, and host. Chrome starts the host with no
+// mode word: the first argument is the origin of the extension that asked for the
+// host. Only the origin of the LBA extension selects host mode, and each other origin
+// is refused (spec 17.6, S7).
 package main
 
 import (
@@ -18,6 +18,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/daemon"
+	"github.com/cleotev/browser_agent/internal/doctor"
 	"github.com/cleotev/browser_agent/internal/host"
 	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/paths"
@@ -33,6 +34,7 @@ const usage = "usage: lba <mode>\n" +
 	"  unregister  remove the native messaging file\n" +
 	"  version     print the version of this program\n" +
 	"  uninstall   remove LBA from this user account\n" +
+	"  doctor      check the install and print the fix for each fault\n" +
 	"  host        run the native host (Chrome starts it)\n"
 
 // lastLogWait limits the last stderr line of a mode. Chrome gives the host 2
@@ -46,9 +48,9 @@ func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 // mode for any other args. A first argument with the origin prefix selects host mode
 // only when it is the origin of the LBA extension. Each other origin gets one line on
 // stderr and the code 1, before the host makes a folder or opens a socket. Host mode
-// ignores the arguments after the first. The register, unregister, and version modes
-// take no other argument. The uninstall mode reads its own flags, and it prints its
-// own line for a usage error.
+// ignores the arguments after the first. The register, unregister, version, and
+// doctor modes take no other argument. The uninstall mode reads its own flags, and it
+// prints its own line for a usage error.
 func run(args []string, stderr io.Writer) int {
 	if len(args) > 0 {
 		mode := args[0]
@@ -80,6 +82,10 @@ func run(args []string, stderr io.Writer) int {
 			}
 		case "uninstall":
 			return uninstall.Main(args[1:], os.Stdin, os.Stdout, stderr)
+		case "doctor":
+			if len(args) == 1 {
+				return doctor.Run(os.Stdout)
+			}
 		}
 	}
 	fmt.Fprint(stderr, usage)
