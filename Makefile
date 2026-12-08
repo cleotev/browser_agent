@@ -405,7 +405,6 @@ acceptance-m4-lifecycle: gate-awake gate-run-tools
 # of the copy ext-next.
 GATE_VERSIONS ?= 0.5.0 0.5.1
 GATE_NEXT_VERSION ?= 0.6.0
-VERSION_VAR := github.com/cleotev/browser_agent/internal/version.Release
 
 # The gate archives of M5 (#481, plan AM2 and AM5): an lbatest build in the archive form of
 # S12, one for each version, in $(GATE_BIN)/release/v<version>/. Also lba-next, an lbatest
