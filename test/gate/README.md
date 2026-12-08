@@ -764,6 +764,9 @@ A row with `sandbox` (#493; plan AM14, AM16, and AM63; `test/README.md`, "One ro
 | File | What it does | Who uses it |
 |---|---|---|
 | `no-network.sb` | It ends a process at each network operation that is not on a Unix socket. It is the profile of row K6 of gate step INV of M5 (spec 17.6, **Investigation records**). | The rows `A14-sandbox` (#493) and `CC7-session` (#504), and row KS7 of gate step INV-G, which copies the file into the guest (#512). So the file keeps this path and names no path of a computer. |
+| `no-local-state.sb` | It denies `file-read*` of each path that ends in `/Local State`, so the read of `Local State` by `lba` gets "Operation not permitted", the error of a client app with no Full Disk Access (#465; spec 17.6, **State B9 (D29)**). The scratch Chrome runs with no profile and reads its own file. | The row `A18-no-access` (#497), and the row of case (d) of chain claim CC6 (#503). |
+
+`no-network.sb`:
 
 ```
 (version 1)
@@ -773,9 +776,18 @@ A row with `sandbox` (#493; plan AM14, AM16, and AM63; `test/README.md`, "One ro
 (allow network* (remote unix-socket))
 ```
 
+`no-local-state.sb` (#497):
+
+```
+(version 1)
+(allow default)
+(deny file-read* (regex #"/Local State$"))
+```
+
 - The daemons. For each client of the row, also at a `do: start`, the runner starts `/usr/bin/sandbox-exec -f <repo>/test/gate/sandbox/<value>.sb <bin>/lba mcp <flags>` (`startDaemon` in `gaterun/mcp.go`). `sandbox-exec` replaces itself with the program, so the pid of the child is the pid of the `lba mcp`, and the process list shows no `sandbox-exec`.
 - The host. At the setup of the home, after `lba register`, the runner writes `<root>/sandbox-host` with mode 0755: the line `#!/bin/sh`, and then `exec '/usr/bin/sandbox-exec' '-f' '<profile>' '<bin>/lba' "$@"`. Then it writes the registration file again with `install.Register`, with the path of the wrapper as `path`. Chrome starts the wrapper with the origin as its one argument, and `lba` gets it. So each host of the home runs under the profile, also the host of the pairing and of the seed. After the two `exec` steps the host is the `lba` of `--bin`, so the `ui` step `host_term` still finds it.
 - What has no profile. The ready loop, the pairing, and the seed of the runner start the plain `<bin>/lba mcp`, because `browser_launch` of the pairing runs a Chrome process. A `cmd` step has no profile: a control such as the one of `A14-sandbox` names `sandbox-exec` itself.
+- `browser_launch`. A Chrome that a daemon under a profile starts gets the profile too. So with `no-network` the validation refuses a `browser_launch` call. With `no-local-state` it allows the call (#497): on a home with no pairing record, a call with no `profile` reads `Local State` before it starts Chrome, and the refused read ends it with the `launch_failed` of S20 (spec 17.6), so no Chrome starts. A call with a `profile`, or on a home whose record names a profile, goes on to the start of Chrome, and that Chrome would run under the profile (`chooseTarget` and `wantedTarget`, `internal/daemon/tool_launch.go`).
 - The end. `scratch stop --pass` removes the root of the home, and the wrapper with it.
 - A profile file that is absent is a table error (`test/README.md`, "The table"). The field has no test of its own (spec 10.1, rule 4): the row `A14-sandbox` is its check.
 

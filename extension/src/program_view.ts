@@ -31,6 +31,7 @@ export const FAULT_ANCHORS = {
   h3: "the-lba-program-stopped",
   v1: "the-lba-program-is-older-than-this-extension",
   v2: "this-extension-is-older-than-the-lba-program",
+  b9: "macos-does-not-let-lba-read-the-profile-list",
 } as const;
 
 const TITLE = "LBA program";
@@ -103,7 +104,7 @@ export function selectVersion(clients: Clients, live: string[], extension: strin
 
 // The link opens the fault guide in a new tab at the part of the fault. A click of the
 // person opens it, and the extension itself sends no request.
-function guideLink(doc: Document, kind: keyof typeof FAULT_ANCHORS): HTMLElement {
+export function guideLink(doc: Document, kind: keyof typeof FAULT_ANCHORS): HTMLElement {
   const link = textElement(doc, "a", "Open the fault guide");
   link.setAttribute("href", `${FAULT_GUIDE_URL}#${FAULT_ANCHORS[kind]}`);
   link.setAttribute("target", "_blank");

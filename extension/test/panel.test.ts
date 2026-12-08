@@ -1493,6 +1493,7 @@ test("FAULT_GUIDE_URL is the fixed address of the fault guide on main, and FAULT
     h3: "the-lba-program-stopped",
     v1: "the-lba-program-is-older-than-this-extension",
     v2: "this-extension-is-older-than-the-lba-program",
+    b9: "macos-does-not-let-lba-read-the-profile-list",
   });
 });
 

@@ -114,6 +114,9 @@ export interface ClientRecord {
   paired: boolean;
   // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
   profiles?: Profile[];
+  // The key of the hello whose list is profiles: macOS refused the read of Local State
+  // (spec 17.6, S19; #497).
+  profiles_error?: "no_access";
   // The protocol and the release of the last daemon hello (spec 17.6, S5; #485). The panel shows
   // V1 or V2 for a protocol that is not PROTOCOL_VERSION.
   protocol_version?: number;
@@ -135,7 +138,15 @@ export interface HostError {
 
 export type HelloFields = Pick<
   EventHelloDaemon,
-  "client_name" | "client_path" | "label" | "profile_directory" | "paired" | "profiles" | "protocol_version" | "lba_version"
+  | "client_name"
+  | "client_path"
+  | "label"
+  | "profile_directory"
+  | "paired"
+  | "profiles"
+  | "profiles_error"
+  | "protocol_version"
+  | "lba_version"
 >;
 
 // Client, then window id, then group id.
@@ -585,14 +596,18 @@ function profilesOf(value: unknown): Profile[] | undefined {
 }
 
 // A list in the hello replaces the stored one, also an empty list, and a hello with
-// no list keeps it, as with the label. The two versions are the ones that handleHello read
-// for the version check, and each hello replaces both, so a hello with no release shows
-// "unknown" and never a stale one (E9).
+// no list keeps it, as with the label. The key profiles_error goes with the list of its
+// hello (spec 17.6, S19): a hello with a list sets or clears it, and a hello with no list
+// keeps both. The frame is not checked here, so another value is no key. The two versions
+// are the ones that handleHello read for the version check, and each hello replaces both,
+// so a hello with no release shows "unknown" and never a stale one (E9).
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
     const previous = clients[client] ?? null;
-    const profiles = profilesOf(hello.profiles) ?? previous?.profiles;
+    const listed = profilesOf(hello.profiles);
+    const profiles = listed ?? previous?.profiles;
+    const profiles_error = listed === undefined ? previous?.profiles_error : hello.profiles_error;
     const record: ClientRecord = {
       client_name: hello.client_name,
       client_path: hello.client_path,
@@ -603,6 +618,7 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
       ...(profiles === undefined ? {} : { profiles }),
+      ...(profiles_error === "no_access" ? { profiles_error } : {}),
       protocol_version: hello.protocol_version,
       lba_version: hello.lba_version,
     };
