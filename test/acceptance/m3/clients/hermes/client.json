@@ -1,5 +1,5 @@
 {
-  "argv": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "chat", "-Q", "-q", "$prompt", "-t", "lba",
+  "argv": ["~/lba-m3-spike/venv/bin/hermes", "chat", "-Q", "-q", "$prompt", "-t", "lba",
            "--format", "stream-json"],
   "env": {"HERMES_HOME": "$home"},
   "pass_env": ["HERMES_DUMP_REQUESTS"],
@@ -25,9 +25,9 @@
       "refusal": [{"from": "client", "match": "\"error\": \"HTTP ([0-9]{3}): "}]
     }
   },
-  "version": ["/Users/cleo/lba-m3-spike/venv/bin/python", "-I", "$run/hermes-build-id.py",
-              "/Users/cleo/hermes/src/hermes-agent", "ae2a81ccc00e9b7c06301523e5bb09608397149c"],
-  "stop": ["/Users/cleo/lba-m3-spike/venv/bin/hermes", "gateway", "stop", "-y"],
+  "version": ["~/lba-m3-spike/venv/bin/python", "-I", "$run/hermes-build-id.py",
+              "~/hermes/src/hermes-agent", "ae2a81ccc00e9b7c06301523e5bb09608397149c"],
+  "stop": ["~/lba-m3-spike/venv/bin/hermes", "gateway", "stop", "-y"],
   "served": {
     "omlx": [{"from": "endpoint", "match": "Chat completion: model=([^,]+),"}],
     "hosted": [{"from": "home", "file": "logs/agent.log", "match": "API call #[0-9]+: .* id=(gen-[A-Za-z0-9_-]+)",

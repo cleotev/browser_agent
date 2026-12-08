@@ -247,7 +247,9 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 	seen := map[string]*fileOut{}
 	for _, b := range blocks {
 		for _, s := range b.Argv {
-			word, err := expand(s, ref)
+			// A word of argv, version, or stop that starts with ~/ is below the home
+			// of the runner, as log and keep are, so no template holds a home path.
+			word, err := expand(homePath(s), ref)
 			if err != nil {
 				return nil, tplErr(err)
 			}
@@ -311,14 +313,14 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 		}
 	}
 	for _, s := range tpl.Version {
-		word, err := expand(s, ref)
+		word, err := expand(homePath(s), ref)
 		if err != nil {
 			return nil, tplErr(err)
 		}
 		l.version = append(l.version, word)
 	}
 	for _, s := range tpl.Stop {
-		word, err := expand(s, ref)
+		word, err := expand(homePath(s), ref)
 		if err != nil {
 			return nil, tplErr(err)
 		}
