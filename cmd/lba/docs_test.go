@@ -2,13 +2,17 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cleotev/browser_agent/internal/doctor"
 )
 
 // securityDoc is the threat model. It is a list of claims, each with the test or the
@@ -199,4 +203,198 @@ func TestSecurityCitesRealTestsAndRows(t *testing.T) {
 			}
 		}
 	})
+}
+
+// userDocs are the user documents whose commands TestUserDocsNameRealModes reads (#505,
+// #506).
+var userDocs = []string{"README.md", "docs/user/FAULTS.md", "docs/user/UNINSTALL.md"}
+
+var (
+	// fenceLine opens or closes a fenced code block, with the info string after the marks.
+	fenceLine = regexp.MustCompile("^\\s*(```|~~~)(.*)$")
+	// lbaCommand is a command of the program: lba, or a path that ends in /lba, also in
+	// quotation marks as "$(go env GOPATH)/bin/lba", then a space and the next word. A
+	// word of a stderr line such as "lba mcp: ..." ends at its colon.
+	lbaCommand = regexp.MustCompile(`^(?:lba|\S*/lba|"[^"]*/lba") ([^\s:]+)`)
+)
+
+// docCommand is the word after the program name of one lba command of a document, with
+// the number of its line.
+type docCommand struct {
+	word string
+	line int
+}
+
+// docCommands returns each lba command of doc: each code span, and each line of a fenced
+// code block, that starts with lba or with a path that ends in /lba. A block with the
+// info string text holds the output of a command, as the line "lba 0.5.0" that lba
+// version prints, so its lines are no commands.
+func docCommands(doc string) []docCommand {
+	var cmds []docCommand
+	fence, output := false, false
+	for n, line := range strings.Split(doc, "\n") {
+		if m := fenceLine.FindStringSubmatch(line); m != nil {
+			fence = !fence
+			output = fence && strings.TrimSpace(m[2]) == "text"
+			continue
+		}
+		var texts []string
+		if fence && !output {
+			texts = []string{strings.TrimSpace(line)}
+		} else if !fence {
+			for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
+				texts = append(texts, m[1])
+			}
+		}
+		for _, text := range texts {
+			if m := lbaCommand.FindStringSubmatch(text); m != nil {
+				cmds = append(cmds, docCommand{m[1], n + 1})
+			}
+		}
+	}
+	return cmds
+}
+
+// A user document that names an lba command that is no mode sends a stranger to the usage
+// text. The modes come from the help text (usageModes), so a new or renamed mode needs no
+// change here.
+func TestUserDocsNameRealModes(t *testing.T) {
+	modes := usageModes()
+	for _, doc := range userDocs {
+		cmds := docCommands(readRepoFile(t, doc))
+		t.Logf("%s names %d lba commands", doc, len(cmds))
+		// A pattern that no longer matches the document would pass each command unread.
+		if len(cmds) == 0 {
+			t.Errorf("%s: no lba command found", doc)
+		}
+		for _, c := range cmds {
+			if !slices.Contains(modes, c.word) {
+				t.Errorf("%s:%d: lba %s is no mode of lba", doc, c.line, c.word)
+			}
+		}
+	}
+
+	t.Run("docCommands reads the code spans and the lines of a fence", func(t *testing.T) {
+		doc := "Run `lba regster`.\n\n```sh\n~/.local/bin/lba statuss\n\"$(go env GOPATH)/bin/lba\" registr\n```\n\n" +
+			"`lba mcp: a line` and `lba.host.json`.\n\n```text\nlba 0.5.0\n```\n"
+		want := []docCommand{{"regster", 1}, {"statuss", 4}, {"registr", 5}, {"mcp", 8}}
+		if got := docCommands(doc); !slices.Equal(got, want) {
+			t.Errorf("docCommands = %v, want %v", got, want)
+		}
+	})
+}
+
+// supportDoc is the support list of the release (#505).
+const supportDoc = "docs/user/SUPPORT.md"
+
+// docVersion is a version in a document: digits and dots, with a digit at each end, so
+// the dot that ends a sentence is no part of it.
+const docVersion = `([0-9](?:[0-9.]*[0-9])?)`
+
+// versionPlace is a place of a document that names the version of its release, with the
+// groups that hold the version. Each place must be in the document, so a pattern that no
+// longer matches fails and does not pass unread.
+type versionPlace struct {
+	name    string
+	pattern *regexp.Regexp
+}
+
+var (
+	goDirective = regexp.MustCompile(`(?m)^go (\S+)$`)
+	// programVersion is the program and its version, as "This list is for LBA 0.5.0." and
+	// the line "lba 0.5.0" that lba version prints.
+	programVersion = versionPlace{"the program and its version", regexp.MustCompile(`(?i)\blba ` + docVersion)}
+	// readmePlaces are the places of the README. The zip name and the release address
+	// leave out the zip address, so one wrong version gives one problem. The command of
+	// one given release has v<version>, with no digit, so no pattern reads it.
+	readmePlaces = []versionPlace{
+		{"the go install command", regexp.MustCompile(`cmd/lba@v` + docVersion)},
+		{"the zip address", regexp.MustCompile(`releases/download/v([^/\s]+)/lba-extension-([^/\s]*?)\.zip`)},
+		{"the zip name", regexp.MustCompile(`(?m)(?:^|[^/])lba-extension-([^/\s]*?)\.zip`)},
+		{"the release address", regexp.MustCompile(`(?m)releases/download/v` + docVersion + `$`)},
+		{"the program archive", regexp.MustCompile(`lba-` + docVersion + `-darwin-arm64`)},
+		programVersion,
+	}
+)
+
+// fixedValues returns the value of each line "<label> `<value>`" of text, the form of the
+// line Extension ID: of docs/DEV_SETUP.md.
+func fixedValues(text, label string) []string {
+	var values []string
+	for _, m := range regexp.MustCompile("(?m)^"+regexp.QuoteMeta(label)+" `([^`]*)`$").FindAllStringSubmatch(text, -1) {
+		values = append(values, m[1])
+	}
+	return values
+}
+
+// versionProblems returns one line for each place of text that is not there, and one for
+// each version of a place that is not version.
+func versionProblems(text, version string, places []versionPlace) []string {
+	var problems []string
+	for _, p := range places {
+		matches := p.pattern.FindAllStringSubmatch(text, -1)
+		if len(matches) == 0 {
+			problems = append(problems, fmt.Sprintf("%s is not there: no match of %s", p.name, p.pattern))
+		}
+		for _, m := range matches {
+			for _, got := range m[1:] {
+				if got != version {
+					problems = append(problems, fmt.Sprintf("%s %q has %s, want %s, the text of VERSION",
+						p.name, strings.TrimSpace(m[0]), got, version))
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// The support list states the versions of the build, and the README states the version
+// of its release in each command and address that names one (#505). The extension test
+// "SUPPORT.md records the minimum Chrome version of the manifest" reads the line
+// Minimum Chrome version:.
+func TestSupportListMatchesTheBuild(t *testing.T) {
+	version := repoVersion(t)
+	support := readRepoFile(t, supportDoc)
+	goLine := goDirective.FindStringSubmatch(readRepoFile(t, "go.mod"))
+	if goLine == nil {
+		t.Fatal("go.mod has no go line")
+	}
+	for _, c := range []struct{ label, want, source string }{
+		{"Go version for a build:", goLine[1], "the go line of go.mod"},
+		{"Minimum macOS version:", strconv.Itoa(doctor.MinMacOS), "doctor.MinMacOS"},
+	} {
+		if got := fixedValues(support, c.label); !slices.Equal(got, []string{c.want}) {
+			t.Errorf("%s: the lines %s have %q, want one with %s, %s", supportDoc, c.label, got, c.want, c.source)
+		}
+	}
+	for _, p := range versionProblems(support, version, []versionPlace{programVersion}) {
+		t.Errorf("%s: %s", supportDoc, p)
+	}
+
+	readme := readRepoFile(t, "README.md")
+	for _, p := range versionProblems(readme, version, readmePlaces) {
+		t.Errorf("README.md: %s", p)
+	}
+	// The name of the zip holds the version, so the address under releases/latest gives
+	// a 404 after the next release.
+	if strings.Contains(readme, "releases/latest/download/lba-extension") {
+		t.Error("README.md: an address of the zip has releases/latest/download, want releases/download/v<VERSION>")
+	}
+
+	other := version + ".1"
+	for _, c := range []struct{ name, form string }{
+		{"another version in the tag segment fails", "download/v%s/lba-extension"},
+		{"another version in the zip name fails", "lba-extension-%s.zip"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			from, to := fmt.Sprintf(c.form, version), fmt.Sprintf(c.form, other)
+			if !strings.Contains(readme, from) {
+				t.Fatalf("README.md has no %s to change", from)
+			}
+			problems := versionProblems(strings.Replace(readme, from, to, 1), version, readmePlaces)
+			if !slices.ContainsFunc(problems, func(p string) bool { return strings.Contains(p, other) }) {
+				t.Errorf("the problems are %q, want one with %s", problems, other)
+			}
+		})
+	}
 }

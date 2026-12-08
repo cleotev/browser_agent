@@ -3,11 +3,14 @@
 // The guide names each control by its text, and a control text goes stale when a later
 // issue changes the text in the extension. So a test reads the guide and the source in
 // place, as the source scan of pages.test.ts does (#508).
+// The link "Open the fault guide" opens docs/user/FAULTS.md at an anchor that GitHub makes
+// from the text of a heading, so a changed heading breaks the link with no sign (#506).
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { FAULT_ANCHORS } from "../dist/program_view.js";
 import { STORAGE_KEYS } from "../dist/store.js";
 import { EXT_DIR, REPO_DIR } from "./support.ts";
 
@@ -65,4 +68,47 @@ test("GUIDE.md names the controls by their texts", () => {
     if (!texts.some((text) => text.includes(quoted))) faults.push(`no file of extension/src has the string ${quoted}`);
   }
   assert.deepEqual(faults, []);
+});
+
+// The six anchors of the fault guide that the panel links: the states H1, H2, H3, V1, V2,
+// and B9 (#486, #485, #497). Each is the GitHub anchor of the reason text of its state.
+// They are fixed addresses: an installed panel opens the guide on main, so a heading renamed
+// together with FAULT_ANCHORS must still fail here (#506, step 3).
+const PANEL_ANCHORS = [
+  "chrome-cannot-find-the-lba-program",
+  "the-lba-program-does-not-accept-this-extension",
+  "the-lba-program-stopped",
+  "the-lba-program-is-older-than-this-extension",
+  "this-extension-is-older-than-the-lba-program",
+  "macos-does-not-let-lba-read-the-profile-list",
+];
+
+// The anchor of each heading of a Markdown text, as GitHub makes it: the text in lower case,
+// with each character that is no letter, digit, space, hyphen, or underscore removed, and
+// each space as a hyphen. A repeated anchor gets -1, -2, and so on. A line in a fenced code
+// block is no heading.
+function githubAnchors(markdown: string): string[] {
+  const anchors: string[] = [];
+  const seen = new Map<string, number>();
+  let fence = false;
+  for (const line of markdown.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    const heading = fence ? null : /^#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(line);
+    if (heading === null) continue;
+    const base = heading[1].toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "").replace(/ /g, "-");
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    anchors.push(count === 0 ? base : `${base}-${count}`);
+  }
+  return anchors;
+}
+
+test("each fault guide link of the panel opens a heading of FAULTS.md", () => {
+  assert.deepEqual(Object.values(FAULT_ANCHORS).sort(), [...PANEL_ANCHORS].sort());
+  const guide = readFileSync(join(REPO_DIR, "docs", "user", "FAULTS.md"), "utf8");
+  const anchors = new Set(githubAnchors(guide));
+  const missing = Object.entries(FAULT_ANCHORS)
+    .filter(([, anchor]) => !anchors.has(anchor))
+    .map(([state, anchor]) => `${state}: #${anchor}`);
+  assert.deepEqual(missing, [], "docs/user/FAULTS.md has no heading with the anchor of these panel states");
 });

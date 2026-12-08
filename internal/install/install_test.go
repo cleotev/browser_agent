@@ -18,7 +18,10 @@ import (
 
 const exePath = "/opt/lba/bin/lba"
 
-var devSetupLine = regexp.MustCompile("^Extension ID: `([a-p]{32})`$")
+// idForm is the form of an extension ID: 32 letters a to p.
+const idForm = `[a-p]{32}`
+
+var devSetupLine = regexp.MustCompile("^Extension ID: `(" + idForm + ")`$")
 
 // documentedID returns the ID from the single "Extension ID:" line of DEV_SETUP.
 // extension/test/manifest.test.ts has the same parser.
@@ -426,4 +429,45 @@ func TestExtensionIDMatchesDevSetup(t *testing.T) {
 	if got != ExtensionID {
 		t.Fatalf("DEV_SETUP has %q, want %q", got, ExtensionID)
 	}
+}
+
+// idText is a text in the form of an extension ID.
+var idText = regexp.MustCompile(`\b` + idForm + `\b`)
+
+// idProblems returns one line for each text in the form of an extension ID that is not
+// ExtensionID, or one line when text has none.
+func idProblems(text string) []string {
+	ids := idText.FindAllString(text, -1)
+	if len(ids) == 0 {
+		return []string{"no text of 32 letters a to p, the form of an extension ID"}
+	}
+	var problems []string
+	for _, id := range ids {
+		if id != ExtensionID {
+			problems = append(problems, fmt.Sprintf("%s is not ExtensionID %s", id, ExtensionID))
+		}
+	}
+	return problems
+}
+
+// The person compares the ID on the card of the extension with the ID of the README, so
+// that ID is the one of allowed_origins (#505).
+func TestReadmeNamesTheExtensionID(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range idProblems(string(data)) {
+		t.Errorf("README.md: %s", p)
+	}
+
+	t.Run("another ID fails", func(t *testing.T) {
+		other := strings.Repeat("a", 32)
+		if got := idProblems("Compare the ID with `" + other + "`."); len(got) != 1 || !strings.Contains(got[0], other) {
+			t.Errorf("the problems are %q, want one with %s", got, other)
+		}
+		if got := idProblems("No ID."); len(got) != 1 {
+			t.Errorf("the problems of a text with no ID are %q, want one", got)
+		}
+	})
 }
