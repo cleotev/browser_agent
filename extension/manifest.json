@@ -9,6 +9,7 @@
   "action": {},
   "side_panel": { "default_path": "panel.html" },
   "permissions": ["debugger", "nativeMessaging", "tabs", "tabGroups", "sidePanel", "storage", "alarms", "webNavigation", "contextMenus", "notifications", "declarativeNetRequest", "downloads", "clipboardRead", "offscreen"],
+  "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'" },
   "commands": {
     "stop-agent": {
       "suggested_key": { "default": "Alt+Shift+S", "mac": "MacCtrl+Shift+S" },

@@ -47,7 +47,7 @@ A run leaves these files in `$LBA_GATE_OUT`:
 
 `run.sh` makes `ext-inv22` from the built extension and changes only the copy, as `tap_install` of G3 does. `extension/` has none of this:
 
-- `manifest.json` gets the permissions `downloads`, `notifications`, and `declarativeNetRequest` where they are absent, and `host_permissions` with the one host `http://127.0.0.1/*`, the page server. `localhost` stays out, so the block rules of J5 have no host permission for the host that they block.
+- `manifest.json` gets the permissions `downloads`, `notifications`, and `declarativeNetRequest` where they are absent, and `host_permissions` with the one host `http://127.0.0.1/*`, the page server. `localhost` stays out, so the block rules of J5 have no host permission for the host that they block. The copy has no key `content_security_policy` (#493): the boot file reports through `fetch`.
 - `dist/inv22_boot.js` is `inv22_boot.js` of this folder, with the port of the server in its line `const BASE = "..."`.
 - `dist/gate_tap.js` is the gate tap (`test/gate/tap/gate_tap.js`, #242), with the port of the server in its line `const TAP = "..."`, so the server log gets its `stored`, `created`, `notify_create`, and `notify_ids` lines (`test/gate/README.md`, "The kinds of #242").
 - `dist/inv22_rows.js` holds the start fences of this file, in the order of the rows.
