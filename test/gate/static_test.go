@@ -407,8 +407,12 @@ var readBuildLine = sync.OnceValues(func() (buildLine, error) {
 	}
 	var lines [][]string
 	for line := range strings.Lines(string(out)) {
-		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "go" && fields[1] == "build" {
-			lines = append(lines, fields)
+		if strings.HasPrefix(line, "go build ") {
+			words, err := shellWords(line)
+			if err != nil {
+				return buildLine{}, err
+			}
+			lines = append(lines, words)
 		}
 	}
 	if len(lines) != 1 {
@@ -416,6 +420,17 @@ var readBuildLine = sync.OnceValues(func() (buildLine, error) {
 	}
 	return buildLine{root, lines[0]}, nil
 })
+
+// shellWords gives the words of a go build line as the shell reads them, so the quoted
+// -ldflags value of the version stamp (#484) is one argument. The shell only sets its
+// arguments: the line that make prints has no command in it.
+func shellWords(line string) ([]string, error) {
+	out, err := exec.Command("sh", "-c", "set -- "+strings.TrimSpace(line)+`; printf '%s\0' "$@"`).Output()
+	if err != nil {
+		return nil, fmt.Errorf("sh reads %q: %w", line, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), nil
+}
 
 // releaseBuild returns the root and the words of the go build line.
 func releaseBuild(t *testing.T) (string, []string) {
