@@ -128,9 +128,10 @@ func scanSockets(text string) socketFinds {
 
 // TestSocketsAreUnixOnly: each dial and each listen of the product code, each .go file
 // under cmd/ and internal/ that is no test file, is on the network "unix". On
-// 2026-12-07 the walk finds one dial, in internal/host/conn.go, and one listen, in
-// internal/daemon/socket.go. A walk that finds no dial or no listen read a wrong folder,
-// and it must not pass.
+// 2026-12-08 the walk finds two dials, in internal/host/conn.go and in
+// internal/uninstall/uninstall.go (the live daemon check of lba uninstall, #488), and
+// one listen, in internal/daemon/socket.go. A walk that finds no dial or no listen read
+// a wrong folder, and it must not pass.
 func TestSocketsAreUnixOnly(t *testing.T) {
 	dials, listens := 0, 0
 	for _, top := range []string{"cmd", "internal"} {
