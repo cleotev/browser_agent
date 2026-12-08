@@ -19,7 +19,7 @@ test("PRIVACY.md names each storage key", () => {
 
 // The controls that docs/user/GUIDE.md names: the choices of the site prompt, the buttons of
 // the other prompts, of the blocks "Sites", "Categories", and "Page scripts", of the alerts,
-// of the stop area, and of the block "This browser".
+// of the stop area, of the block "This browser", and of the block "LBA program" with its link.
 const CONTROLS = [
   "Allow once",
   "Allow for this session",
@@ -37,8 +37,11 @@ const CONTROLS = [
   "Pick a profile",
   "Change",
   "Save",
+  "Cancel",
   "Turn on",
   "Turn off",
+  "Try again",
+  "Open the fault guide",
 ];
 
 // The text of each .ts file below src, with each line cut at its first //: a comment that

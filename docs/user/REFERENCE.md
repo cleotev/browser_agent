@@ -6,7 +6,7 @@ In this reference, "the agent" is the MCP client and its model, "a call" is one 
 
 ## Commands
 
-LBA is one program, `lba`, with five modes. The first word after `lba` is the mode. With no word, with a word that is no mode, or with one more word after `register`, `unregister`, or `version`, `lba` prints this text to stderr and exits with the code 2:
+LBA is one program, `lba`, with seven modes. The first word after `lba` is the mode. With no word, with a word that is no mode, or with one more word after `register`, `unregister`, `version`, or `doctor`, `lba` prints this text to stderr and exits with the code 2:
 
 ```
 usage: lba <mode>
@@ -14,8 +14,12 @@ usage: lba <mode>
   register    write the native messaging file of Google Chrome
   unregister  remove the native messaging file
   version     print the version of this program
+  uninstall   remove LBA from this user account
+  doctor      check the install and print the fix for each fault
   host        run the native host (Chrome starts it)
 ```
+
+`lba mcp` and `lba uninstall` read their own flags, and each prints its own line for a wrong flag.
 
 ### `lba mcp`
 
@@ -52,9 +56,101 @@ go <version>
 
 The first line is the release version. The second line is the commit of the build, or `none` for a build with no commit. The third line is the protocol version, which the program and the extension must share. The fourth line is the version of the Go toolchain of the build.
 
+### `lba doctor`
+
+It checks each part of the LBA install of your user account and prints one line for each finding, with the fix for each fault. It only reads: it makes no folder, writes no file, opens no socket, and starts no process. It takes no flag and no other word. Run it in Terminal when something does not work.
+
+Each line has one of three kinds, then the name of the check:
+
+```
+ok <check>: <text>
+note <check>: <text>
+fault <check>: <text>
+  fix: <text>
+```
+
+- `ok`: the check passed.
+- `note`: a fact that needs no step of you, such as a folder that the first client session makes.
+- `fault`: a fault. The next line starts with two spaces and `fix:`, and it says what you do.
+
+After a run with a fault, the last line is `The fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md`. A run with no fault does not print it.
+
+The checks, in the order of the output. Each check prints at least one line, also after a fault of an earlier check.
+
+| Check | What it checks | A fault when |
+|---|---|---|
+| `program` | The release version, the protocol version, and the path of this program. | Never. |
+| `platform` | macOS 26 or later, on a Mac with Apple silicon. | Another system, or an older macOS. |
+| `chrome` | Google Chrome in the Applications folder, version 125 or later. | No Chrome there, or an older Chrome. |
+| `registration` | The native messaging file: it exists, names a program that exists, names this program, and allows only the LBA extension. | Each of these that fails. |
+| `profiles` | The read of the profile list of Chrome, in the file `Local State`. | macOS refuses the read. |
+| `extension` | One line for each Chrome profile: the version of the LBA extension, or "not installed". A note when the extension and the program have two release versions. | No profile has the extension, or the folder of a loaded extension is gone. |
+| `state folder` | The state folder: a real folder of your user with the mode 0700. | Another mode or owner, or no real folder. |
+| `socket folder` | The socket folder, as the state folder. | As the state folder. |
+| `socket path` | The length of a socket path, at most 103 bytes. | A longer path: the home folder path is too long. |
+| `config folder` | The config folder, with a note for each warning of the config file, and a note when `LBA_HOME` is set. | A relative `LBA_HOME`, or no home folder. |
+| `secrets file` | The secrets file passes the checks of `type_secret`, if it is there. | The file or its folder lets other users read it, or `secrets_file` is not an absolute path. |
+| `user policy` | Your policy file: `no file`, or its path and its count of rules, with a note of the left-out lines. | The file or its folder lets other users write it, or the file is over a limit. |
+| `organization policy` | The policy file of an organization, as your file. | As your file, with the checks of an organization file. |
+
+A check whose path LBA cannot find, because your user account has no home folder, is a fault too.
+
+- Exit codes: 0 when no line starts with `fault`, also with notes. 1 with one fault or more. 2 for a word after `doctor`, with the usage text above.
+
+### `lba uninstall`
+
+It removes LBA from your user account: each file of LBA that is not your data. It does not remove the program file, the extension, the entry of LBA in an MCP client, your config folder, or the policy file of an organization.
+
+```
+lba uninstall [--remove-logs | --keep-logs] [--force]
+```
+
+| Flag | Meaning |
+|---|---|
+| `--remove-logs` | Remove the audit log, the old audit log, and the recordings, with no question. |
+| `--keep-logs` | Keep them, with no question. |
+| `--force` | Go on while MCP client sessions use LBA. |
+
+`--remove-logs` and `--keep-logs` do not go together.
+
+When LBA is installed, it first looks for running MCP client sessions: a socket of the socket folder that takes a connection, or that the command cannot test, counts as one. With one or more and no `--force`, it prints to stderr `lba uninstall: <n> MCP client sessions use LBA now.` and ``Close each MCP client that uses LBA, then run `lba uninstall` again.``, removes nothing, and exits with the code 1. With `--force` the second line is `--force: the command continues.`
+
+Then it removes, in this order:
+
+1. The native messaging file, so that Chrome starts no new native host. When this step fails, the command stops and removes nothing more.
+2. The audit log `audit.jsonl`, the old audit log `audit.jsonl.1`, and the folder `recordings/`, by the flag. With no flag, on a terminal, it asks `Remove the audit log and the recordings? [y/N] `, and only `y`, `Y`, `yes`, or `Yes` removes them. With no flag and no terminal, they stay. With no log, it asks nothing.
+3. The socket folder.
+4. `pairing.json` and `pairing.lock`, the record of your profile picks.
+5. The state folder, only when it is empty.
+
+It also removes the temporary files that a stopped `lba register` or a stopped `lba uninstall` can leave.
+
+It prints one line to stdout for each thing:
+
+- `removed <path>`
+- `kept <path>`, for each log that stays.
+- `kept <state folder>: it is not empty`
+
+Then it prints the parts that stay, with the address of the uninstall guide:
+
+```
+These parts stay. The uninstall guide has the step for each (https://github.com/cleotev/browser_agent/blob/main/docs/user/UNINSTALL.md):
+  the LBA extension and its stored answers, in each Chrome profile
+  the entry of LBA in each MCP client. A client with an entry starts LBA again.
+  the program file: <path of this program>
+  the config folder: <config folder> (config, policy.md, accounts.md)
+  the organization policy file: <path>
+```
+
+When LBA is not installed, it prints `LBA is not installed for this user.`, and when a log is left, ``The audit log and the recordings stay in <state folder>. `lba uninstall --remove-logs` removes them.`` A run with `--remove-logs` then removes the logs, and the state folder when it is empty.
+
+Each fault is one line on stderr that starts with `lba uninstall: `. A fault before step 1 or in it, such as a socket folder that the command cannot read, stops the run with nothing removed. A fault after step 1 does not stop the run: the next steps still run.
+
+- Exit codes: 0 for a run with no fault, also when LBA is not installed. 1 for running sessions with no `--force`, or for a fault. 2 for a wrong flag, a word after the flags, or the two log flags together, with one line on stderr, such as `lba uninstall: --remove-logs and --keep-logs do not go together`. `lba uninstall -h` prints `lba uninstall: usage: lba uninstall [--remove-logs | --keep-logs] [--force]` and exits with the code 2.
+
 ### `lba host`
 
-It runs the native host, which carries the messages between Chrome and each running `lba mcp`. Chrome starts it, and you never run it. Chrome starts it with the address of the extension as the first word, and that word also selects this mode.
+It runs the native host, which carries the messages between Chrome and each running `lba mcp`. Chrome starts it, and you never run it. Chrome starts it with the address of the extension that asked for it as the first word, and that word also selects this mode. Only the address of the LBA extension does: with the address of another extension, `lba` prints `lba host: this origin is not the LBA extension` to stderr and exits with the code 1, before it makes a folder or opens a socket.
 
 - Exit codes: 0 when stdin ends in a clean way. 1 with one line on stderr for each other end.
 
@@ -484,9 +580,11 @@ The variable must be in the environment that the MCP client gives to `lba mcp`.
 | `~/Library/Application Support/lba/pairing.lock` | The lock file of `pairing.json`. |
 | `~/Library/Application Support/lba/recordings/` | The GIF files of `record_gif`. Each file is `<UTC time>-tab<id>.gif`, with the mode 0600. LBA removes none of them. |
 | `~/Library/Application Support/lba/sock/<pid>.sock` | The socket of one running `lba mcp`, with the mode 0600. |
-| `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` | The native messaging file. `lba register` writes it, and `lba unregister` removes it. |
+| `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` | The native messaging file. `lba register` writes it, and `lba unregister` and `lba uninstall` remove it. |
 
-[PRIVACY.md](PRIVACY.md) says what each file holds.
+`lba uninstall` removes each path of this table but the config folder, its files, and the policy file of an organization. It removes the audit logs and the recordings only by its flag or by your answer, and the state folder only when it is empty.
+
+[PRIVACY.md](PRIVACY.md) says what each file holds, and which files of Chrome LBA reads.
 
 ## The result of a call
 
@@ -542,7 +640,7 @@ The `result` block:
 | `protocol_version` | The protocol version of the LBA program: 5 in this release. |
 | `extension_version` | The version of the extension. |
 | `lba_version` | The release version of the LBA program: `0.5.0` in this release. |
-| `host_version` | The version of the native host. It is `null` in this build. |
+| `host_version` | The release version that the native host of this browser sent when it connected, or `null` when the host sent none. |
 | `group` | The agent tab groups of the client: a list with one entry for each window, each with the `id` of the group and its `tab_ids`. |
 | `permissions` | Always `"site permissions"`: the site permission of the extension decides each call that reads or changes a page. |
 | `user_policy` | The status of your policy file: `none` (no file), `ok`, `unsafe` (a wrong owner or mode, or a file that LBA cannot read), or `too_large` (over a limit). |
@@ -594,9 +692,15 @@ What you do: start Google Chrome in a profile that has the LBA extension. If Chr
 
 ### `launch_failed`
 
-`browser_launch` could not start Chrome or could not finish its work. It has three texts.
+`browser_launch` could not start Chrome or could not finish its work. It has four texts.
 
-When no profile is named and LBA cannot read the profile list of Chrome:
+When no profile is named and macOS refuses the read of the profile list of Chrome, for example because the app that starts the MCP client has no Full Disk Access:
+
+- Message: `` macOS refused the read of the Chrome profile data ``
+- Fix: `` Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again. ``
+- Source: `builtin`
+
+When no profile is named and LBA cannot read the profile list of Chrome for another reason, or cannot tell from it which profile you used last:
 
 - Message: `` the Chrome profile data cannot be read ``
 - Fix: `` Set `profile` by hand. ``
@@ -614,14 +718,14 @@ When you confirmed the profile and LBA could not save the record:
 - Fix: `` Call the tool again. If it fails again, ask the user for help. ``
 - Source: `builtin`
 
-What you do: for the first text, name the profile folder yourself, with the config key `profile` or the flag `--profile`, or tell the agent the folder for the field `profile` of `browser_launch`. For the second text, check that Google Chrome is in the folder `/Applications`.
+What you do: for the first text, open System Settings, then Privacy & Security, then Full Disk Access, and turn it on for the app that starts your MCP client, such as Terminal. Quit that app, open it again, and start the MCP client again. `lba doctor` shows the same fault in its check `profiles`. For the second text, name the profile folder yourself, with the config key `profile` or the flag `--profile`, or tell the agent the folder for the field `profile` of `browser_launch`. For the third text, check that Google Chrome is in the folder `/Applications`.
 
 ### `extension_missing`
 
 `browser_launch` started Chrome, and no LBA extension connected from that profile.
 
 - Message: `` no extension connected from this profile ``
-- Fix: `` Load the extension in this profile, and run `lba register`. ``
+- Fix: `` Ask the user to install the LBA extension in this Chrome profile and to run `lba register`. ``
 - Source: `builtin`
 
 What you do: load the LBA extension in the Chrome profile that the agent started, and run `lba register`. Then let the agent call `browser_launch` again.
@@ -1293,23 +1397,35 @@ The same call failed 3 times, so LBA refuses it and does not run it. A success o
 
 ### `protocol_mismatch`
 
-The LBA program and the LBA extension, or the LBA program and the native host, have different protocol versions. Each call returns this code until both sides have the same version. It has two texts.
+The LBA program and the LBA extension, or the LBA program and the native host, have different protocol versions. Each call returns this code until both sides have the same version. The LBA program and the extension each give it, with the same texts. The message has one form:
 
-From the LBA program, when the native host or the extension reports another version. `<side>` is `host` or `extension`:
+- Message: `` version mismatch: the <side> <side release> (protocol <n>), the daemon <daemon release> (protocol <m>) ``
 
-- Message: `` protocol mismatch: the <side> has version <n>, the daemon has version <m> ``
-- Fix: `` Ask the user to rebuild the older side, then restart it. ``
+`<side>` is `extension` or `host`, `<side release>` is the release version of that side, and `<n>` is its protocol version. `<daemon release>` and `<m>` are the release version and the protocol version of the LBA program, which the message calls "the daemon". A release version that LBA does not know reads `unknown`. For example: `version mismatch: the extension 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)`.
+
+The fix names the side with the lower protocol version, the older side. It has four forms.
+
+When the extension is older than the LBA program:
+
+- Fix: `` Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome. ``
 - Source: `builtin`
 
-From the extension, when the LBA program reports another version. `<side>` is `the extension` when the LBA program has the higher version, and `lba` when the extension has it:
+When the LBA program is older than the extension:
 
-- Message: `` daemon protocol <n>, extension protocol <m> ``
-- Fix: `` Rebuild <side>, then restart the client. ``
+- Fix: `` Ask the user to run the LBA install command again, then to start the MCP client again. ``
 - Source: `builtin`
 
-In both messages, "daemon" is the LBA program.
+When the native host is older than the LBA program:
 
-What you do: the program `lba` and the LBA extension must come from the same release. `lba version` prints the protocol version of the program. Bring the older side to the release of the other side. After a change of the extension, reload it on the page `chrome://extensions`. After a change of the program, quit Chrome and start it again, so that Chrome starts the new native host. Then start a new client session.
+- Fix: `` Ask the user to quit Chrome and to start it again. ``
+- Source: `builtin`
+
+When the LBA program is older than the native host:
+
+- Fix: `` Ask the user to start the MCP client again. ``
+- Source: `builtin`
+
+What you do: the program `lba` and the LBA extension must come from the same release. `lba version` prints the release version and the protocol version of the program. For the first fix, put the extension folder of the new release in place of the old one, and press the reload control of LBA on the page `chrome://extensions`. The reload ends a Stop and each answer "for this session". For the second fix, install the program `lba` of the release of the extension, then start the MCP client again. For the third fix, quit Chrome and start it again, so that Chrome starts the native host of the new program. For the fourth fix, start the MCP client again. In the first two cases, the side panel shows the block "LBA program" with the two release versions ([GUIDE.md](GUIDE.md), "What you see while the agent works").
 
 ### `extension_asleep`
 

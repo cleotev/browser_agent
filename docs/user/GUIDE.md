@@ -23,12 +23,25 @@ LBA works only in its own tab group. It asks you before it uses a site, before a
 
 - The prompts and the alerts that wait for you.
 - The block "This browser", with the recorded profile of this browser.
-- One block for each client, with the rows "Client", "Path", "Browser", and "Tabs". "Path" is the path of the client program. With no client, the panel shows "No client is connected."
+- The block "LBA program", only when the extension cannot reach the LBA program, or when the program and the extension come from two releases that do not work together. See "The block LBA program" below.
+- One block for each client, with the rows "Client", "Path", "Browser", and "Tabs". "Path" is the path of the client program. With no client and no block "LBA program", the panel shows "No client is connected."
 - The blocks "Sites", "Categories", and "Page scripts".
 - The list of the calls. Each line has the time, the client, the tool, the site, and the status.
 - The stop area, with the button "Stop agent". It stays in view when the rest of the panel scrolls.
 
 You can close the side panel. A prompt then opens in a small extension window, and the badge shows `?`. The menu item and the shortcut of Stop also work with the panel closed.
+
+**The block LBA program.** The extension talks to the LBA program on this computer. When that fails, the block "LBA program" says why and what you do. It shows one of these states:
+
+| The block says | What you do |
+|---|---|
+| "Chrome cannot find the LBA program." | Install LBA. If LBA is installed, run `lba register` in Terminal. |
+| "The LBA program does not accept this extension." | The registration is from another version of LBA. Run `lba register` in Terminal. |
+| "The LBA program stopped." | Run `lba doctor` in Terminal. It finds the fault and gives the fix. |
+| "The LBA program is older than this extension." | Run the LBA install command again. Then start your MCP client again. |
+| "This extension is older than the LBA program." | Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the page `chrome://extensions`. The reload ends a Stop and each answer "for this session". |
+
+In the first three states, the block also shows the text of Chrome after "Chrome says:", and the line "LBA tries again every 30 seconds." Click "Try again" to try at once: while the try runs, the button reads "Trying…". The block goes away when a client connects. In the last two states, the rows "Extension" and "Program" show the release version of each, and each call of that client returns `protocol_mismatch`. A try cannot end such a state, so it has no button "Try again". Each state has the link "Open the fault guide", which opens the part of [FAULTS.md](FAULTS.md) for that state in a new tab.
 
 **The debugger bar.** While the agent works, Chrome shows its debugger bar below the toolbar. The bar says that Local Browser Agent started debugging this browser, and it has a button Cancel. LBA does not hide this bar.
 
@@ -339,9 +352,19 @@ The form says "This records a name. It does not start or stop the agent." The la
 
 A pick needs a running MCP client. With no client, the button is off, and the block shows "Start an MCP client, then pick again."
 
+The client reads the list of the profiles from the files of Chrome. When you click "Pick a profile" or "Change" and no client has a list, the form does not open, and the block shows "LBA could not read the profile list." with the button "Cancel". When macOS does not let LBA read the list, the block shows instead:
+
+1. "macOS does not let LBA read the profile list of Chrome."
+2. "Give Full Disk Access to the app that starts your MCP client, for example Terminal:"
+3. "System Settings > Privacy & Security > Full Disk Access"
+4. "Then quit that app, open it again, start the MCP client again, and pick again."
+
+It has the button "Cancel" and the link "Open the fault guide". In that case, a `browser_launch` with no profile returns `launch_failed` with the message "macOS refused the read of the Chrome profile data", and `lba doctor` shows a fault in its check `profiles`.
+
 ## More
 
 - [REFERENCE.md](REFERENCE.md): each command, each tool with its fields, each config key, and each error code with its message and its fix.
 - [FAULTS.md](FAULTS.md): what you do when something fails.
 - [LIMITS.md](LIMITS.md): what LBA does not do, and the known limits.
 - [PRIVACY.md](PRIVACY.md): what LBA keeps on this computer, and where.
+- [SECURITY.md](SECURITY.md): what LBA protects against a hostile page, program, or MCP client, and what stays a limit.
