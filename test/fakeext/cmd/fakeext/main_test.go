@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/test/fakeext"
 	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
@@ -282,7 +283,11 @@ func TestHostMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != hostTool || !strings.Contains(string(env.Args), `"chrome-extension://fakeext/"`) {
+		origin, err := json.Marshal(fakeext.DefaultOrigin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Tool != hostTool || !bytes.Contains(env.Args, origin) {
 			t.Errorf("message = %+v, args %s", env, env.Args)
 		}
 	})

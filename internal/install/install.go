@@ -33,6 +33,13 @@ const (
 	Origin = OriginPrefix + ExtensionID + "/"
 )
 
+// AllowedOrigin reports whether arg, the first argument of a host start, is the origin
+// of the LBA extension. Chrome gives the origin of the extension that asked for the
+// host, with the slash at its end, as its only argument (row K13 of
+// test/investigate/m5/records-m5.md, Chrome 158). So only that form passes, and the
+// form with no slash does not.
+func AllowedOrigin(arg string) bool { return arg == Origin }
+
 const description = "Local Browser Agent native host"
 
 // manifest is the registration file. Chrome requires all five fields.
