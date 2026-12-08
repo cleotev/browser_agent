@@ -68,18 +68,23 @@ type ChromeSpec struct {
 	Tap         bool   `json:"tap"`          // The row runs on the tap copy of the extension.
 	OwnHome     bool   `json:"own_home"`     // The row gets a new scratch home.
 	ProfileSeed bool   `json:"profile_seed"` // Default: true. A null keeps it.
+	Registered  bool   `json:"registered"`   // Default: true. false: the setup runs no lba register (AM14).
+	Link        bool   `json:"link"`         // Default: true. false: the start of the row waits for no host link.
+	Ext         string `json:"ext"`          // "plain" or "next". Default: "plain".
 }
 
 const (
 	defaultProfile = "Default"
 	panelOpen      = "open"
 	panelClosed    = "closed"
+	extPlain       = "plain"
+	extNext        = "next" // The copy ext-next, with the next protocol number (#481).
 )
 
 // UnmarshalJSON takes false or an object. A row with no chrome key has a Chrome with
 // the default values: decodeRow gives this method an empty value then.
 func (c *ChromeSpec) UnmarshalJSON(raw []byte) error {
-	*c = ChromeSpec{Profile: defaultProfile, Panel: panelClosed, ProfileSeed: true}
+	*c = ChromeSpec{Profile: defaultProfile, Panel: panelClosed, ProfileSeed: true, Registered: true, Link: true, Ext: extPlain}
 	text := strings.TrimSpace(string(raw))
 	switch {
 	case text == "":
@@ -102,13 +107,37 @@ func (c *ChromeSpec) UnmarshalJSON(raw []byte) error {
 // seeded reports whether scratch setup seeds the profile of the row.
 func (c ChromeSpec) seeded() bool { return c.ProfileSeed }
 
-// Client is one MCP client of a row: the name in initialize, and the flags of lba mcp.
-type Client struct {
-	Name  string   `json:"name"`
-	Flags []string `json:"flags"`
+// links reports whether a start of the Chrome of the row waits for the host link. No
+// call can pass on the copy ext-next, so that copy implies link: false.
+func (c ChromeSpec) links() bool { return c.Link && c.Ext != extNext }
+
+// bare reports whether the runner never pairs the home of the row: a home with
+// profile_seed false and with no registration file, or with no wait for the host link
+// (links). Its first start waits for no host link, and a ready loop on it names no
+// profile, because the daemons have no pairing record.
+func (c ChromeSpec) bare() bool {
+	return !c.Off && !c.seeded() && (!c.Registered || !c.links())
 }
 
-// FileSpec is one file that the runner writes below $root before the daemons start.
+// homeSpec returns what the setup of the own home of the row needs.
+func (c ChromeSpec) homeSpec() homeSpec {
+	return homeSpec{tap: c.Tap, next: c.Ext == extNext, noSeed: !c.seeded(), noRegister: !c.Registered}
+}
+
+// Client is one MCP client of a row: the name in initialize, the flags of lba mcp, and
+// with Program another program than <bin>/lba (#481).
+type Client struct {
+	Name    string   `json:"name"`
+	Flags   []string `json:"flags"`
+	Program string   `json:"program" ref:"y"` // The program in the place of <bin>/lba. Default: "".
+	Start   *bool    `json:"start"`           // Default: true. false: the row starts the client with do: start.
+}
+
+// starts reports whether the runner starts the client before the first step.
+func (c Client) starts() bool { return c.Start == nil || *c.Start }
+
+// FileSpec is one file that the runner writes before the daemons start: below $root, or
+// the registration file of the home of the row, $registration (#481).
 type FileSpec struct {
 	Path string `json:"path" ref:"y"`
 	Mode string `json:"mode"` // Octal text. Default: "0600".
@@ -338,6 +367,7 @@ type UIStep struct {
 	Keys string `json:"keys" ref:"y"`
 	URL  string `json:"url" ref:"y"`
 	As   string `json:"as"`
+	Link *bool  `json:"link"` // Only chrome_start. nil: the value of the row.
 }
 
 // WaitStep waits for a call, a control, a text, a log line, or a fixed time.
@@ -369,11 +399,12 @@ type SaveStep struct {
 
 // CmdStep is one command with no Chrome and no shell, from the repository root.
 type CmdStep struct {
-	Kind    string     `json:"kind"`
-	Argv    []string   `json:"argv" ref:"y"`
-	As      string     `json:"as"`
-	Expect  *CmdExpect `json:"expect"`
-	Timeout Duration   `json:"timeout"` // Default: 120 s.
+	Kind    string            `json:"kind"`
+	Argv    []string          `json:"argv" ref:"y"`
+	Env     map[string]string `json:"env" ref:"y"` // Variables of this command, after the scratch variables.
+	As      string            `json:"as"`
+	Expect  *CmdExpect        `json:"expect"`
+	Timeout Duration          `json:"timeout"` // Default: 120 s.
 }
 
 // timeout returns the time limit of the command, with the default.

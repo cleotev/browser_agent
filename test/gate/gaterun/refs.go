@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +17,11 @@ import (
 // The built-in reference names. The four URL names have the scheme and no slash at
 // the end. $repo is the repository root and $bin the folder of --bin, both absolute
 // paths (AM35). A row can not save a value under one of these names.
-var builtinNames = []string{"base", "local", "fresh", "fresh_local", "port", "fresh_port", "home", "root", "repo", "bin"}
+var builtinNames = []string{"base", "local", "fresh", "fresh_local", "port", "fresh_port", "home", "root", "repo", "bin", "registration", "ext_id"}
+
+// chromeNames are the built-in names that only a row with a Chrome has: the path of
+// the registration file of the home of the row, and the id of its extension (#481).
+var chromeNames = []string{"registration", "ext_id"}
 
 // clientPrefix starts the name of the client id of a row client: $client_<key> is the
 // pid of the lba mcp of that client (AM49). No saved name starts with it.
@@ -45,8 +50,9 @@ type scope struct {
 }
 
 // dryScope returns the scope of a dry run. The four URL names, $home, $root, $repo,
-// and $bin are texts, the same on each computer. $port, $fresh_port, each
-// $client_<key>, and each saved name have no value, so they print as <name>.
+// $bin, $registration, and $ext_id are texts, the same on each computer. $port,
+// $fresh_port, each $client_<key>, and each saved name have no value, so they print as
+// <name>.
 func dryScope() *scope {
 	return &scope{dry: true, vals: map[string]any{
 		"base":        "http://127.0.0.1:<port>",
@@ -57,12 +63,16 @@ func dryScope() *scope {
 		"root":        "<root>",
 		"repo":        "<repo>",
 		"bin":         "<bin>",
+		// Both are texts in a live run, so they print with quotes, as $home does.
+		"registration": "<registration>",
+		"ext_id":       "<ext_id>",
 	}}
 }
 
 // liveScope returns the scope of a row of a live run. A port of 0 leaves its names
 // with no value: freshPort is 0 for a row that names no $fresh host, and port is 0 in
 // a run with no server. An empty home, repo, or bin leaves its name with no value.
+// rowRun.start sets $registration and $ext_id, in a row with a Chrome.
 func liveScope(port, freshPort int, home, root, repo, bin string) *scope {
 	sc := &scope{vals: map[string]any{"root": root}}
 	for name, v := range map[string]string{"home": home, "repo": repo, "bin": bin} {
@@ -301,20 +311,49 @@ func expanded[T any](rr *rowRun, form *T, run func(*T) error) error {
 	return run(k)
 }
 
+// rowParts returns a pointer to each file, each step, and each cleanup step of a row,
+// the parts that hold references beside the clients.
+func rowParts(r *Row) []any {
+	var parts []any
+	for i := range r.Files {
+		parts = append(parts, &r.Files[i])
+	}
+	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
+		if in := s.inner(); in != nil {
+			parts = append(parts, in)
+		}
+	}
+	return parts
+}
+
 // usedNames returns each reference name that the files, the steps, and the cleanup
 // steps of a row hold.
 func usedNames(r *Row) map[string]bool {
 	sc := dryScope()
 	sc.used = map[string]bool{}
-	for i := range r.Files {
-		_, _ = structTree(reflect.ValueOf(&r.Files[i]).Elem(), sc)
-	}
-	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
-		if in := s.inner(); in != nil {
-			_, _ = structTree(reflect.ValueOf(in).Elem(), sc)
-		}
+	for _, part := range rowParts(r) {
+		_, _ = structTree(reflect.ValueOf(part).Elem(), sc)
 	}
 	return sc.used
+}
+
+// rowHas reports whether a client, a file, a step, or a cleanup step of the row has one
+// of the texts, in the form of the dry run, where $bin prints as <bin>.
+func rowHas(r *Row, texts ...string) bool {
+	sc := dryScope()
+	parts := rowParts(r)
+	for _, key := range r.clientKeys() {
+		c := r.Clients[key]
+		parts = append(parts, &c)
+	}
+	return slices.ContainsFunc(parts, func(part any) bool {
+		tree, err := structTree(reflect.ValueOf(part).Elem(), sc)
+		if err != nil {
+			return false
+		}
+		dry := encodeTree(nil, tree)
+		return slices.ContainsFunc(texts, func(text string) bool { return bytes.Contains(dry, []byte(text)) })
+	})
 }
 
 // missing returns the first name, in byte order, that one table struct names and that
