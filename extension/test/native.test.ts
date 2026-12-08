@@ -521,16 +521,12 @@ test("a host_retry message connects one more time at once, host_error has trying
   };
 
   await chrome.runtime.sendMessage(RETRY);
-  // No timer moves here. The fake closes the port one pass after the call, and the fault
-  // write takes one more, so the pass that shows the call still has the mark.
-  for (let pass = 0; pass < 64 && chrome.connects.length < 3; pass++) await flush(1);
+  // No timer moves here. The fake reports the fault after the call, and that write ends the mark.
+  await flush();
   assert.equal(chrome.connects.length, 3);
   assert.equal(atConnect.length, 1);
   assert.equal(atConnect[0].message, NOT_FOUND);
-  assert.equal(atConnect[0].trying, true);
-  assert.equal(chrome.storage.session.data.host_error.trying, true);
-
-  await flush();
+  assert.equal(atConnect[0].trying, true, "trying is stored before the connect");
   const stored = chrome.storage.session.data.host_error;
   assert.equal(stored.message, NOT_FOUND);
   assert.equal("trying" in stored, false);

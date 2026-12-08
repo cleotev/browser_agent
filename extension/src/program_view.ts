@@ -8,13 +8,13 @@
 import type { HostError } from "./store.js";
 import { block, button, buttonRow, cutText, MATCH_MAX, textElement } from "./view_parts.js";
 
+type FaultKind = "h1" | "h2" | "h3";
+
 // The states H1, H2, and H3 are the kinds. H4, a pressed try, is `trying` on the kind of the
 // stored fault, so it keeps the reason, the step, and the link of that fault. The view has no
 // time of the fault: a repeat of the same fault must not build the button again (areaPainter).
 export type ProgramView =
-  | { kind: "h1" | "h2" | "h3"; chromeText: string; trying: boolean }; // #485 adds v1, v2.
-
-type FaultKind = ProgramView["kind"];
+  | { kind: FaultKind; chromeText: string; trying: boolean }; // #485 adds v1, v2.
 
 export const FAULT_GUIDE_URL = "https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md";
 
@@ -50,9 +50,8 @@ const FAULT_COPY: Record<FaultKind, { reason: string; step: string; command: str
   },
 };
 
-// The state of a fault text of Chrome (plan 8.1). The match is equality with the two fixed
-// texts of row K4 (spec 17.6, Investigation records, K4): the one gives H1, the other H2,
-// and each other text gives H3, also the fallback text of native.ts.
+// The state of a fault text of Chrome (plan 8.1), by equality with the two fixed texts (spec
+// 17.6, Investigation records, K4). Each other text is H3, also the fallback text of native.ts.
 export function hostFault(message: string): FaultKind {
   if (message === NOT_FOUND_TEXT) return "h1";
   if (message === FORBIDDEN_TEXT) return "h2";
@@ -68,7 +67,7 @@ export function selectHost(error: HostError | undefined, live: string[]): Progra
 
 // The link opens the fault guide in a new tab at the part of the fault. A click of the
 // person opens it, and the extension itself sends no request.
-function guideLink(doc: Document, kind: FaultKind): HTMLElement {
+function guideLink(doc: Document, kind: keyof typeof FAULT_ANCHORS): HTMLElement {
   const link = textElement(doc, "a", "Open the fault guide");
   link.setAttribute("href", `${FAULT_GUIDE_URL}#${FAULT_ANCHORS[kind]}`);
   link.setAttribute("target", "_blank");
@@ -76,9 +75,8 @@ function guideLink(doc: Document, kind: FaultKind): HTMLElement {
   return link;
 }
 
-// The parts in the order of the mockup: the title, the reason, the step, the command, the
-// button and the link, and the notes. While a try runs the button is disabled and the note
-// of the 30 seconds is absent. The text of Chrome is cut at MATCH_MAX.
+// The parts in the order of the mockup (plan 8.2). A try that runs (H4) has no note of the
+// 30 seconds.
 export function renderProgram(doc: Document, view: ProgramView, on: { retry: () => void }): HTMLElement {
   const { reason, step, command } = FAULT_COPY[view.kind];
   const retry = button(doc, view.trying ? "Trying…" : "Try again", on.retry);

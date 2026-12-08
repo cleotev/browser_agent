@@ -150,24 +150,19 @@ function isHostRetryMessage(message: unknown): message is HostRetryMessage {
   return type === "host_retry";
 }
 
-// "Try again" of the block "LBA program" (plan 7.2, rule E11): one connect now, with no
-// wait for the alarm. The mark `trying` is stored first, so the panel shows H4 while the
-// try runs. A failed try needs no code here: linkLost stores the new text, which ends the
-// mark. One timer handle, and a press ends the wait of an older press before its own
-// first await, so the newest press owns the wait and the timer of an older press cannot
-// end it. The timer clears the fault only when the port of its try is still the open
-// port: a port that the alarm opened inside the wait has not stayed open for the wait,
-// and the alarm tick has the rule for it. A recorded limit: a worker that stops inside
-// the wait leaves `trying` stored until the next fault or the first alarm tick that
-// finds the port open, 60 seconds at most: the alarm starts the worker within 30
-// seconds, and the tick after it finds the port.
+// "Try again" of the block "LBA program" (plan 7.2, rule E11): one connect now, not at the
+// next alarm. A failed try needs no code here: linkLost stores the new fault, which drops
+// `trying`. A worker that stops inside the wait keeps `trying` for a time (spec 17.6,
+// Recorded limits, item 8).
 export async function retryNow(): Promise<void> {
-  clearTimeout(tryTimer);
-  await setHostTrying(true);
+  clearTimeout(tryTimer); // The timer of an older press must not end this try.
+  await setHostTrying(true); // First, so the panel shows H4 while the try runs.
   await connect();
   const tried = port;
   clearTimeout(tryTimer); // The timer of a press that ran beside this one.
   tryTimer = setTimeout(() => {
+    // Only the port of this try has been open for the whole wait. A port that the alarm
+    // opened inside it is the case of alarmTick.
     const ended = tried !== null && port === tried ? clearHostError() : setHostTrying(false);
     ended.catch(console.error);
   }, TRY_WAIT_MS);

@@ -1371,6 +1371,7 @@ test("the block Sites paints again when site_always of the local area or site_se
 // The states H2 and H3 by the fault text of Chrome: the reason, the step, the command, and the
 // anchor of the fault guide. Row K4 of test/investigate/m5/records-m5.md has the texts of Chrome
 // 158, and "The native host closed." is the fallback text of native.ts.
+const H1_COPY = H1.slice(1, 4); // The reason, the step, and the command of H1.
 const H2_COPY = [
   "The LBA program does not accept this extension.",
   "The registration is from another version of LBA. Run this command in Terminal:",
@@ -1409,7 +1410,7 @@ function assertProgram(doc: FakeDocument, texts: string[], anchor: string, tryin
   assert.equal(block.className, "block");
   assert.deepEqual(shape(block), ["h2", "p.error", "p", "p.path", "div.buttons", "p.help", ...(trying ? [] : ["p.help"])]);
   assert.deepEqual(textsOf(block), texts);
-  const row = block.nodes[4] as FakeElement;
+  const row = classed(block, "div", "buttons") as FakeElement;
   assert.deepEqual(shape(row), ["button", "a"]);
   const [retry, link] = row.nodes as FakeElement[];
   assert.equal(retry.disabled, trying);
@@ -1421,7 +1422,7 @@ function assertProgram(doc: FakeDocument, texts: string[], anchor: string, tryin
 test("H1 the fault text Specified native messaging host not found. with no live client gives the first block of the status area: the title, the reason in a p with the class error, the step, the command in a p with the class path, the button Try again, the link to the fault guide in a new tab, and the two notes in a p with the class help", async (t) => {
   const { doc } = await panelWith(t, { host_error: HOST_ERROR });
   assertProgram(doc, H1, "chrome-cannot-find-the-lba-program");
-  assert.deepEqual(programTexts(H1.slice(1, 4), HOST_ERROR.message), H1);
+  assert.deepEqual(programTexts(H1_COPY, HOST_ERROR.message), H1);
 });
 
 for (const [state, message, copy, anchor] of FAULT_STATES) {
@@ -1433,7 +1434,7 @@ for (const [state, message, copy, anchor] of FAULT_STATES) {
 
 test("H4 with trying the button is disabled and reads Trying…, the block has the note of Chrome and no note of the 30 seconds, and the reason, the step, the command, and the anchor are those of the stored fault", async (t) => {
   const { chrome, doc } = await panelWith(t, { host_error: { ...HOST_ERROR, trying: true } });
-  assertProgram(doc, programTexts(H1.slice(1, 4), HOST_ERROR.message, true), "chrome-cannot-find-the-lba-program", true);
+  assertProgram(doc, programTexts(H1_COPY, HOST_ERROR.message, true), "chrome-cannot-find-the-lba-program", true);
 
   const exited = FAULT_STATES[1][1];
   await chrome.storage.session.set({ host_error: { message: exited, at: 2, trying: true } });
