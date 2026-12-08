@@ -459,6 +459,18 @@ func TestReport(t *testing.T) {
 					"  fix: Run `chmod 600 '" + fx.accounts + "'` and `chmod 700 '" + fx.config + "'`.",
 				}
 			}, 1},
+		{"secrets file with a quote in its path", func(t *testing.T, fx *fixture, f *Facts) {
+			other := filepath.Join(fx.dir, "o'keys", "keys.md")
+			mkdir(t, filepath.Dir(other), 0o700)
+			write(t, other, "x", 0o644)
+			f.Config = func() (config.Settings, []string) { return config.Settings{SecretsFile: other}, nil }
+		}, func(fx *fixture) []string {
+			dir := filepath.Join(fx.dir, "o'\\''keys")
+			return []string{
+				"fault secrets file: " + filepath.Join(fx.dir, "o'keys", "keys.md") + " or its folder lets other users read it",
+				"  fix: Run `chmod 600 '" + dir + "/keys.md'` and `chmod 700 '" + dir + "'`.",
+			}
+		}, 1},
 		{"secrets_file", func(t *testing.T, fx *fixture, f *Facts) {
 			other := filepath.Join(fx.dir, "keys", "keys.md")
 			mkdir(t, filepath.Dir(other), 0o700)
@@ -603,6 +615,14 @@ func TestReadExtension(t *testing.T) {
 	ext := filepath.Join(dir, "ext")
 	mkdir(t, ext, 0o755)
 	write(t, filepath.Join(ext, "manifest.json"), `{"name":"LBA","version":"0.5.0"}`, 0o644)
+	// A manifest.json that this user cannot read, as in a folder that macOS keeps from
+	// the terminal: the folder is not gone.
+	locked := filepath.Join(dir, "locked")
+	mkdir(t, locked, 0o755)
+	write(t, filepath.Join(locked, "manifest.json"), `{"version":"0.5.0"}`, 0o000)
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a file with no mode bit")
+	}
 	prefs := func(entry string) string {
 		return `{"extensions":{"settings":{"nmmhkkegccagdldgiimedpiccmgmieda":{"path":"x/1.0.0.6_0"},"` +
 			install.ExtensionID + `":` + entry + `}},"profile":{"name":"Person 1"}}`
@@ -625,6 +645,8 @@ func TestReadExtension(t *testing.T) {
 			Install{Found: true, Version: "0.5.0"}},
 		{"folder gone", map[string]string{"Secure Preferences": prefs(`{"path":"` + filepath.Join(dir, "gone") + `"}`)},
 			Install{Found: true, Gone: filepath.Join(dir, "gone")}},
+		{"manifest not readable", map[string]string{"Secure Preferences": prefs(`{"path":"` + locked + `"}`)},
+			Install{Found: true, Version: "unknown"}},
 		{"relative path", map[string]string{"Secure Preferences": prefs(`{"path":"` + install.ExtensionID + `/0.5.0_0"}`)},
 			Install{Found: true, Version: "unknown"}},
 		{"removed", map[string]string{"Secure Preferences": prefs(`{}`)}, Install{}},

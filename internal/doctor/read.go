@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -147,8 +148,9 @@ func plistString(data []byte, key string) (string, error) {
 //  2. Else an entry extensions.settings.<ID> with a path in Secure Preferences, then
 //     in Preferences, is an install, as by "load unpacked". An entry with no path is
 //     not: a removal leaves {} (K12). An absolute path gives the version of its
-//     manifest.json, and a manifest.json that cannot be read gives Gone. A path that
-//     is not absolute gives "unknown".
+//     manifest.json, and a missing manifest.json gives Gone. A manifest.json that
+//     cannot be read for another reason, or a path that is not absolute, gives
+//     "unknown".
 //  3. Else the profile has no extension.
 func readExtension(profile string) Install {
 	store := filepath.Join(profile, "Extensions", install.ExtensionID)
@@ -164,8 +166,11 @@ func readExtension(profile string) Install {
 			return Install{Found: true, Version: unknownVersion}
 		}
 		data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
-		if err != nil {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
 			return Install{Found: true, Gone: path}
+		case err != nil: // A folder that macOS keeps from this terminal is not gone.
+			return Install{Found: true, Version: unknownVersion}
 		}
 		var m struct {
 			Version string `json:"version"`

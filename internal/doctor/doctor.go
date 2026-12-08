@@ -302,7 +302,7 @@ func (r *report) folder(name string, dirFn func() (string, error)) {
 	case errors.Is(err, fs.ErrNotExist):
 		r.note(name, path+" does not exist yet. The first MCP client session makes it.")
 	case errors.Is(err, paths.ErrDirMode):
-		r.fault(name, err.Error(), "Run `chmod 700 '"+path+"'`.")
+		r.fault(name, err.Error(), "Run `chmod 700 '"+quoted(path)+"'`.")
 	default:
 		r.fault(name, err.Error(), "Make `"+path+"` a real folder of this user with mode 0700.")
 	}
@@ -378,7 +378,7 @@ func (r *report) secrets(f Facts, s config.Settings, configOK bool) {
 		r.note(name, "no file at "+path)
 	default:
 		r.fault(name, path+" or its folder lets other users read it",
-			"Run `chmod 600 '"+path+"'` and `chmod 700 '"+filepath.Dir(path)+"'`.")
+			"Run `chmod 600 '"+quoted(path)+"'` and `chmod 700 '"+quoted(filepath.Dir(path))+"'`.")
 	}
 }
 
@@ -413,6 +413,12 @@ func (r *report) policy(name, path string, file policy.File, unsafeFix string) {
 		r.fault(name, path+" or its folder lets other users write it", unsafeFix)
 	}
 }
+
+// quoted returns path for the inside of a single-quoted shell word: it ends the word
+// before each single quote, adds an escaped quote, and starts a new word, so a fix
+// line with a path that holds a quote is still one command. A path with no quote
+// stays as it is.
+func quoted(path string) string { return strings.ReplaceAll(path, "'", `'\''`) }
 
 // majorOf returns the number before the first dot of a version.
 func majorOf(v string) (int, bool) {
