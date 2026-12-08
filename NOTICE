@@ -382,6 +382,7 @@ shall terminate as of the date such litigation is filed.
 
 Component: Go standard library and runtime, embedded in every lba program
 License: BSD-3-Clause
+Version: go1.27.4
 
 Copyright 2009 The Go Authors.
 
@@ -460,8 +461,8 @@ Component: public suffix list data of the extension, in extension/src/psl_data.t
 License: MPL-2.0
 
 extension/src/psl_data.ts holds the rules of the public suffix list
-(https://publicsuffix.org/list/public_suffix_list.dat), snapshot of 2026-12-03 (VERSION
-2026-12-03_12-11-11_UTC, COMMIT adbe358022d5d7024cbdfbbaa3c5e3f2ceac834c).
+(https://publicsuffix.org/list/public_suffix_list.dat), snapshot of 2026-12-08 (VERSION
+2026-12-08_20-45-04_UTC, COMMIT 46320cb23b6d1c992705ca025e47ff1ec3e2e3a5).
 extension/scripts/gen_psl.mjs makes it from that file: it keeps the file header of the
 list, drops the other comments and any repeated rule, and writes each name that is not
 ASCII in its xn-- form. It changes no rule in any other way. The file stays under

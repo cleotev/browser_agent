@@ -96,7 +96,7 @@ The release is built in a clone of the public tree, so `lba version` of the rele
 6. The two builds have the same bytes.
 7. The program has no test hook: `go version -m` shows `-trimpath=true`, `CGO_ENABLED=0`, `GOOS=darwin`, `GOARCH=arm64`, and the toolchain, and it shows no `-tags` line. The program does not hold the name `LBA_TEST_ROOT`, which only a build with the tag `lbatest` holds.
 8. `lba version` of the built program prints `lba <VERSION>` and `commit <the commit of HEAD>`. `lba version` writes no file. No other mode of a release build runs on the computer of the author: `install.sh`, `lba register`, and `lba uninstall` of a release build would change the real account, so they run only in a guest.
-9. `make release-archive` makes the archive and its checksum file, copies `install.sh` beside them, and the target prints the checksum line.
+9. `make release-archive` makes the archive, checks that its `LICENSE` and `NOTICE` are the files of the tree, makes its checksum file, copies `install.sh` beside them, and the target prints the checksum line.
 
 **The release folder.** The folder is `release/` in the repository root. Git ignores each file of it but the tracked text files (`release/*.txt`). After `make release` it holds four built files:
 
@@ -105,7 +105,7 @@ The release is built in a clone of the public tree, so `lba version` of the rele
 - `lba-<VERSION>-darwin-arm64.tar.gz.sha256`, the checksum file. It has one line: the 64 hex digits, two spaces, and the archive name with no folder. `shasum -a 256 -c` reads it in the folder;
 - `install.sh`, the copy of the install script of the repository root. Its line `LBA_VERSION=` holds `VERSION`, because step 3 checked it.
 
-`make package` adds the extension zip `lba-extension-<VERSION>.zip`.
+`make package` adds the extension zip `lba-extension-<VERSION>.zip`, a release asset and the "load unpacked" route of the extension. Its manifest keeps the `key`, so the unpacked copy has the extension ID, and it holds `LICENSE` and `NOTICE`. Two runs give the same bytes (spec 17.6, **Extension package**).
 
 ## PUB
 
