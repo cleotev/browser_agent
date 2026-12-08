@@ -23,7 +23,7 @@ type Status string
 
 const (
 	StatusNone     Status = "none"      // No file.
-	StatusOK       Status = "ok"        // The file passed its checks. Rules holds what it gave.
+	StatusOK       Status = "ok"        // The file passed its checks. Rules and Tools hold what it gave.
 	StatusUnsafe   Status = "unsafe"    // A failed owner or mode check, or a file that cannot be read.
 	StatusTooLarge Status = "too_large" // Over a limit.
 )
@@ -55,7 +55,7 @@ type Summary struct {
 // list, no tool, no count, and no line.
 type File struct {
 	Status  Status
-	Rules   int         // The items that the reader took.
+	Rules   int         // The items that the reader took, but the tool items (Tools).
 	Skipped int         // The item lines that it left out.
 	Lists   proto.Lists // Each item has the source of the file.
 
@@ -127,15 +127,12 @@ func Parse(data []byte, source proto.ErrorSource, tools map[string]bool) File {
 			if items++; items > MaxItems || len(text) > MaxItemBytes {
 				return File{Status: StatusTooLarge}
 			}
-			if kind == kindTools {
-				// A tool item that is taken is no rule, because it never
-				// travels (AM10). len(f.Tools) is the count of the tools.
-				if f.addTool(text, tools) {
-					continue
-				}
-			} else {
-				taken = plainText(text) && addItem(&f.Lists, kind, category, text, source)
+			if kind == kindTools && f.addTool(text, tools) {
+				// A tool item that is taken is no rule, because it never travels
+				// (AM10). len(f.Tools) is the count of the tools.
+				continue
 			}
+			taken = kind != kindTools && plainText(text) && addItem(&f.Lists, kind, category, text, source)
 		}
 		if taken {
 			f.Rules++

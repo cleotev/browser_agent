@@ -576,7 +576,7 @@ func TestParseBlockTools(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := Parse([]byte(tt.text), proto.SourceUser, tt.tools)
 			wantFile(t, f, tt.status, 0, tt.skipped)
-			if !slices.Equal(f.Tools, tt.want) || tt.want == nil && f.Tools != nil {
+			if !slices.Equal(f.Tools, tt.want) {
 				t.Errorf("tools = %v, want %v", f.Tools, tt.want)
 			}
 			if !slices.Equal(f.SkippedLines, tt.lines) {

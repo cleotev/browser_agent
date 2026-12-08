@@ -118,11 +118,10 @@ func encodeLists(user, organization policy.File) json.RawMessage {
 // go first, so the lists hold the organization items alone: no user file can
 // switch off a rule of the organization. Only lists with no user item drop the
 // organization items, and then the lists are empty. The file whose items go gets
-// the status too_large, with no count. If another link dropped items since tried,
-// it returns the lists of now and drops nothing. With no item left it returns
-// tried and "". A drop changes neither the tool bans of a file nor its tool count,
-// because a ban does not travel in a hello (AM10). So a file can show too_large
-// with the counts 0 and 0 and a tool count that is not 0.
+// the status too_large with the counts 0 and 0. It keeps its tool bans and its tool
+// count, because a ban does not travel in a hello (AM10). If another link dropped
+// items since tried, it returns the lists of now and drops nothing. With no item
+// left it returns tried and "".
 func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

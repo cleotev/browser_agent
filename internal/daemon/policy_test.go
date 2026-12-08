@@ -148,9 +148,7 @@ func TestDropLists(t *testing.T) {
 	wantDrop(t, d, full, orgBlockLists, "user", policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusOK,
 		OrganizationRules: 1, OrganizationSkipped: 1, UserTools: 1})
 	h := d.recordCall(d.breakLoop((&spy{f: failing}).next))
-	if block := callTool(t, h, t.Context(), "navigate", ""); block["code"] != "tool_blocked" || block["source"] != "user" {
-		t.Errorf("after the drop: %v", block)
-	}
+	wantToolBlocked(t, callTool(t, h, t.Context(), "navigate", ""), "navigate", proto.SourceUser)
 }
 
 // TestRecordEndPolicy: the end line of a record with policy values has all eight,

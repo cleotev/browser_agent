@@ -585,10 +585,7 @@ func TestMCPToolBan(t *testing.T) {
 			t.Errorf("tools = %v, want %v", got, want)
 		}
 		block := mcpCall(t, cs, "navigate", `{"tab_id":12,"url":"http://127.0.0.1:8765/a"}`)
-		wantRefusal(t, block, proto.CodeToolBlocked, proto.SourceUser)
-		if block["message"] != "the tool navigate is blocked" || block["fix"] != "Ask the user. A policy blocks this tool." {
-			t.Errorf("block = %v", block)
-		}
+		wantToolBlocked(t, block, "navigate", proto.SourceUser)
 		h.wantNoLines(t, f)
 		_, end := wantLastPair(t, "navigate")
 		wantEnd(t, end, proto.CodeToolBlocked, nil)

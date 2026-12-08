@@ -311,26 +311,27 @@ func TestLoopUnknownToolNamesLaunch(t *testing.T) {
 	}
 }
 
+// wantToolBlocked fails unless block is the refusal of the banned tool name, with
+// the texts of spec 17.6, S15.
+func wantToolBlocked(t *testing.T, block map[string]any, name string, source proto.ErrorSource) {
+	t.Helper()
+	if block["code"] != "tool_blocked" || block["message"] != "the tool "+name+" is blocked" ||
+		block["fix"] != "Ask the user. A policy blocks this tool." || block["source"] != string(source) {
+		t.Errorf("block = %v, want tool_blocked for %s from %s", block, name, source)
+	}
+}
+
 // TestLoopBlockedTool is the ban of spec 17.6, S15: a tool that a policy file bans
 // gets tool_blocked with the source of the file before a handler, also with bad
 // arguments and with its setting off, and it is in no tool list. It is the proof of
 // the source organization on the host, and of the launch rule with a ban of
 // browser_launch (AM57).
 func TestLoopBlockedTool(t *testing.T) {
-	const blockedFix = "Ask the user. A policy blocks this tool."
 	tools := bannable()
 	parse := func(text string, source proto.ErrorSource) policy.File {
 		return policy.Parse([]byte("## Block tools\n"+text), source, tools)
 	}
 	none := policy.File{Status: policy.StatusNone}
-	// wantBlocked fails unless block is the refusal of the banned tool name.
-	wantBlocked := func(t *testing.T, block map[string]any, name string, source proto.ErrorSource) {
-		t.Helper()
-		if block["code"] != "tool_blocked" || block["message"] != "the tool "+name+" is blocked" ||
-			block["fix"] != blockedFix || block["source"] != string(source) {
-			t.Errorf("block = %v, want tool_blocked for %s from %s", block, name, source)
-		}
-	}
 	// unknownFix returns the fix of a call of a tool that the daemon does not have.
 	unknownFix := func(t *testing.T, h mcp.MethodHandler) string {
 		t.Helper()
@@ -353,14 +354,14 @@ func TestLoopBlockedTool(t *testing.T) {
 		h := d.recordCall(d.breakLoop(s.next))
 		const args = `{"tab_id":12,"url":"http://a/"}`
 		for range loopLimit {
-			wantBlocked(t, callTool(t, h, t.Context(), "navigate", args), "navigate", proto.SourceOrganization)
+			wantToolBlocked(t, callTool(t, h, t.Context(), "navigate", args), "navigate", proto.SourceOrganization)
 		}
 		if block := callTool(t, h, t.Context(), "navigate", args); block["code"] != "repeated_failure" {
 			t.Errorf("fourth call: %v", block)
 		}
-		wantBlocked(t, callTool(t, h, t.Context(), "tab_open", ""), "tab_open", proto.SourceOrganization)
+		wantToolBlocked(t, callTool(t, h, t.Context(), "tab_open", ""), "tab_open", proto.SourceOrganization)
 		// Arguments that are not valid: the ban comes before the argument checks.
-		wantBlocked(t, callTool(t, h, t.Context(), "navigate", `{"x":1}`), "navigate", proto.SourceOrganization)
+		wantToolBlocked(t, callTool(t, h, t.Context(), "navigate", `{"x":1}`), "navigate", proto.SourceOrganization)
 		if got := s.runs.Load(); got != 0 {
 			t.Errorf("next ran %d times for a banned tool", got)
 		}
@@ -384,7 +385,7 @@ func TestLoopBlockedTool(t *testing.T) {
 		d.policy = newPolicyState(parse("- navigate\n", proto.SourceUser), none)
 		s := &spy{f: failing}
 		h := d.recordCall(d.breakLoop(s.next))
-		wantBlocked(t, callTool(t, h, t.Context(), "navigate", `{"tab_id":12,"url":"http://a/"}`), "navigate", proto.SourceUser)
+		wantToolBlocked(t, callTool(t, h, t.Context(), "navigate", `{"tab_id":12,"url":"http://a/"}`), "navigate", proto.SourceUser)
 		// A tool with no ban reaches the handler. The result of failing has no block.
 		if _, err := h(t.Context(), methodCall, toolCall("tab_open", "")); err != nil {
 			t.Fatal(err)
@@ -400,7 +401,7 @@ func TestLoopBlockedTool(t *testing.T) {
 		}
 		d.policy = newPolicyState(parse("- screenshot\n", proto.SourceUser), none)
 		h := d.recordCall(d.breakLoop((&spy{f: failing}).next))
-		wantBlocked(t, callTool(t, h, t.Context(), "screenshot", `{"tab_id":12}`), "screenshot", proto.SourceUser)
+		wantToolBlocked(t, callTool(t, h, t.Context(), "screenshot", `{"tab_id":12}`), "screenshot", proto.SourceUser)
 	})
 	t.Run("browser_status cannot be banned", func(t *testing.T) {
 		d := bareDaemon(t, Config{})
@@ -443,7 +444,7 @@ func TestLoopBlockedTool(t *testing.T) {
 		if fix := unknownFix(t, h); strings.Contains(fix, "browser_launch") {
 			t.Errorf("the fix of an unknown tool names browser_launch: %q", fix)
 		}
-		wantBlocked(t, callTool(t, h, t.Context(), "browser_launch", ""), "browser_launch", proto.SourceUser)
+		wantToolBlocked(t, callTool(t, h, t.Context(), "browser_launch", ""), "browser_launch", proto.SourceUser)
 	})
 }
 
