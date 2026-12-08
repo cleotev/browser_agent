@@ -231,7 +231,8 @@ func (d *Daemon) ensureConfigDir() {
 // (spec 17.6, S17). The common start takes no lock: only a file over the cap does. A
 // failure is only a warning, as in openAudit, because the log must not block the link
 // to the browser. Then the daemon writes to the large file, and the next start tries
-// again.
+// again. The wait for the lock can take the whole start window of settle, and no
+// host link is taken in before run goes on, so the window starts again after it.
 func (d *Daemon) capAudit() {
 	path, err := paths.AuditPath()
 	if err != nil || !audit.Over(path, audit.MaxBytes) {
@@ -243,6 +244,7 @@ func (d *Daemon) capAudit() {
 			_, err := audit.Rotate(path, old, audit.MaxBytes)
 			return err
 		})
+		d.started = time.Now()
 	}
 	if err != nil {
 		d.logf("audit log: no rename at the cap: %v", err)

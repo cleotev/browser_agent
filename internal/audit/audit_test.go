@@ -785,6 +785,17 @@ func TestRotate(t *testing.T) {
 		}
 		wantSize(t, old, MaxBytes+1)
 	})
+	t.Run("narrows a wider mode", func(t *testing.T) {
+		path, old := capPaths(t)
+		sparseFile(t, path, MaxBytes+1)
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := Rotate(path, old, MaxBytes); !done || err != nil {
+			t.Fatalf("Rotate = %v, %v, want true and no error", done, err)
+		}
+		wantMode(t, old, 0o600)
+	})
 	t.Run("an open log follows the file", func(t *testing.T) {
 		path, old := capPaths(t)
 		log, err := Open(path)

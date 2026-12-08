@@ -774,7 +774,9 @@ func TestAuditCap(t *testing.T) {
 		const warning = "audit log: no rename at the cap"
 		// The restore runs after the stop of the daemon, because the cleanup of
 		// startDaemon comes later in the list.
-		t.Cleanup(pairing.SetLockLimitForTest(50 * time.Millisecond))
+		const limit = 50 * time.Millisecond
+		t.Cleanup(pairing.SetLockLimitForTest(limit))
+		before := time.Now()
 		h, cs := startMCPDaemon(t, daemonOpts{before: func(root string) {
 			if err := paths.EnsureDir(filepath.Dir(auditPath(t))); err != nil {
 				t.Fatal(err)
@@ -790,6 +792,10 @@ func TestAuditCap(t *testing.T) {
 		path, old := auditPath(t), auditOldPath(t)
 		if !fileGone(t, old) {
 			t.Error("the daemon made the old file with a busy lock")
+		}
+		// The start window of settle starts after the wait for the lock.
+		if got := h.started.Sub(before); got < limit {
+			t.Errorf("the start window began %v after the test, want %v or more", got, limit)
 		}
 		wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 		wantOwnPair(t, readAuditFrom(t, path, large), "test-client")
