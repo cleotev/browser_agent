@@ -160,6 +160,7 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 		return err
 	}
 	d.lis, d.store = lis, store
+	d.capAudit()
 	d.audit = d.openAudit()
 
 	cleanup := sync.OnceFunc(d.cleanup)
@@ -223,6 +224,28 @@ func (d *Daemon) ensureConfigDir() {
 	}
 	if err != nil {
 		d.logf("config folder: %v", err)
+	}
+}
+
+// capAudit renames an audit log that is over the cap, before this daemon opens it
+// (spec 17.6, S17). The common start takes no lock: only a file over the cap does. A
+// failure is only a warning, as in openAudit, because the log must not block the link
+// to the browser. Then the daemon writes to the large file, and the next start tries
+// again.
+func (d *Daemon) capAudit() {
+	path, err := paths.AuditPath()
+	if err != nil || !audit.Over(path, audit.MaxBytes) {
+		return // openAudit warns about a path error.
+	}
+	old, err := paths.AuditOldPath()
+	if err == nil {
+		err = d.store.Locked(d.ctx, func() error {
+			_, err := audit.Rotate(path, old, audit.MaxBytes)
+			return err
+		})
+	}
+	if err != nil {
+		d.logf("audit log: no rename at the cap: %v", err)
 	}
 }
 

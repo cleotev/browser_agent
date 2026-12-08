@@ -692,6 +692,142 @@ func TestOpenAppendsNotTruncates(t *testing.T) {
 	}
 }
 
+// sparseFile makes a file of size bytes with mode 0600. Truncate gives a sparse
+// file, so a test of the cap writes no 50 MiB.
+func sparseFile(t *testing.T, path string, size int64) {
+	t.Helper()
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantSize fails the test unless the file at path has size bytes.
+func wantSize(t *testing.T, path string, size int64) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != size {
+		t.Fatalf("%s has %d bytes, want %d", filepath.Base(path), info.Size(), size)
+	}
+}
+
+// wantGone fails the test unless no file is at path.
+func wantGone(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%s: got %v, want no file", filepath.Base(path), err)
+	}
+}
+
+// TestRotate shows the cap of the audit log (spec 17.6, Audit cap).
+func TestRotate(t *testing.T) {
+	// capPaths returns the two paths of the cap in a new folder.
+	capPaths := func(t *testing.T) (path, old string) {
+		dir := t.TempDir()
+		return filepath.Join(dir, "audit.jsonl"), filepath.Join(dir, "audit.jsonl.1")
+	}
+	t.Run("the boundary", func(t *testing.T) {
+		path, old := capPaths(t)
+		sparseFile(t, path, MaxBytes)
+		if MaxBytes != 52_428_800 {
+			t.Fatalf("MaxBytes = %d, want 52428800", MaxBytes)
+		}
+		if Over(path, MaxBytes) {
+			t.Fatal("Over is true at the cap")
+		}
+		if done, err := Rotate(path, old, MaxBytes); done || err != nil {
+			t.Fatalf("Rotate at the cap = %v, %v, want false and no error", done, err)
+		}
+		wantSize(t, path, MaxBytes)
+		wantGone(t, old)
+
+		if err := os.Truncate(path, MaxBytes+1); err != nil {
+			t.Fatal(err)
+		}
+		if !Over(path, MaxBytes) {
+			t.Fatal("Over is false one byte over the cap")
+		}
+		if done, err := Rotate(path, old, MaxBytes); !done || err != nil {
+			t.Fatalf("Rotate over the cap = %v, %v, want true and no error", done, err)
+		}
+		wantGone(t, path)
+		wantSize(t, old, MaxBytes+1)
+		wantMode(t, old, 0o600)
+	})
+	t.Run("no file", func(t *testing.T) {
+		path, old := capPaths(t)
+		if Over(path, MaxBytes) {
+			t.Fatal("Over is true with no file")
+		}
+		if done, err := Rotate(path, old, MaxBytes); done || err != nil {
+			t.Fatalf("Rotate = %v, %v, want false and no error", done, err)
+		}
+		wantGone(t, old)
+	})
+	t.Run("replaces the old file", func(t *testing.T) {
+		path, old := capPaths(t)
+		sparseFile(t, old, 7)
+		sparseFile(t, path, MaxBytes+1)
+		if done, err := Rotate(path, old, MaxBytes); !done || err != nil {
+			t.Fatalf("Rotate = %v, %v, want true and no error", done, err)
+		}
+		entries, err := os.ReadDir(filepath.Dir(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 1 || entries[0].Name() != "audit.jsonl.1" {
+			t.Fatalf("the folder holds %v, want only audit.jsonl.1", entries)
+		}
+		wantSize(t, old, MaxBytes+1)
+	})
+	t.Run("an open log follows the file", func(t *testing.T) {
+		path, old := capPaths(t)
+		log, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		if err := log.Write(Start{Head: testHead(EventStart)}); err != nil {
+			t.Fatal(err)
+		}
+		if done, err := Rotate(path, old, 0); !done || err != nil {
+			t.Fatalf("Rotate = %v, %v, want true and no error", done, err)
+		}
+		if err := log.Write(End{Head: testHead(EventEnd), Code: CodeOK}); err != nil {
+			t.Fatal(err)
+		}
+		wantGone(t, path)
+		lines := readLines(t, old)
+		if len(lines) != 2 {
+			t.Fatalf("got %d lines in the old file, want 2: %q", len(lines), lines)
+		}
+		for i, event := range []string{EventStart, EventEnd} {
+			var head Head
+			if err := json.Unmarshal([]byte(lines[i]), &head); err != nil {
+				t.Fatalf("line %d is not whole: %v: %q", i, err, lines[i])
+			}
+			if head.Event != event {
+				t.Fatalf("line %d has the event %q, want %q", i, head.Event, event)
+			}
+		}
+	})
+	t.Run("a failed rename", func(t *testing.T) {
+		path, _ := capPaths(t)
+		sparseFile(t, path, MaxBytes+1)
+		old := filepath.Join(filepath.Dir(path), "gone", "audit.jsonl.1")
+		done, err := Rotate(path, old, MaxBytes)
+		if done || !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Rotate = %v, %v, want false and not-exist", done, err)
+		}
+		wantSize(t, path, MaxBytes+1)
+	})
+}
+
 func TestOpenMissingFolderFails(t *testing.T) {
 	_, err := Open(filepath.Join(t.TempDir(), "gone", "audit.jsonl"))
 	if !errors.Is(err, fs.ErrNotExist) {

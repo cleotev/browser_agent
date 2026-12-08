@@ -9,14 +9,17 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/cleotev/browser_agent/internal/audit"
+	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/test/fakechrome"
@@ -659,6 +662,171 @@ func TestAuditOpenFailureWarnsCallRuns(t *testing.T) {
 	wantRefusal(t, mcpCall(t, cs, "tab_list", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 	cs.Close()
 	h.wantOneWarning(t, "audit log:")
+}
+
+// auditOldPath returns the old log of the current root.
+func auditOldPath(t *testing.T) string {
+	t.Helper()
+	path, err := paths.AuditOldPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// wantFileSize fails unless the file at path has size bytes.
+func wantFileSize(t *testing.T, path string, size int64) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != size {
+		t.Errorf("%s has %d bytes, want %d", filepath.Base(path), info.Size(), size)
+	}
+}
+
+// sameRoot returns the options of a daemon that runs in root, the root of an earlier
+// daemon of the test. startDaemon makes a new root first, and before points the
+// paths back at root. So the root field of the new daemon names an empty folder, and
+// the test reads each path from the environment.
+func sameRoot(t *testing.T, root string) daemonOpts {
+	t.Helper()
+	return daemonOpts{before: func(string) { t.Setenv("LBA_TEST_ROOT", root) }}
+}
+
+// holdPairingLock takes the pairing lock of the current root on its own open file,
+// as another daemon does, and keeps it until the test ends.
+func holdPairingLock(t *testing.T) {
+	t.Helper()
+	path, err := paths.PairingLockPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lock.Close() })
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantOwnPair fails unless lines are one start line and then one end line of a
+// browser_status call of client, with one id.
+func wantOwnPair(t *testing.T, lines []map[string]any, client string) {
+	t.Helper()
+	if len(lines) != 2 {
+		t.Fatalf("lines = %v, want 2", lines)
+	}
+	start, end := lines[0], lines[1]
+	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
+		t.Errorf("events = %v, %v", start["event"], end["event"])
+	}
+	if id, _ := start["id"].(string); id == "" || end["id"] != id {
+		t.Errorf("ids = %v, %v", start["id"], end["id"])
+	}
+	for _, line := range lines {
+		if line["tool"] != "browser_status" || line["client"] != client {
+			t.Errorf("tool = %v, client = %v, want browser_status of %s", line["tool"], line["client"], client)
+		}
+	}
+}
+
+// TestAuditCap is the cap of the audit log at a daemon start (spec 17.6, Audit cap).
+// The large file is sparse: Truncate makes it, so the test writes no 50 MiB. Its
+// hole is no line, so no step reads the large file from its start.
+func TestAuditCap(t *testing.T) {
+	const large = audit.MaxBytes + 1
+
+	// Three daemons share the root of the first: one that is live at the rename, one
+	// that makes the rename, and one that starts after it.
+	t.Run("rename", func(t *testing.T) {
+		const oldClient = "old-client"
+		first, transport := startMCPServer(t, daemonOpts{})
+		oldCS := connectClient(t, transport, oldClient)
+		path, old := auditPath(t), auditOldPath(t)
+		if err := os.Truncate(path, large); err != nil {
+			t.Fatal(err)
+		}
+
+		_, cs := startMCPDaemon(t, sameRoot(t, first.root))
+		wantFileSize(t, old, large)
+		wantMode(t, old, 0o600)
+		wantFileSize(t, path, 0)
+		wantMode(t, path, 0o600)
+		wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+		wantOwnPair(t, readAudit(t, path), "test-client")
+
+		// The third daemon comes before the call of the first, which makes the old
+		// file longer.
+		startMCPDaemon(t, sameRoot(t, first.root))
+		wantFileSize(t, old, large)
+		wantOwnPair(t, readAudit(t, path), "test-client")
+
+		wantRefusal(t, mcpCall(t, oldCS, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+		wantOwnPair(t, readAuditFrom(t, old, large), oldClient)
+		wantOwnPair(t, readAudit(t, path), "test-client")
+	})
+
+	t.Run("busy lock", func(t *testing.T) {
+		const warning = "audit log: no rename at the cap"
+		// The restore runs after the stop of the daemon, because the cleanup of
+		// startDaemon comes later in the list.
+		t.Cleanup(pairing.SetLockLimitForTest(50 * time.Millisecond))
+		h, cs := startMCPDaemon(t, daemonOpts{before: func(root string) {
+			if err := paths.EnsureDir(filepath.Dir(auditPath(t))); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(auditPath(t), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(auditPath(t), large); err != nil {
+				t.Fatal(err)
+			}
+			holdPairingLock(t)
+		}})
+		path, old := auditPath(t), auditOldPath(t)
+		if !fileGone(t, old) {
+			t.Error("the daemon made the old file with a busy lock")
+		}
+		wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
+		wantOwnPair(t, readAuditFrom(t, path, large), "test-client")
+		if !fileGone(t, old) {
+			t.Error("the old file is there after the call")
+		}
+
+		cs.Close()
+		h.wantOneWarning(t, warning)
+		stderr := h.stderr.String()
+		if n := strings.Count(stderr, "audit log:"); n != 1 {
+			t.Errorf("%d audit log lines, want 1: %s", n, stderr)
+		}
+		for line := range strings.Lines(stderr) {
+			if !strings.Contains(line, warning) {
+				continue
+			}
+			if !strings.HasPrefix(line, "lba mcp: "+warning+": ") || !strings.Contains(line, pairing.ErrLockBusy.Error()) {
+				t.Errorf("line = %q, want the prefix and %q", line, pairing.ErrLockBusy)
+			}
+		}
+	})
+
+	t.Run("under the cap", func(t *testing.T) {
+		startDaemon(t, daemonOpts{})
+		lock, err := paths.PairingLockPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !fileGone(t, lock) {
+			t.Error("a start under the cap made the lock file")
+		}
+		if !fileGone(t, auditOldPath(t)) {
+			t.Error("a start under the cap made the old file")
+		}
+		wantFileSize(t, auditPath(t), 0)
+	})
 }
 
 // TestAuditWriteFailureWarnsOnce closes the file under the daemon. Each of the two

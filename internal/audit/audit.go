@@ -8,6 +8,9 @@
 //
 // This package writes each value as it gets it, and the daemon masks first (spec
 // section 6, item 8).
+//
+// The file has a cap: at its start, a daemon renames a file over MaxBytes to one
+// old file with Rotate (cap.go; spec 17.6, Audit cap).
 package audit
 
 import (

@@ -107,6 +107,10 @@ func AccountsPath() (string, error) { return child(ConfigDir, "accounts.md") }
 // AuditPath returns the audit log file. It returns the error of Home.
 func AuditPath() (string, error) { return child(StateDir, "audit.jsonl") }
 
+// AuditOldPath returns the one old audit log file, which the cap of spec 17.6 (S17)
+// makes. It returns the error of Home.
+func AuditOldPath() (string, error) { return child(StateDir, "audit.jsonl.1") }
+
 // PairingPath returns the pairing file. It returns the error of Home.
 func PairingPath() (string, error) { return child(StateDir, "pairing.json") }
 
