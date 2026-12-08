@@ -39,7 +39,8 @@ if [ -z "$model" ] || [ "$stage" != "$shares/stage" ] || [ "$(ls "$shares" 2> /d
   exit 1
 fi
 
-out=${LBA_STRANGER_OUT:?set LBA_STRANGER_OUT to the out share}
+[ -n "${LBA_STRANGER_OUT:-}" ] || { echo "t8_run.sh: set LBA_STRANGER_OUT to the out share" >&2; exit 2; }
+out=$LBA_STRANGER_OUT
 base=${LBA_STRANGER_BASE:-http://127.0.0.1:8765}
 log=$out/server.log
 [ -f "$log" ] || { echo "t8_run.sh: no $log: start the page server first (STRANGER.md, part 4)" >&2; exit 1; }
@@ -57,13 +58,24 @@ pid=$!
 # The watcher stops the client at the limit. It looks at the client each second and
 # writes to /dev/null, so no process of it holds the output of tart exec after the client
 # ends: a "sleep 300" that outlives the client would make each run last 300 seconds.
+# It sends a signal only while the client still runs, so a pid that the system gave to
+# another process after the client ended gets none, and a client that is still there 10
+# seconds after TERM gets KILL, so the run ends at the limit.
 (
   i=0
   while [ "$i" -lt 300 ] && kill -0 "$pid" 2> /dev/null; do
     sleep 1
     i=$((i + 1))
   done
-  kill "$pid" 2> /dev/null || true
+  if kill -0 "$pid" 2> /dev/null; then
+    kill "$pid" 2> /dev/null || true
+    j=0
+    while [ "$j" -lt 10 ] && kill -0 "$pid" 2> /dev/null; do
+      sleep 1
+      j=$((j + 1))
+    done
+    if kill -0 "$pid" 2> /dev/null; then kill -9 "$pid" 2> /dev/null || true; fi
+  fi
 ) > /dev/null 2>&1 &
 watch=$!
 rc=0

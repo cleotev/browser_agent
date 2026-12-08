@@ -112,13 +112,14 @@ done
 (cd "$OUT/docs" && shasum -a 256 README.md docs/user/*.md) > "$OUT/docs.sha256"
 ```
 
-So it gets each file of `docs/user/` that `README.md` links in the same way, from the same commit `$C`, below `$OUT/docs/`. The assets (`install.sh`, the archive, its checksum, and the zip) come from the tag `v$V` of the release, through the addresses that the documents give. The subagent gets no asset from `main`. A pushed tag never moves, and the public `main` never names a version with no release (plan AM48). A document repair after a failed S1 goes to the public `main` by a document commit. The one rerun then starts at this part again: it records the new commit and reads the documents of that commit, with the assets of the same tag.
+So it gets each file of `docs/user/` that `README.md` links in the same way, from the same commit `$C`, below `$OUT/docs/`. The assets (`install.sh`, the archive, its checksum, and the zip) come from the tag `v$V` of the release, through the addresses that the documents give. The subagent gets no asset from `main`. A pushed tag never moves, and the public `main` never names a version with no release (plan AM48). A document repair after a failed S1 goes to the public `main` by a document commit. The one rerun then starts at part 1 again, with a new `$OUT` and a new guest, because part 5 deleted the guest of the first run and a used guest has the install. At this part it records the new commit and reads the documents of that commit, with the assets of the same tag.
 
 The fixed addresses (plan AM38). The file `release/addresses.txt` of #515 has one address in each line: each address that a shipped file holds (the quick start address, the fault guide address of the panel link, the uninstall guide address that `lba uninstall` prints, and the report address). The subagent gets the file from the same commit and requests each line from the guest. Both commands are `instrument` lines:
 
 ```sh
+C=$(cat "$OUT/commit.txt")     # the commit of the block above: a new shell has no $C
 curl -fsSL "https://raw.githubusercontent.com/cleotev/browser_agent/$C/release/addresses.txt" -o "$OUT/addresses.txt"
-G /bin/sh -c 'while read -r a; do case $a in "" | "#"*) continue ;; esac; printf "%s %s\n" "$(/usr/bin/curl -sI -o /dev/null -w "%{http_code}" "$a")" "$a"; done < "/Volumes/My Shared Files/out/addresses.txt"' | tee "$OUT/addresses-read.txt"
+G /bin/sh -c 'while read -r a || [ -n "$a" ]; do case $a in "" | "#"*) continue ;; esac; printf "%s %s\n" "$(/usr/bin/curl -sI -o /dev/null -w "%{http_code}" "$a")" "$a"; done < "/Volumes/My Shared Files/out/addresses.txt"' | tee "$OUT/addresses-read.txt"
 ```
 
 Expected: `addresses-read.txt` has one line for each address of the file, and each line starts with `200`. A line with another code is a finding of the run, and question 7 of the judge form reads it. If the file is not at the commit, stop: gate step PUB comes after #515.
@@ -160,10 +161,10 @@ G /usr/bin/curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/m3/t8/
 The five tasks are `t8-list`, `t8-table`, `t8-form`, `t8-search`, and `t8-links`, with two runs each (spec section 10, T8). The subagent runs the five tasks in this order with the run number 1, then the five again with the run number 2, one run at a time. For each task and each run number:
 
 ```sh
-G /usr/bin/env LBA_STRANGER_OUT="$O" /bin/zsh -lc "'$S/t8_run.sh' t8-list 1" &
+G /usr/bin/env LBA_STRANGER_OUT="$O" /bin/zsh -lc "'$S/t8_run.sh' t8-list 1"
 ```
 
-The run must outlive the command that starts it (in Claude Code, a call with `run_in_background`). It ends with the line `t8_run.sh: <task> run <n>: client exit <code>, <count> log lines`, at the latest after the limit of 300 seconds. The helper runs Claude Code with the user entry that the quick start made: its `claude` line is the line of the M3 template (`test/acceptance/m3/clients/claude/client.json`) without `--mcp-config`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, the `--tools ""` of the mode `eager`, and the `env` block, so it is the form that a stranger runs. Each T8 record of M3 through Claude Code has `--tools ""`, so gate step S1 is the first T8 record of this form (plan 4.5; plan 4.6, Q8). The helper refuses to run on a computer that is not this guest, with one line and the exit code 1.
+The run must outlive the call that starts it, so that the subagent can answer the prompts while it goes on: in Claude Code, a call with `run_in_background`, and with no `&` at the end of the line, so that the notice of the end of the call comes when the run ends. It ends with the line `t8_run.sh: <task> run <n>: client exit <code>, <count> log lines`, at the latest about 10 seconds after the limit of 300 seconds. The next run starts only after that line, so that each run is the one client of LBA and its log holds only its own lines. The helper runs Claude Code with the user entry that the quick start made: its `claude` line is the line of the M3 template (`test/acceptance/m3/clients/claude/client.json`) without `--mcp-config`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, the `--tools ""` of the mode `eager`, and the `env` block, so it is the form that a stranger runs. Each T8 record of M3 through Claude Code has `--tools ""`, so gate step S1 is the first T8 record of this form (plan 4.5; plan 4.6, Q8). The helper refuses to run on a computer that is not this guest, with one line and the exit code 1.
 
 While a run goes on, the subagent reads the window of Chrome every 2 seconds for a button of an LBA prompt (`G "$S/uidrive" list <pid> --role AXButton`). It answers a prompt only as a document says, and each answer is a `doc` line with its image. A prompt that no document names gets a `none` line. The first run asks for the site of the page server, and the answer comes from the quick start.
 
@@ -321,6 +322,7 @@ What it prints (the run of #511 on 2026-12-08, the tart VM of the author):
 The script of part 5 on the host, taken from this file, with `/usr/bin/true` in the place of `lba uninstall`:
 
 ```sh
+[ -n "${SC:-}" ] || SC=$(mktemp -d "${TMPDIR:-/tmp}/lba-stranger-self.XXXXXX")   # a new shell has no $SC
 awk '/^cat > "\$OUT\/uninstall.exp"/ { on = 1; next } /^EOF$/ { on = 0 } on' test/acceptance/m5/STRANGER.md \
   | sed 's|^spawn lba uninstall$|spawn /usr/bin/true|' > "$SC/true.exp"
 /usr/bin/expect "$SC/true.exp"; echo "exit $?"
