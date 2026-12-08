@@ -669,13 +669,9 @@ func cmdEnv(c *CmdStep) error {
 			return errors.New("install.sh takes no option of /usr/bin/env")
 		}
 		homes := envHomes(c, items)
-		if len(homes) == 0 {
+		outside := func(value string) bool { return value != "$home" && !below(value, "$home", "$root") }
+		if len(homes) == 0 || slices.ContainsFunc(homes, outside) {
 			return errors.New("install.sh needs a HOME below $root or $home")
-		}
-		for _, value := range homes {
-			if value != "$home" && !below(value, "$home", "$root") {
-				return errors.New("install.sh needs a HOME below $root or $home")
-			}
 		}
 	}
 

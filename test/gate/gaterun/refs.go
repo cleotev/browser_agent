@@ -311,46 +311,49 @@ func expanded[T any](rr *rowRun, form *T, run func(*T) error) error {
 	return run(k)
 }
 
+// rowParts returns a pointer to each file, each step, and each cleanup step of a row,
+// the parts that hold references beside the clients.
+func rowParts(r *Row) []any {
+	var parts []any
+	for i := range r.Files {
+		parts = append(parts, &r.Files[i])
+	}
+	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
+		if in := s.inner(); in != nil {
+			parts = append(parts, in)
+		}
+	}
+	return parts
+}
+
 // usedNames returns each reference name that the files, the steps, and the cleanup
 // steps of a row hold.
 func usedNames(r *Row) map[string]bool {
 	sc := dryScope()
 	sc.used = map[string]bool{}
-	for i := range r.Files {
-		_, _ = structTree(reflect.ValueOf(&r.Files[i]).Elem(), sc)
-	}
-	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
-		if in := s.inner(); in != nil {
-			_, _ = structTree(reflect.ValueOf(in).Elem(), sc)
-		}
+	for _, part := range rowParts(r) {
+		_, _ = structTree(reflect.ValueOf(part).Elem(), sc)
 	}
 	return sc.used
 }
 
-// rowHas reports whether a client, a file, a step, or a cleanup step of the row has the
-// text, in the form of the dry run, where $bin prints as <bin>.
-func rowHas(r *Row, text string) bool {
+// rowHas reports whether a client, a file, a step, or a cleanup step of the row has one
+// of the texts, in the form of the dry run, where $bin prints as <bin>.
+func rowHas(r *Row, texts ...string) bool {
 	sc := dryScope()
-	has := func(inner any) bool {
-		tree, err := structTree(reflect.ValueOf(inner).Elem(), sc)
-		return err == nil && bytes.Contains(encodeTree(nil, tree), []byte(text))
-	}
+	parts := rowParts(r)
 	for _, key := range r.clientKeys() {
-		if c := r.Clients[key]; has(&c) {
-			return true
-		}
+		c := r.Clients[key]
+		parts = append(parts, &c)
 	}
-	for i := range r.Files {
-		if has(&r.Files[i]) {
-			return true
+	return slices.ContainsFunc(parts, func(part any) bool {
+		tree, err := structTree(reflect.ValueOf(part).Elem(), sc)
+		if err != nil {
+			return false
 		}
-	}
-	for _, s := range slices.Concat(r.Steps, r.Cleanup) {
-		if in := s.inner(); in != nil && has(in) {
-			return true
-		}
-	}
-	return false
+		dry := encodeTree(nil, tree)
+		return slices.ContainsFunc(texts, func(text string) bool { return bytes.Contains(dry, []byte(text)) })
+	})
 }
 
 // missing returns the first name, in byte order, that one table struct names and that

@@ -227,11 +227,7 @@ func serveDownload(w http.ResponseWriter, r *http.Request) {
 // folder, so a script gets the true archive and a checksum that differs.
 func serveAsset(w http.ResponseWriter, r *http.Request, assets, rest string, bad bool) {
 	tag, file, ok := strings.Cut(rest, "/")
-	if !ok || !assetTagRE.MatchString(tag) || !assetFileRE.MatchString(file) {
-		http.NotFound(w, r)
-		return
-	}
-	if assets == "" {
+	if assets == "" || !ok || !assetTagRE.MatchString(tag) || !assetFileRE.MatchString(file) {
 		http.NotFound(w, r)
 		return
 	}

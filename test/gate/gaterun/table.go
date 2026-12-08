@@ -112,11 +112,11 @@ func (c ChromeSpec) seeded() bool { return c.ProfileSeed }
 func (c ChromeSpec) links() bool { return c.Link && c.Ext != extNext }
 
 // bare reports whether the runner never pairs the home of the row: a home with
-// profile_seed false and with no registration file, with the copy ext-next, or with
-// link false. Its first start is scratch start only, and a ready loop on it names no
+// profile_seed false and with no registration file, or with no wait for the host link
+// (links). Its first start waits for no host link, and a ready loop on it names no
 // profile, because the daemons have no pairing record.
 func (c ChromeSpec) bare() bool {
-	return !c.Off && !c.seeded() && (!c.Registered || c.Ext == extNext || !c.Link)
+	return !c.Off && !c.seeded() && (!c.Registered || !c.links())
 }
 
 // homeSpec returns what the setup of the own home of the row needs.

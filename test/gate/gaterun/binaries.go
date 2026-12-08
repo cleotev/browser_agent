@@ -26,11 +26,11 @@ func needsOf(rows []*Row) binNeed {
 	if anyChrome(rows) {
 		need = binNeed{lba: true, scratch: true, uidrive: true, server: true}
 	}
-	names := func(text string) bool {
-		return slices.ContainsFunc(rows, func(r *Row) bool { return rowHas(r, text) })
+	names := func(texts ...string) bool {
+		return slices.ContainsFunc(rows, func(r *Row) bool { return rowHas(r, texts...) })
 	}
 	need.next = names("<bin>/lba-next")
-	need.release = names("/release/") || names("/release-bad/")
+	need.release = names("/release/", "/release-bad/")
 	return need
 }
 
@@ -85,7 +85,8 @@ func vcsOf(settings []debug.BuildSetting) (revision, modified string) {
 // and vcs.modified equal those of gaterun. uidrive is not older than its source
 // below root. The folder release only has to be there. The check prints its own lines
 // on w: NOTE lines, and then one PASS line or one FAIL line. After a FAIL line it
-// returns errBinaries. Each FAIL line names the make target that builds the program.
+// returns errBinaries. A FAIL line for a program that is missing or stale names the make
+// target that builds it.
 //
 // Limit: two builds from one changed tree both have vcs.modified=true, so a source
 // change between them does not show.
@@ -146,7 +147,7 @@ func checkBinaries(bin, root string, need binNeed, w io.Writer) error {
 			return fail("the source of uidrive: %v", err)
 		}
 		if built.ModTime().Before(source.ModTime()) {
-			return fail("uidrive is stale, run make gate-run-tools")
+			return fail("uidrive is stale, run make %s", runTools)
 		}
 		return nil
 	}

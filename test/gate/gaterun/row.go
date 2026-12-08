@@ -244,37 +244,32 @@ func (rr *rowRun) setMarks() {
 func (rr *rowRun) startChrome() error { return rr.chromeStart(rr.row.Chrome.links()) }
 
 // chromeStart starts the scratch Chrome of the row, and with link it waits for the host
-// link. On an unpaired home this is the first normal start of the home: it pairs the
-// browser first, and it runs the seed only when the row names a host of the page
-// server. A bare row (ChromeSpec.bare) never pairs: its first start is scratch start
-// only, and a later ready loop names no profile, as in pairHome, because the daemons of
-// the home have no pairing record. A start with no ready loop waits for a window of the
-// Chrome instead, so that a ui step can be the next step.
+// link. With no link it waits for a window of the Chrome, so that a ui step can be the
+// next step. On an unpaired home this is the first normal start of the home: it pairs
+// the browser first, and it runs the seed only when the row names a host of the page
+// server. A bare row (ChromeSpec.bare) never pairs. Its first start waits for no link,
+// because the home can have no registration file yet, and a later ready loop names no
+// profile, as in pairHome, because the daemons of the home have no pairing record.
 func (rr *rowRun) chromeStart(link bool) error {
 	e, h, c := rr.e, rr.h, rr.row.Chrome
 	rr.scratch = true
 	if err := e.acts.startChrome(h, c.Profile, rr.ui); err != nil {
 		return err
 	}
-	errFile := filepath.Join(rr.dir, "ready.err")
-	if c.bare() {
-		first := h.unpaired
-		h.unpaired = false
-		if first || !link {
-			return rr.ui.waitWindow()
-		}
-		return e.acts.waitReady(h, nil, errFile)
-	}
-	if h.unpaired {
+	flags := []string{"--profile", c.Profile}
+	switch {
+	case c.bare():
+		flags, link = nil, link && !h.unpaired
+	case h.unpaired:
 		if err := e.pairHome(h, c.Profile, rr.ui, usesServer(rr.row)); err != nil {
 			return fmt.Errorf("the pairing in the first start of the row: %w", err)
 		}
-		h.unpaired = false
 	}
+	h.unpaired = false
 	if !link {
 		return rr.ui.waitWindow()
 	}
-	return e.acts.waitReady(h, []string{"--profile", c.Profile}, errFile)
+	return e.acts.waitReady(h, flags, filepath.Join(rr.dir, "ready.err"))
 }
 
 // startClient starts the daemon of one client and keeps its initialize result. Its
@@ -310,17 +305,20 @@ func (rr *rowRun) startClient(key string) error {
 // never a build that ignores the scratch variables.
 func (rr *rowRun) gateProgram(path string) (string, error) {
 	path = filepath.Clean(path)
-	inside := false
-	for _, dir := range []string{rr.e.bin, rr.h.root, rr.h.home} {
-		inside = inside || dir != "" && strings.HasPrefix(path, filepath.Clean(dir)+string(filepath.Separator))
-	}
-	if !inside {
+	dirs := []string{rr.e.bin, rr.h.root, rr.h.home}
+	if !slices.ContainsFunc(dirs, func(dir string) bool { return under(path, dir) }) {
 		return "", fmt.Errorf("the program %s is outside the gate folders", path)
 	}
 	if err := needTag(path); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// under reports whether a clean path lies below a folder. No path is under "", the
+// home of a row with no Chrome.
+func under(path, dir string) bool {
+	return dir != "" && strings.HasPrefix(path, filepath.Clean(dir)+string(filepath.Separator))
 }
 
 // writeFile writes one file of the row below the root, or the registration file of
@@ -332,7 +330,7 @@ func (rr *rowRun) writeFile(spec *FileSpec) error {
 	}
 	path := filepath.Clean(f.Path)
 	registration := !rr.row.Chrome.Off && path == rr.h.registration()
-	if !registration && !strings.HasPrefix(path, filepath.Clean(rr.h.root)+string(filepath.Separator)) {
+	if !registration && !under(path, rr.h.root) {
 		return fmt.Errorf("the path %s is outside the root", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

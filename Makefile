@@ -252,6 +252,8 @@ acceptance-m4-lifecycle: gate-awake gate-run-tools
 
 .PHONY: gate-archive investigate-m5 acceptance-m5 acceptance-m5-lifecycle
 
+# GATE_NEXT_VERSION must equal nextRelease of test/gate/gaterun/tapcopy.go, the version
+# of the copy ext-next.
 GATE_VERSIONS ?= 0.5.0 0.5.1
 GATE_NEXT_VERSION ?= 0.6.0
 VERSION_VAR := github.com/cleotev/browser_agent/internal/version.Release
