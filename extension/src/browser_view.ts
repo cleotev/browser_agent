@@ -1,8 +1,10 @@
 // The block "This browser" of the side panel (spec 17.3, Profile pick; UI states B1
-// to B8). The read-only states repaint only when their content changes, and the form
-// keeps its own state, so a repaint of stored state never rebuilds a field that the
-// person edits. All page and client strings go through textContent or a text node.
+// to B9, B9 from spec 17.6, D29). The read-only states repaint only when their content
+// changes, and the form keeps its own state, so a repaint of stored state never rebuilds
+// a field that the person edits. All page and client strings go through textContent or a
+// text node.
 
+import { guideLink } from "./program_view.js";
 import { block, button, buttonRow, RECORD_NOTE, termRow, textElement } from "./view_parts.js";
 import type { Profile } from "./proto.js";
 import type { BindPickMessage, Clients } from "./store.js";
@@ -23,6 +25,11 @@ const SAVING = "Saving…";
 const SAVE_FAILED = "No client saved the pick. Try again.";
 const NO_DAEMON = "Start an MCP client, then pick again.";
 const NO_LIST = "LBA could not read the profile list.";
+// State B9: macOS refused the read of Local State (spec 17.6, S19, D29; #497).
+const NO_ACCESS = "macOS does not let LBA read the profile list of Chrome.";
+const NO_ACCESS_STEP = "Give Full Disk Access to the app that starts your MCP client, for example Terminal:";
+const NO_ACCESS_PATH = "System Settings > Privacy & Security > Full Disk Access";
+const NO_ACCESS_HELP = "Then quit that app, open it again, start the MCP client again, and pick again.";
 
 // The panel owns the wait for the hello of a pick, because Chrome can stop the
 // worker and its timers (UI states B6 and B7).
@@ -41,6 +48,9 @@ export interface BrowserView {
   // The record of each live paired client, in key order. The first is the current one.
   records: ProfilePick[];
   profiles: Profile[]; // The union by directory over live clients.
+  // A live client has profiles_error "no_access": macOS refused its read of Local State
+  // (spec 17.6, S19).
+  profilesRefused: boolean;
 }
 
 const samePick = (a: ProfilePick, b: ProfilePick): boolean =>
@@ -53,20 +63,23 @@ const samePick = (a: ProfilePick, b: ProfilePick): boolean =>
 export function selectBrowser(clients: Clients, live: string[]): BrowserView {
   const records: ProfilePick[] = [];
   const names = new Map<string, string>();
+  let profilesRefused = false;
   for (const id of live.toSorted()) {
-    const { paired, label, profile_directory, profiles = [] } = clients[id];
+    const { paired, label, profile_directory, profiles = [], profiles_error } = clients[id];
     if (paired && typeof label === "string" && typeof profile_directory === "string") {
       records.push({ profile_directory, label });
     }
     for (const { directory, name } of profiles) {
       if (!names.has(directory)) names.set(directory, name);
     }
+    if (profiles_error === "no_access") profilesRefused = true;
   }
   const directories = [...names.keys()].sort();
   return {
     connected: live.length > 0,
     records,
     profiles: directories.map((directory) => ({ directory, name: names.get(directory) ?? "" })),
+    profilesRefused,
   };
 }
 
@@ -94,6 +107,23 @@ function statusBlock(doc: Document, content: StatusContent, open: () => void): H
   pick.disabled = !connected;
   const note = connected ? [] : [textElement(doc, "p", NO_DAEMON)];
   return block(doc, title, rows, ...note, buttonRow(doc, pick));
+}
+
+// B8 with no list, or B9 when macOS refused the read (spec 17.6, D29): the reason, the step
+// with the settings path, the help line, then Cancel and the link to the fault guide.
+function noListBlock(doc: Document, refused: boolean, cancel: () => void): HTMLElement {
+  const title = textElement(doc, "h2", PICK_TITLE);
+  const leave = button(doc, CANCEL, cancel);
+  if (!refused) return block(doc, title, textElement(doc, "p", NO_LIST), buttonRow(doc, leave));
+  return block(
+    doc,
+    title,
+    textElement(doc, "p", NO_ACCESS, "error"),
+    textElement(doc, "p", NO_ACCESS_STEP),
+    textElement(doc, "p", NO_ACCESS_PATH, "path"),
+    textElement(doc, "p", NO_ACCESS_HELP, "help"),
+    buttonRow(doc, leave, guideLink(doc, "b9")),
+  );
 }
 
 type Phase = "edit" | "saving" | "failed";
@@ -157,8 +187,8 @@ function profileFieldset(
 }
 
 export function browserPainter(doc: Document, area: HTMLElement): (view: BrowserView) => void {
-  let latest: BrowserView = { connected: false, records: [], profiles: [] };
-  let atStatus = true; // B1, B2, or B5 shows, not B8 or the form.
+  let latest: BrowserView = { connected: false, records: [], profiles: [], profilesRefused: false };
+  let atStatus = true; // B1, B2, or B5 shows, not B8, B9, or the form.
   let shown: string | undefined; // The content of the status block on show.
   let form: Form | null = null;
 
@@ -181,7 +211,8 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
     paintStatus();
   }
 
-  // B8 comes only from this click, and stays until Cancel or B5.
+  // B8 and B9 come only from this click, and stay until Cancel or B5. A list wins over
+  // the key: with a union that is not empty the form opens.
   function open(): void {
     if (latest.profiles.length === 0) showNoList();
     else showForm(current());
@@ -189,14 +220,7 @@ export function browserPainter(doc: Document, area: HTMLElement): (view: Browser
 
   function showNoList(): void {
     atStatus = false;
-    area.replaceChildren(
-      block(
-        doc,
-        textElement(doc, "h2", PICK_TITLE),
-        textElement(doc, "p", NO_LIST),
-        buttonRow(doc, button(doc, CANCEL, leave)),
-      ),
-    );
+    area.replaceChildren(noListBlock(doc, latest.profilesRefused, leave));
   }
 
   // The form keeps the list that it opened with. From B2 the record is null, so no

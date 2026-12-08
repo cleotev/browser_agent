@@ -1,5 +1,5 @@
 // The block "This browser" of the side panel: UI states B1 to B8 of spec 17.3
-// (Profile pick), and the panel half of the UC30 chain.
+// (Profile pick) and B9 of spec 17.6 (D29), and the panel half of the UC30 chain.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -12,6 +12,7 @@ import {
   bootPicker,
   BROWSER,
   CLIENT,
+  clientGone,
   daemonHello,
   type Env,
   flush,
@@ -28,6 +29,7 @@ import {
   type FakeElement,
   find,
   findAll,
+  shape,
   textsOf,
   typeInto,
 } from "./fake_dom.ts";
@@ -41,6 +43,18 @@ const FAMILY = "👨‍👩‍👧"; // 5 code points, 8 UTF-16 units.
 
 const B1 = ["This browser", "Profile", "Profile 1", "Label", "Work", "Change"];
 const B8 = ["Pick the profile of this browser", "LBA could not read the profile list.", "Cancel"];
+// State B9 of spec 17.6 (D29; #497), word for word and in the order of the design spec.
+const B9 = [
+  "Pick the profile of this browser",
+  "macOS does not let LBA read the profile list of Chrome.",
+  "Give Full Disk Access to the app that starts your MCP client, for example Terminal:",
+  "System Settings > Privacy & Security > Full Disk Access",
+  "Then quit that app, open it again, start the MCP client again, and pick again.",
+  "Cancel",
+  "Open the fault guide",
+];
+const B9_GUIDE =
+  "https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#macos-does-not-let-lba-read-the-profile-list";
 const FORM = [
   "Pick the profile of this browser",
   "Profile",
@@ -133,6 +147,22 @@ async function pickAndSave(doc: FakeDocument, row: string, label: string) {
   await press(rowOf(doc, row));
   await typed(doc, label);
   await press(buttonOf(doc, "Save"));
+}
+
+// B9: the texts, the parts in order, Cancel then the link to the part of the fault guide in
+// a new tab, and no field.
+function assertB9(doc: FakeDocument) {
+  const shownBlock = blockOf(doc);
+  assert.deepEqual(textsOf(shownBlock), B9);
+  assert.deepEqual(shape(shownBlock), ["h2", "p.error", "p", "p.path", "p.help", "div.buttons"]);
+  const row = shownBlock.nodes.at(-1) as FakeElement;
+  assert.deepEqual(shape(row), ["button", "a"]);
+  const link = row.nodes[1] as FakeElement;
+  assert.deepEqual(
+    ["href", "target", "rel"].map((name) => link.getAttribute(name)),
+    [B9_GUIDE, "_blank", "noopener noreferrer"],
+  );
+  assert.deepEqual(inputsOf(doc), []);
 }
 
 function wantDisabled(doc: FakeDocument, disabled: boolean) {
@@ -366,7 +396,71 @@ for (const [what, profiles] of [
   });
 }
 
-type Reach = (t: TestContext, doc: FakeDocument) => Promise<void>;
+test("B9 a refused read: the hello key is stored with its list, and with an empty union a press of Pick a profile or Change shows B9, with no key B8, and with a list the form", async (t) => {
+  const env = await bootPicker(t);
+  const stored = () => env.chrome.storage.session.data.clients[CLIENT];
+  const keyOf = () => [stored().profiles, stored().profiles_error];
+  const refused = { ...readFixture("event_hello_daemon_profiles_error.json"), client: CLIENT };
+
+  // 1 and 2. The key goes with the list of its hello, and a hello with no list keeps both.
+  env.port.deliver(refused);
+  await flush();
+  assert.deepEqual(keyOf(), [[], "no_access"]);
+  env.port.deliver(daemonHello());
+  await flush();
+  assert.deepEqual(keyOf(), [[], "no_access"], "a hello with no list keeps the list and the key");
+
+  // 3. Pick a profile of B2 shows B9.
+  const doc = await openPanel(env);
+  assert.deepEqual(shown(doc), B2);
+  await press(buttonOf(doc, "Pick a profile"));
+  assertB9(doc);
+
+  // 4 and 5. A list with no key clears the key, B9 stays until Cancel, and Cancel shows B2.
+  await hello(env, {});
+  assert.deepEqual(stored().profiles, PROFILES);
+  assert.equal(Object.hasOwn(stored(), "profiles_error"), false);
+  assertB9(doc);
+  await press(buttonOf(doc, "Cancel"));
+  assert.deepEqual(shown(doc), B2);
+
+  // 6. With a union that is not empty the form opens, whatever the key.
+  env.port.deliver({ ...refused, client: "777" });
+  await flush();
+  await press(buttonOf(doc, "Pick a profile"));
+  assert.deepEqual(shown(doc), form());
+  await press(buttonOf(doc, "Cancel"));
+
+  // 7. The key of a gone client counts for nothing, and another value is no key: B8.
+  env.port.deliver(clientGone("777"));
+  await flush();
+  env.port.deliver(daemonHello({ profiles: [], profiles_error: "denied" }));
+  await flush();
+  assert.deepEqual(stored().profiles, []);
+  assert.equal(Object.hasOwn(stored(), "profiles_error"), false);
+  await press(buttonOf(doc, "Pick a profile"));
+  assert.deepEqual(shown(doc), B8);
+  await press(buttonOf(doc, "Cancel"));
+  assert.deepEqual(shown(doc), B2);
+
+  // 8. Change of B1 shows B9 too, and Cancel goes back to B1.
+  env.port.deliver({ ...refused, label: "Work", profile_directory: "Profile 1", paired: true });
+  await flush();
+  assert.deepEqual(shown(doc), B1);
+  await press(buttonOf(doc, "Change"));
+  assertB9(doc);
+  await press(buttonOf(doc, "Cancel"));
+  assert.deepEqual(shown(doc), B1);
+
+  // 9. No live client gives B5 from B9.
+  await press(buttonOf(doc, "Change"));
+  assertB9(doc);
+  env.port.deliver(clientGone());
+  await flush();
+  assert.deepEqual(shown(doc), B5);
+});
+
+type Reach =(t: TestContext, doc: FakeDocument) => Promise<void>;
 
 // Each form state, reached from an open form, and its texts. The row click is a no-op
 // in a form from B1, where that radio is already checked.
