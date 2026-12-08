@@ -105,7 +105,7 @@ Chrome saves each tab group of the agent as a saved tab group, with its title an
 
 ## What ends when the extension updates or Chrome starts again
 
-Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours: a new folder, and a press of the reload control of the extension. The part "Upgrade" of the [README](../../README.md#upgrade) has the steps. That reload ends the states below, and a Chrome restart ends the same states. The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (from general knowledge of Chrome).
+Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours: a new folder, and a press of the reload control of the extension. The part "Upgrade" of the [README](../../README.md#upgrade) has the steps. That reload ends the states below, and a Chrome restart ends the same states. The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (a test run of LBA of 2026-12-07 on Chrome 158; see "file_upload and the file access switch").
 
 What ends:
 
@@ -128,7 +128,7 @@ What stays: each "Always allow" answer, each allowed category, and the browser I
 
 ## file_upload and the file access switch
 
-`file_upload` needs the Chrome setting "Allow access to file URLs" of the extension. A copy of the extension from the release zip has that access by default, and Chrome shows the switch for it on the details page of the extension, which you open from the Extensions page (from the Chromium source, and a test run of LBA of 2026-12-07 on Chrome 158). When the switch is off, `file_upload` returns `file_access_off`, and the fix of that error names the setting: `Ask the user to turn on "Allow access to file URLs" for the LBA extension on the Extensions page of Chrome.` A change of the switch can make Chrome load the extension again, which ends the states of the part above. In the test run of 2026-12-07, each change of the switch made Chrome load the extension again.
+`file_upload` needs the Chrome setting "Allow access to file URLs" of the extension. A copy of the extension from the release zip has that access by default, and Chrome shows the switch for it on the details page of the extension, which you open from the Extensions page (from the Chromium source, and a test run of LBA of 2026-12-07 on Chrome 158). When the switch is off, `file_upload` returns `file_access_off`, and the fix of that error names the setting: `Ask the user to turn on "Allow access to file URLs" for the LBA extension on the Extensions page of Chrome.` A change of the switch can make Chrome load the extension again, which ends the states of the part above: in the test run of 2026-12-07, each change of the switch did.
 
 ## The tools for files, the clipboard, and developers
 
