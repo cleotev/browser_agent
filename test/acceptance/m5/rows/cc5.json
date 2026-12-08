@@ -1,0 +1,63 @@
+[
+  {"id": "CC5-min", "step": "g1", "uc": ["UC20"], "proves": ["CC5"], "tags": [],
+   "title": "A policy file with only the section Block tools and the item navigate takes navigate out of the tool list, a call of navigate by name returns tool_blocked with the source user and loads no page, and browser_status shows the count 1",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [
+     {"path": "$root/config/policy.md", "mode": "0600", "text": "## Block tools\n\n- navigate\n"},
+     {"path": "$root/cc5/list.json", "mode": "0600", "text": "[{\"method\": \"tools/list\"}]\n"}
+   ],
+   "steps": [
+     {"kind": "cmd", "argv": ["$bin/probe", "--calls", "$root/cc5/list.json", "--client-name", "cc5-list", "--", "$bin/lba", "mcp"], "as": "list", "timeout": "60s",
+      "expect": {"exit": 0, "out": ["\\\"name\\\":\\\"tab_open\\\""], "not_out": ["\\\"name\\\":\\\"navigate\\\""]}},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true, "user_policy": "ok", "user_policy_tools": 1, "user_policy_rules": 0, "user_policy_skipped": 0}}}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$local/m22/plain-a.html"}, "as": "nav",
+      "expect": {"code": "tool_blocked", "source": "user"}},
+     {"kind": "save", "name": "message", "from": "nav", "path": "message"},
+     {"kind": "save", "name": "fix", "from": "nav", "path": "fix"},
+     {"kind": "cmd", "argv": ["/bin/test", "$message", "=", "the tool navigate is blocked"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/test", "$fix", "=", "Ask the user. A policy blocks this tool."], "expect": {"exit": 0}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "check", "what": "report", "match": {"page": "plain-a", "ev": "load"}, "count": 0},
+     {"kind": "check", "what": "report", "match": {"host": "localhost:$port"}, "count": 0},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "code": "tool_blocked"}},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
+      "expect": {"has": {"page": {"title": "LBA m22 counter"}}}}
+   ]},
+  {"id": "CC5-full", "step": "g1", "uc": ["UC20"], "proves": ["CC5"], "tags": [],
+   "title": "A policy file with a Block section, the banned tools navigate and file_upload, and one unknown tool name takes both tools out of the list, refuses a call of each with tool_blocked, counts 2 banned tools and 1 skipped item, and keeps the site block and the other tools at work",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [
+     {"path": "$root/config/policy.md", "mode": "0600", "text": "## Block\n\n- localhost:$port\n\n## Block tools\n\n- navigate\n- file_upload\n- no_such_tool\n"},
+     {"path": "$root/cc5/list.json", "mode": "0600", "text": "[{\"method\": \"tools/list\"}]\n"}
+   ],
+   "steps": [
+     {"kind": "cmd", "argv": ["$bin/probe", "--calls", "$root/cc5/list.json", "--client-name", "cc5-list", "--", "$bin/lba", "mcp"], "as": "list", "timeout": "60s",
+      "expect": {"exit": 0, "out": ["\\\"name\\\":\\\"tab_open\\\"", "\\\"name\\\":\\\"browser_status\\\""], "not_out": ["\\\"name\\\":\\\"navigate\\\"", "\\\"name\\\":\\\"file_upload\\\""]}},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true, "user_policy": "ok", "user_policy_tools": 2, "user_policy_rules": 1, "user_policy_skipped": 1}}}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$base/m22/plain-a.html"}, "as": "nav",
+      "expect": {"code": "tool_blocked", "source": "user"}},
+     {"kind": "call", "client": "a", "tool": "file_upload", "args": {"tab_id": "$tab_id", "ref": "e1", "path": "$repo/test/pages/m4/files/note.txt"}, "as": "upload",
+      "expect": {"code": "tool_blocked", "source": "user"}},
+     {"kind": "save", "name": "upload_message", "from": "upload", "path": "message"},
+     {"kind": "cmd", "argv": ["/bin/test", "$upload_message", "=", "the tool file_upload is blocked"], "expect": {"exit": 0}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$local/m22/plain-b.html"}, "as": "blocked_site",
+      "expect": {"code": "site_blocked", "source": "user"}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "check", "what": "report", "match": {"page": "plain-a", "ev": "load"}, "count": 0},
+     {"kind": "check", "what": "report", "match": {"page": "plain-b", "ev": "load"}, "count": 0},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "file_upload", "client": "gate-alpha", "code": "tool_blocked"}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/plain-c.html"}, "as": "open_c",
+      "expect": {"has": {"page": {"url": "$base/m22/plain-c.html"}, "result": {}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "plain-c", "ev": "load"}, "timeout": "10s"}
+   ]}
+]
