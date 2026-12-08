@@ -283,11 +283,7 @@ func TestHostMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		origin, err := json.Marshal(fakeext.DefaultOrigin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if env.Tool != hostTool || !bytes.Contains(env.Args, origin) {
+		if env.Tool != hostTool || !strings.Contains(string(env.Args), strconv.Quote(fakeext.DefaultOrigin)) {
 			t.Errorf("message = %+v, args %s", env, env.Args)
 		}
 	})

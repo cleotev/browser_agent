@@ -275,7 +275,8 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 	}
 }
 
-// An argument close to an origin must not start the host.
+// An argument close to an origin has no origin prefix. So it is a usage error with the
+// code 2, not a refused origin, and it must not start the host.
 func TestNearOriginIsUsage(t *testing.T) {
 	for _, arg := range []string{"chrome-extension:/abc/", "Chrome-Extension://abc/", "xchrome-extension://abc/", ""} {
 		t.Run(arg, func(t *testing.T) {

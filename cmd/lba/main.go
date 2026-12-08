@@ -50,7 +50,8 @@ func run(args []string, stderr io.Writer) int {
 		mode := args[0]
 		if strings.HasPrefix(mode, install.OriginPrefix) {
 			if !install.AllowedOrigin(mode) {
-				// The text holds no part of the argument.
+				// The argument comes from a program that is not known, so the line
+				// does not repeat it.
 				logLast(stderr, "lba host: this origin is not the LBA extension\n")
 				return 1
 			}
