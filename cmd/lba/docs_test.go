@@ -205,92 +205,81 @@ func TestSecurityCitesRealTestsAndRows(t *testing.T) {
 	})
 }
 
-// modeDocs are the user documents whose commands run lba with a mode (#505).
-var modeDocs = []string{"README.md"}
+// userDocs are the user documents whose commands TestUserDocsNameRealModes reads (#505,
+// #506).
+var userDocs = []string{"README.md", "docs/user/FAULTS.md", "docs/user/UNINSTALL.md"}
 
-// lbaMode returns the second word of a command whose first word is lba or a path that
-// ends in /lba, with no quotation marks. A first word in quotation marks runs to the
-// closing mark, as "$(go env GOPATH)/bin/lba". A command with no second word, as the
-// path of the program alone, has no mode. An error line of a mode, as "lba uninstall:
-// <error>", names its mode with a colon.
-func lbaMode(command string) (string, bool) {
-	c := strings.TrimSpace(command)
-	first, rest, _ := strings.Cut(c, " ")
-	if len(c) > 1 && (c[0] == '"' || c[0] == '\'') {
-		if word, after, ok := strings.Cut(c[1:], c[:1]); ok {
-			first, rest = word, after
-		}
-	}
-	words := strings.Fields(rest)
-	if (first != "lba" && !strings.HasSuffix(first, "/lba")) || len(words) == 0 {
-		return "", false
-	}
-	return strings.TrimSuffix(strings.Trim(words[0], `"'`), ":"), true
+var (
+	// fenceLine opens or closes a fenced code block, with the info string after the marks.
+	fenceLine = regexp.MustCompile("^\\s*(```|~~~)(.*)$")
+	// lbaCommand is a command of the program: lba, or a path that ends in /lba, also in
+	// quotation marks as "$(go env GOPATH)/bin/lba", then a space and the next word. A
+	// word of a stderr line such as "lba mcp: ..." ends at its colon.
+	lbaCommand = regexp.MustCompile(`^(?:lba|\S*/lba|"[^"]*/lba") ([^\s:]+)`)
+)
+
+// docCommand is the word after the program name of one lba command of a document, with
+// the number of its line.
+type docCommand struct {
+	word string
+	line int
 }
 
-// modeProblems returns one line for each command of text with a mode that is not one of
-// modes, and the count of the commands with a mode. A command is an inline code span
-// outside a fenced block, or a line of a fenced block with the info string sh. Another
-// fenced block holds output, as the line lba 0.5.0 of lba version, so it is not read.
-func modeProblems(text string, modes []string) (problems []string, checked int) {
-	inFence, info, n := false, "", 0
-	for line := range strings.Lines(text) {
-		n++
-		line = strings.TrimSuffix(line, "\n")
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "```"); ok {
-			inFence, info = !inFence, strings.TrimSpace(rest)
+// docCommands returns each lba command of doc: each code span, and each line of a fenced
+// code block, that starts with lba or with a path that ends in /lba. A block with the
+// info string text holds the output of a command, as the line "lba 0.5.0" that lba
+// version prints, so its lines are no commands.
+func docCommands(doc string) []docCommand {
+	var cmds []docCommand
+	fence, output := false, false
+	for n, line := range strings.Split(doc, "\n") {
+		if m := fenceLine.FindStringSubmatch(line); m != nil {
+			fence = !fence
+			output = fence && strings.TrimSpace(m[2]) == "text"
 			continue
 		}
-		var commands []string
-		if !inFence {
+		var texts []string
+		if fence && !output {
+			texts = []string{strings.TrimSpace(line)}
+		} else if !fence {
 			for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
-				commands = append(commands, m[1])
+				texts = append(texts, m[1])
 			}
-		} else if info == "sh" {
-			commands = []string{line}
 		}
-		for _, c := range commands {
-			mode, ok := lbaMode(c)
-			if !ok {
-				continue
-			}
-			checked++
-			if !slices.Contains(modes, mode) {
-				problems = append(problems, fmt.Sprintf("line %d: %q has the mode %s, which is none of %s",
-					n, c, mode, strings.Join(modes, ", ")))
+		for _, text := range texts {
+			if m := lbaCommand.FindStringSubmatch(text); m != nil {
+				cmds = append(cmds, docCommand{m[1], n + 1})
 			}
 		}
 	}
-	return problems, checked
+	return cmds
 }
 
-// Each command of a user document runs a mode of the help text (spec 17.6, S7; #505).
-// usage is the help text, which run prints for an unknown mode (TestRunUnknownMode).
+// A user document that names an lba command that is no mode sends a stranger to the usage
+// text. The modes come from the help text (usageModes), so a new or renamed mode needs no
+// change here.
 func TestUserDocsNameRealModes(t *testing.T) {
-	modes := usageModes(usage)
-	for _, doc := range modeDocs {
-		problems, checked := modeProblems(readRepoFile(t, doc), modes)
-		for _, p := range problems {
-			t.Errorf("%s: %s", doc, p)
+	modes := usageModes()
+	for _, doc := range userDocs {
+		cmds := docCommands(readRepoFile(t, doc))
+		t.Logf("%s names %d lba commands", doc, len(cmds))
+		// A pattern that no longer matches the document would pass each command unread.
+		if len(cmds) == 0 {
+			t.Errorf("%s: no lba command found", doc)
 		}
-		// A scan that no longer finds the commands would pass each one unread.
-		if checked == 0 {
-			t.Errorf("%s: read no command of lba with a mode; want at least 1", doc)
+		for _, c := range cmds {
+			if !slices.Contains(modes, c.word) {
+				t.Errorf("%s:%d: lba %s is no mode of lba", doc, c.line, c.word)
+			}
 		}
 	}
 
-	t.Run("a changed line fails", func(t *testing.T) {
-		text := "```sh\nlba doctr\n\"$HOME/.local/bin/lba\" regster\n~/.local/bin/lba\n```\n\n" +
-			"Run `lba versoin`, then `lba version`. `lba uninstall: 1 MCP client sessions use LBA now.`\n\n" +
-			"```text\nlba 0.5.0\n```\n"
-		problems, checked := modeProblems(text, modes)
-		if checked != 5 || len(problems) != 3 {
-			t.Errorf("checked %d commands with the problems %q, want 5 commands and 3 problems", checked, problems)
-		}
-		for i, want := range []string{"doctr", "regster", "versoin"} {
-			if i < len(problems) && !strings.Contains(problems[i], want) {
-				t.Errorf("problem %d is %q, want one with %s", i, problems[i], want)
-			}
+	t.Run("docCommands reads the code spans and the lines of a fence", func(t *testing.T) {
+		doc := "Run `lba regster`.\n\n```sh\n~/.local/bin/lba statuss\n\"$(go env GOPATH)/bin/lba\" registr\n```\n\n" +
+			"`lba mcp: a line` and `lba.host.json`.\n\n```text\nlba 0.5.0\n```\n"
+		want := []docCommand{{"regster", 1}, {"statuss", 4}, {"registr", 5}, {"mcp", 8}}
+		if got := docCommands(doc); !slices.Equal(got, want) {
+			t.Errorf("docCommands = %v, want %v", got, want)
 		}
 	})
 }
