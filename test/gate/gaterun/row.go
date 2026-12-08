@@ -288,8 +288,7 @@ func (rr *rowRun) startClient(key string) error {
 		}
 		c.Program = path
 	}
-	// A row with sandbox starts its daemons under the profile (#493). The ready loop and
-	// the setup of the home use launcher.start, which takes no profile.
+	// A row with sandbox starts its daemons under the profile (#493).
 	profile := ""
 	if rr.row.Sandbox != "" {
 		profile = sandboxProfile(rr.e.repo, rr.row.Sandbox)

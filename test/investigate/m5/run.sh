@@ -69,7 +69,8 @@ INV5_SCRIPTS='run.sh k5_guest.sh k14_guest.sh k9_host.sh k13_host.sh'
 INV5_VERSIONS='0.5.0 0.5.1' # The gate archives of make gate-archive that the kit needs.
 # The key of the manifest that K7 tests (spec 17.6, S18).
 INV5_CSP="script-src 'self'; object-src 'self'; connect-src 'none'"
-# The profile of K6 (plan AM16). test/gate/sandbox/no-network.sb holds the same text (#493): change both together.
+# The profile of K6 (plan AM16), as its record holds it. test/gate/sandbox/no-network.sb of the gate rows has the
+# same text (#493). This copy is the text that K6 ran, so it stays when the file changes.
 INV5_SB='(version 1)
 (allow default)
 (deny network* (with send-signal SIGKILL))

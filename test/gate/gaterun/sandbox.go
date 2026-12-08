@@ -5,7 +5,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/install"
@@ -30,9 +29,6 @@ const (
 	// sandboxHostFile is the wrapper of the host, in the root of the home: $root/sandbox-host.
 	sandboxHostFile = "sandbox-host"
 )
-
-// sandboxNameForm is the form of a sandbox value: one file name with no extension.
-var sandboxNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // sandboxProfile returns the profile file of a sandbox value below the repository root.
 func sandboxProfile(root, name string) string {

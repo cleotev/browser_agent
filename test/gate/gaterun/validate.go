@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 	"github.com/cleotev/browser_agent/test/internal/repo"
@@ -23,8 +22,9 @@ import (
 var (
 	// A row id is a folder name of the evidence and a cell of the record.
 	rowIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	// An image name is a file name, and a cell of images.md.
-	imageNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	// An image name and a sandbox value (#493) are file names, with no extension. An
+	// image name is also a cell of images.md.
+	fileNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
 // reservedIDs are the names, in lower case, that a row can not have. A row starts with
@@ -71,13 +71,11 @@ func validate(t *Table) error {
 		}
 		seen[key] = r
 	}
-	// The repository root, found only when a row has the field sandbox.
-	root := sync.OnceValues(repo.Root)
 	for _, r := range t.Rows {
 		if err := validateRow(r); err != nil {
 			return rowError(r, err)
 		}
-		if err := sandboxFile(r, root); err != nil {
+		if err := sandboxFile(r); err != nil {
 			return rowError(r, err)
 		}
 	}
@@ -232,7 +230,7 @@ func validateSandbox(r *Row) error {
 	switch {
 	case r.Sandbox == "":
 		return nil
-	case !sandboxNameForm.MatchString(r.Sandbox):
+	case !fileNameForm.MatchString(r.Sandbox):
 		return fmt.Errorf("sandbox: the value %q is not a name of small letters, digits, and -", r.Sandbox)
 	case c.Off:
 		return errors.New("sandbox: needs a Chrome, and the row has chrome: false")
@@ -252,12 +250,13 @@ func validateSandbox(r *Row) error {
 }
 
 // sandboxFile is the rule of the field sandbox that reads the tree: the value names a
-// profile file of test/gate/sandbox. root finds the repository root.
-func sandboxFile(r *Row, root func() (string, error)) error {
+// profile file of test/gate/sandbox. Only a row with the field looks for the repository
+// root, so a table with no such row reads from any folder.
+func sandboxFile(r *Row) error {
 	if r.Sandbox == "" {
 		return nil
 	}
-	dir, err := root()
+	dir, err := repo.Root()
 	if err != nil {
 		return fmt.Errorf("sandbox: %w", err)
 	}
@@ -990,7 +989,7 @@ func (v *rowCheck) check(c *CheckStep) error {
 		switch {
 		case off:
 			return errors.New("a row with chrome: false has no image check")
-		case !imageNameForm.MatchString(k.Name):
+		case !fileNameForm.MatchString(k.Name):
 			return fmt.Errorf("the image name %q must have only a to z, 0 to 9, and -", k.Name)
 		case v.images[k.Name]:
 			return fmt.Errorf("the image name %q is two times in the row", k.Name)

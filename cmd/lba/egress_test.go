@@ -2,8 +2,7 @@ package main
 
 import (
 	"fmt"
-	"io/fs"
-	"os"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -53,7 +52,9 @@ func TestNoNetworkImports(t *testing.T) {
 			packages := 0
 			for line := range strings.Lines(runInRoot(t, "go", args...)) {
 				fields := strings.Fields(line)
-				if len(fields) == 0 {
+				// runInRoot gives stdout and stderr together, and a line of go on stderr,
+				// as "go: downloading ...", is no package of LBA.
+				if len(fields) == 0 || !strings.HasPrefix(fields[0], "github.com/cleotev/browser_agent/") {
 					continue
 				}
 				packages++
@@ -125,55 +126,33 @@ func scanSockets(text string) socketFinds {
 	return f
 }
 
-// productGoFiles returns each .go file under cmd/ and internal/ that is no test file.
-func productGoFiles(t *testing.T) []string {
-	t.Helper()
-	var files []string
-	for _, top := range []string{"cmd", "internal"} {
-		err := filepath.WalkDir(filepath.Join(repoRoot, top), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.Type().IsRegular() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
-				files = append(files, path)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	return files
-}
-
-// TestSocketsAreUnixOnly: each dial and each listen of the product code is on the
-// network "unix". On 2026-12-07 the walk finds one dial, in internal/host/conn.go, and
-// one listen, in internal/daemon/socket.go. A walk that finds no dial or no listen read
-// a wrong folder, and it must not pass.
+// TestSocketsAreUnixOnly: each dial and each listen of the product code, each .go file
+// under cmd/ and internal/ that is no test file, is on the network "unix". On
+// 2026-12-07 the walk finds one dial, in internal/host/conn.go, and one listen, in
+// internal/daemon/socket.go. A walk that finds no dial or no listen read a wrong folder,
+// and it must not pass.
 func TestSocketsAreUnixOnly(t *testing.T) {
 	dials, listens := 0, 0
-	for _, path := range productGoFiles(t) {
-		text, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+	for _, top := range []string{"cmd", "internal"} {
+		tree := treeFiles(t, filepath.Join(repoRoot, top))
+		for _, name := range slices.Sorted(maps.Keys(tree)) {
+			if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			rel := top + "/" + name
+			f := scanSockets(string(tree[name]))
+			for _, fault := range f.faults {
+				t.Errorf("%s: %s", rel, fault)
+			}
+			if f.dials > 0 {
+				t.Logf("%s: %d dial", rel, f.dials)
+			}
+			if f.listens > 0 {
+				t.Logf("%s: %d listen", rel, f.listens)
+			}
+			dials += f.dials
+			listens += f.listens
 		}
-		rel, err := filepath.Rel(repoRoot, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rel = filepath.ToSlash(rel)
-		f := scanSockets(string(text))
-		for _, fault := range f.faults {
-			t.Errorf("%s: %s", rel, fault)
-		}
-		if f.dials > 0 {
-			t.Logf("%s: %d dial", rel, f.dials)
-		}
-		if f.listens > 0 {
-			t.Logf("%s: %d listen", rel, f.listens)
-		}
-		dials += f.dials
-		listens += f.listens
 	}
 	if dials == 0 {
 		t.Error("the walk found no dial: the host dials the socket of the daemon")
