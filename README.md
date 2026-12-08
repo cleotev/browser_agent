@@ -38,7 +38,7 @@ less install.sh
 sh install.sh
 ```
 
-To build the program from source with Go 1.27, in place of the script, run these two commands. `go install` puts the program in `$(go env GOPATH)/bin`, or in the folder of the variable `GOBIN` when you set it. Then use that path where the steps below have `~/.local/bin/lba`.
+To build the program from source with Go 1.27, in place of the script, run these two commands. `go install` puts the program in `$(go env GOPATH)/bin`. When you set the variable `GOBIN`, it puts the program in that folder: then run `"$(go env GOBIN)/lba" register` in place of the second command. In the steps below, use the path of your program where they have `~/.local/bin/lba`.
 
 ```sh
 go install github.com/cleotev/browser_agent/cmd/lba@v0.5.0
@@ -116,7 +116,7 @@ Then check the install:
 lba doctor
 ```
 
-You see: the side panel shows "No client is connected.", and it shows no block "LBA program". `lba doctor` prints one line for each check, and no line starts with `fault`. A line that starts with `ok` or `note` is no fault. When a line starts with `fault`, do what the `fix:` line under it says, then run `lba doctor` again. A line `fault profiles` means that macOS does not let Terminal read the profile list of Chrome: step 5 has the fix, under "macOS does not let LBA read the profile list".
+You see: the side panel shows "No client is connected.", and it shows no block "LBA program". `lba doctor` prints one line for each check, and no line starts with `fault`. A line that starts with `ok` or `note` is no fault. When a line starts with `fault`, do what the `fix:` line under it says, then run `lba doctor` again. A line `fault profiles` with the text "macOS refuses the read" means that macOS does not let Terminal read the profile list of Chrome: step 5 has the fix, under "macOS does not let LBA read the profile list".
 
 ### 4. Add LBA to your MCP client
 
@@ -185,7 +185,7 @@ You see: the result of `browser_status` has `lba_version` and `host_version` wit
 
 - **The bind prompt.** When the client starts Chrome with `browser_launch`, LBA asks "Record this browser as \<label> (\<profile folder>) for \<client>?", with the line "This records a name. It does not start or stop the agent." Click "Confirm": it gives this Chrome profile a name for the agent. "Decline" stops no tool.
 - **The tab group.** The agent works in a tab group with the title "agent · \<client>", where \<client> is the name of your MCP client. It does not read or change a tab outside its group.
-- **The site prompt.** Before the agent reads or changes a page of a site, LBA asks "Allow \<client> to use \<site>?", with the buttons "Allow once", "Allow for this session", "Always allow", and "Decline". For a site that you want the agent to use now, click "Allow for this session". The answer holds until Chrome quits. "Always allow" keeps the answer in the Chrome profile. A saved answer holds for each MCP client on this computer.
+- **The site prompt.** Before the agent reads or changes a page of a site, LBA asks "Allow \<client> to use \<site>?", with the buttons "Allow once", "Allow for this session", "Always allow", and "Decline". For a site that you want the agent to use now, click "Allow for this session". The answer holds until Chrome quits, until the last window of the profile closes, or until the extension reloads or updates. "Always allow" keeps the answer in the Chrome profile. A saved answer holds for each MCP client on this computer.
 - **The debugger bar.** While the agent works in a tab, Chrome shows the bar `"Local Browser Agent" started debugging this browser`. Do not press "Cancel" on it while the agent works. On a new Chrome profile, the bar "Continue where you left off" can show in its place: [docs/user/FAULTS.md](docs/user/FAULTS.md) has the step, in the part on the debugger bar.
 - **The other prompts.** Before a purchase or a sign-up, LBA asks with "Allow" and "Decline". A download stays paused, with "Allow download" and "Decline". [docs/user/GUIDE.md](docs/user/GUIDE.md) has each prompt.
 - **macOS does not let LBA read the profile list.** The side panel can say "macOS does not let LBA read the profile list of Chrome.", and `browser_launch` can tell the client "macOS refused the read of the Chrome profile data". Then open System Settings > Privacy & Security > Full Disk Access, turn on the app that starts your MCP client (for example Terminal), quit that app and open it again, and start the client again. In the test runs of LBA, macOS 27.0.1 refused this read to a Terminal with no Full Disk Access, and macOS 26.6.2 allowed it. The part [macOS does not let LBA read the profile list](docs/user/FAULTS.md#macos-does-not-let-lba-read-the-profile-list) of FAULTS.md has more.
