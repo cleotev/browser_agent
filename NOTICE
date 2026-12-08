@@ -382,6 +382,7 @@ shall terminate as of the date such litigation is filed.
 
 Component: Go standard library and runtime, embedded in every lba program
 License: BSD-3-Clause
+Version: go1.27.4
 
 Copyright 2009 The Go Authors.
 

@@ -8,7 +8,7 @@ EXT_STAMP := extension/node_modules/.stamp
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
 	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c \
 	investigate-m4 acceptance-m4 acceptance-m4-lifecycle \
-	release release-archive public-tree vulncheck
+	release release-archive package public-tree vulncheck
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -109,7 +109,8 @@ vet:
 # commit of the tag v<VERSION>, with a clean tree. The folder release/ gets four built
 # files beside its tracked text files: lba, lba-<VERSION>-darwin-arm64.tar.gz, the
 # .sha256 file of the archive, and install.sh, the copy of the script of the repository
-# root (#489). No recipe removes the folder itself.
+# root (#489). make package adds the extension zip (#490). No recipe removes the folder
+# itself.
 RELEASE_DIR ?= release
 RELEASE_ARCHIVE = lba-$(VERSION)-darwin-arm64.tar.gz
 RELEASE_FILES = "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256" "$(RELEASE_DIR)/install.sh"
@@ -158,8 +159,14 @@ release:
 	@$(MAKE) -s --no-print-directory release-archive || { rm -rf "$(RELEASE_DIR)/pack" $(RELEASE_FILES); exit 1; }
 	@cat "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"
 
+# $(call HAS_NOTICES,<artifact>,<command that writes one member of it>): LICENSE and
+# NOTICE of the artifact must be the files of this tree, byte for byte (plan UC18, #490).
+# Else the recipe prints one line, removes the artifact, and exits 1.
+HAS_NOTICES = for f in LICENSE NOTICE; do $(2) "$(1)" $$f 2>/dev/null | cmp -s - $$f || \
+	{ echo "make $@: $(1) has no $$f of this tree"; rm -f "$(1)"; exit 1; }; done
+
 # The files of spec 17.6, S12. Fixed times, owners, and modes, and no gzip time, so two
-# runs give the same bytes.
+# runs give the same bytes. The archive must hold the notices of this tree.
 release-archive:
 	@$(NEED_VERSION)
 	rm -rf "$(RELEASE_DIR)/pack"
@@ -171,9 +178,41 @@ release-archive:
 	cd "$(RELEASE_DIR)/pack" && COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs \
 		--uid 0 --gid 0 --uname root --gname wheel --options 'gzip:!timestamp' \
 		-czf "../$(RELEASE_ARCHIVE)" lba LICENSE NOTICE
+	@$(call HAS_NOTICES,$(RELEASE_DIR)/$(RELEASE_ARCHIVE),tar -xOzf)
 	cd "$(RELEASE_DIR)" && shasum -a 256 "$(RELEASE_ARCHIVE)" > "$(RELEASE_ARCHIVE).sha256"
 	cp install.sh "$(RELEASE_DIR)/install.sh"
 	rm -rf "$(RELEASE_DIR)/pack"
+
+# The extension zip (spec 17.6, S14 and "Extension package"; plan AM7 as AM67 has it;
+# #490): a release asset of S12, and the route of "load unpacked". Its manifest is the
+# file of extension/, byte for byte, with its key, so an unpacked copy has the extension
+# ID that the registration file accepts (AM66). dist/ goes first, because tsc leaves the
+# files of modules that are gone. The stage folder gets fixed modes and times, and zip
+# gets a sorted list with no hidden file, -X (no extra field), and -D (no folder entry),
+# so two runs give the same bytes. A failed step prints one line, and no zip and no stage
+# folder stay. The line with $(MAKE) stands alone, as in release. Gate step REL runs this
+# target in the public tree, so it reads only extension/, LICENSE, NOTICE, and VERSION.
+EXT_ZIP = lba-extension-$(VERSION).zip
+# The files and folders of extension/ beside dist/ that Chrome loads.
+# TestExtensionFilesTracked fails on a tracked file of extension/ that is in neither this
+# list nor the build files.
+PACKAGE_FILES := manifest.json panel.html prompt.html offscreen.html lba.css icon128.png icons
+
+package:
+	@$(NEED_VERSION)
+	rm -rf extension/dist
+	@$(MAKE) --no-print-directory build
+	@fail() { echo "make package: $$1"; rm -f "$(RELEASE_DIR)/$(EXT_ZIP)"; exit 1; }; \
+	rm -f "$(RELEASE_DIR)/$(EXT_ZIP)"; \
+	tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	mkdir -p "$(RELEASE_DIR)" "$$tmp/ext" || fail "cannot make the folders"; \
+	zip=$$(cd "$(RELEASE_DIR)" && pwd -P)/$(EXT_ZIP) || fail "cannot read the folder $(RELEASE_DIR)"; \
+	(cd extension && cp -R $(PACKAGE_FILES) dist "$$tmp/ext/") && cp LICENSE NOTICE "$$tmp/ext/" || \
+		fail "cannot copy the files of the zip"; \
+	(cd "$$tmp/ext" && chmod -R u=rwX,go=rX . && TZ=UTC find . -exec touch -t 198001010000 {} + && \
+		find . -type f ! -name '.*' | LC_ALL=C sort | TZ=UTC zip -X -D -q "$$zip" -@) || fail "zip failed"; \
+	$(call HAS_NOTICES,$(RELEASE_DIR)/$(EXT_ZIP),unzip -p)
+	@echo "$(RELEASE_DIR)/$(EXT_ZIP)"
 
 # The public tree (plan AM37 and AM48; docs/RELEASE.md, "The public tree"). It writes the
 # tracked files of HEAD with no private path into PUBLIC_DIR, a folder outside the
