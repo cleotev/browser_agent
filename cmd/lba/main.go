@@ -1,6 +1,7 @@
 // Command lba is the Local Browser Agent program. It has the modes mcp, register,
 // unregister, version, and host. Chrome starts the host with no mode word: the first
-// argument is the origin of the extension, and that also selects host mode.
+// argument is the origin of the extension that asked for the host. Only the origin of
+// the LBA extension selects host mode, and each other origin is refused (spec 17.6, S7).
 package main
 
 import (
@@ -39,13 +40,21 @@ const lastLogWait = time.Second
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
 // run returns the exit code for args: 2 on a usage error, and the code of the
-// mode for any other args. A first argument with the origin prefix selects host
-// mode, and host mode ignores the arguments after it. The register, unregister, and
-// version modes take no other argument.
+// mode for any other args. A first argument with the origin prefix selects host mode
+// only when it is the origin of the LBA extension. Each other origin gets one line on
+// stderr and the code 1, before the host makes a folder or opens a socket. Host mode
+// ignores the arguments after the first. The register, unregister, and version modes
+// take no other argument.
 func run(args []string, stderr io.Writer) int {
 	if len(args) > 0 {
 		mode := args[0]
 		if strings.HasPrefix(mode, install.OriginPrefix) {
+			if !install.AllowedOrigin(mode) {
+				// The argument comes from a program that is not known, so the line
+				// does not repeat it.
+				logLast(stderr, "lba host: this origin is not the LBA extension\n")
+				return 1
+			}
 			mode = "host"
 		}
 		switch mode {
