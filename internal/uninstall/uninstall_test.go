@@ -113,16 +113,34 @@ func (h *home) link(target, path string) {
 }
 
 // noWrite takes the write bit from the folder at path until the test ends, so a
-// removal in it fails. A run as root ignores the mode, so the case is skipped there.
-func (h *home) noWrite(path string) {
+// removal in it fails.
+func (h *home) noWrite(path string) { h.chmod(path, 0o500) }
+
+// noRead takes each bit from the folder at path until the test ends, so the command
+// cannot read the folder and cannot see a file in it.
+func (h *home) noRead(path string) { h.chmod(path, 0) }
+
+// chmod gives the folder at path the mode until the test ends. A run as root ignores
+// the mode, so the case is skipped there.
+func (h *home) chmod(path string, mode fs.FileMode) {
 	h.t.Helper()
 	if os.Geteuid() == 0 {
 		h.t.Skip("root ignores the mode of a folder")
 	}
-	if err := os.Chmod(path, 0o500); err != nil {
+	if err := os.Chmod(path, mode); err != nil {
 		h.t.Fatal(err)
 	}
 	h.t.Cleanup(func() { os.Chmod(path, 0o700) })
+}
+
+// wantFault checks the output of a run that ended with one fault and removed
+// nothing: no stdout, and one line on stderr that starts with the mode.
+func (h *home) wantFault() {
+	h.t.Helper()
+	if got := h.errOut.String(); !strings.HasPrefix(got, "lba uninstall: ") || strings.Count(got, "\n") != 1 {
+		h.t.Errorf("stderr = %q, want one line that starts with lba uninstall:", got)
+	}
+	h.wantOutput("", h.errOut.String())
 }
 
 // install writes the full install: the registration file, the empty socket folder,
@@ -162,10 +180,11 @@ func (h *home) deadSocket(path string) {
 
 // watchWrite watches dir as the host does (internal/host/watch.go): the folder stays
 // open, and kqueue reports a write of it. h.seen gets nil when a write comes and a
-// scan of the path of dir then finds no folder, which is what ends a live host. A
-// rename of dir is no write of it, so the write that the watch sees came after the
-// rename.
-func (h *home) watchWrite(dir string) {
+// scan of the path scan then finds no folder, which is what ends a live host. scan is
+// the path of the socket folder, which the host reads, and dir is that folder or the
+// renamed folder of a stopped run. A rename of dir is no write of it, so the write
+// that the watch sees came after the rename.
+func (h *home) watchWrite(dir, scan string) {
 	h.t.Helper()
 	fd, err := unix.Open(dir, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -200,8 +219,8 @@ func (h *home) watchWrite(dir string) {
 		case n == 0:
 			seen <- errors.New("the watch saw no write of the folder in 5 s")
 		default:
-			if _, err := os.ReadDir(dir); !errors.Is(err, fs.ErrNotExist) {
-				err = fmt.Errorf("at the write, a scan of %s gives %v, want not exist", dir, err)
+			if _, err := os.ReadDir(scan); !errors.Is(err, fs.ErrNotExist) {
+				err = fmt.Errorf("at the write, a scan of %s gives %v, want not exist", scan, err)
 				seen <- err
 				return
 			}
@@ -380,12 +399,24 @@ func TestRun(t *testing.T) {
 			args: []string{"--remove-logs"},
 			code: 1,
 			check: func(h *home) {
-				if got := h.errOut.String(); !strings.HasPrefix(got, "lba uninstall: ") || strings.Count(got, "\n") != 1 {
-					h.t.Errorf("stderr = %q, want one line that starts with lba uninstall:", got)
-				}
-				h.wantOutput("", h.errOut.String())
+				h.wantFault()
 				h.wantThere(h.reg, h.env.SocketDir, h.env.PairingPath, h.env.PairingLockPath, h.state("pairing-1.tmp"),
 					h.env.AuditPath, h.env.RecordingsDir)
+			},
+		},
+		{
+			// A registration file that the command cannot see is no "not installed":
+			// the run goes to the registration step, which names the fault.
+			name: "registration folder with no access",
+			make: func(h *home) {
+				h.write(h.reg, "{}\n")
+				h.noRead(h.env.RegistrationDir)
+			},
+			code: 1,
+			check: func(h *home) {
+				h.wantFault()
+				os.Chmod(h.env.RegistrationDir, 0o700)
+				h.wantThere(h.reg)
 			},
 		},
 		{
@@ -434,10 +465,46 @@ func TestRun(t *testing.T) {
 			},
 		},
 		{
+			// E2. A dial that fails, but not as the dial of a dead socket, is no proof
+			// of a dead daemon: it counts as live.
+			name: "socket with no answer",
+			make: func(h *home) {
+				h.install()
+				h.write(filepath.Join(h.env.SocketDir, "123.sock"), "")
+				h.env.Dial = func(path string) error {
+					return &net.OpError{Op: "dial", Net: "unix", Err: os.NewSyscallError("connect", unix.EPERM)}
+				}
+			},
+			args: []string{"--remove-logs"},
+			code: 1,
+			check: func(h *home) {
+				h.wantOutput("", liveLine+"Close each MCP client that uses LBA, then run `lba uninstall` again.\n")
+				h.wantThere(h.reg, filepath.Join(h.env.SocketDir, "123.sock"), h.env.PairingPath, h.env.AuditPath)
+			},
+		},
+		{
+			// E2. With a socket folder that it cannot read, the command cannot look
+			// for a live daemon, so it removes nothing.
+			name: "socket folder with no access",
+			make: func(h *home) {
+				h.install()
+				h.listen(filepath.Join(h.env.SocketDir, "123.sock"))
+				h.noRead(h.env.SocketDir)
+			},
+			args: []string{"--remove-logs"},
+			code: 1,
+			check: func(h *home) {
+				h.wantFault()
+				h.wantThere(h.reg, h.env.SocketDir, h.env.PairingPath, h.env.PairingLockPath, h.env.AuditPath)
+			},
+		},
+		{
+			// A dead socket and a file that is no socket are no daemon.
 			name: "dead socket",
 			make: func(h *home) {
 				h.install()
 				h.deadSocket(filepath.Join(h.env.SocketDir, "456.sock"))
+				h.write(filepath.Join(h.env.SocketDir, "789.sock"), "")
 			},
 			args: []string{"--remove-logs"},
 			check: func(h *home) {
@@ -453,7 +520,7 @@ func TestRun(t *testing.T) {
 			name: "socket folder, the watch of a host",
 			make: func(h *home) {
 				h.install()
-				h.watchWrite(h.env.SocketDir)
+				h.watchWrite(h.env.SocketDir, h.env.SocketDir)
 			},
 			args: []string{"--keep-logs"},
 			check: func(h *home) {
@@ -519,6 +586,22 @@ func TestRun(t *testing.T) {
 			check: func(h *home) {
 				h.wantOutput(removed(h.state(stoppedName), h.env.StateDir)+h.staysText(), "")
 				h.wantGone(h.env.StateDir)
+			},
+		},
+		{
+			// AM58: a run that was stopped after the rename and before the write. Its
+			// host still watches the renamed folder, and a plain removal of the empty
+			// folder is no write. So the folder goes with a write, as in a full run.
+			name: "stopped run: the watch of a host",
+			make: func(h *home) {
+				h.mkdir(h.state(stoppedName))
+				h.watchWrite(h.state(stoppedName), h.env.SocketDir)
+			},
+			check: func(h *home) {
+				if err := <-h.seen; err != nil {
+					h.t.Error(err)
+				}
+				h.wantOutput(removed(h.state(stoppedName), h.env.StateDir)+h.staysText(), "")
 			},
 		},
 		{

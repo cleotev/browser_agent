@@ -164,9 +164,10 @@ type run struct {
 // that it removes gets a line "removed <path>" on stdout. A path that does not exist
 // is no fault and gets no line.
 //
-// A live daemon with no Force, and a registration file that does not go, return 1
-// with nothing removed. A removal that fails after the registration step prints one
-// line on stderr, the run goes on with the next step, and the exit code is 1.
+// A live daemon with no Force, a socket folder that the command cannot read, and a
+// registration file that does not go, return 1 with nothing removed. A removal that
+// fails after the registration step prints one line on stderr, the run goes on with
+// the next step, and the exit code is 1.
 func Run(env Env, o Options) int {
 	r := &run{Env: env}
 	removedDir := filepath.Join(r.StateDir, removedName)
@@ -188,8 +189,14 @@ func Run(env Env, o Options) int {
 	}
 
 	// E2. A live daemon keeps its listener when its socket file goes, so the
-	// command looks for one before it removes a file.
-	if n := r.liveDaemons(); n > 0 {
+	// command looks for one before it removes a file. With a socket folder that it
+	// cannot read, it cannot look, so it removes nothing.
+	n, err := r.liveDaemons()
+	if err != nil {
+		fmt.Fprintf(r.Stderr, "%s: %v\n", mode, err)
+		return 1
+	}
+	if n > 0 {
 		fmt.Fprintf(r.Stderr, "%s: %d MCP client sessions use LBA now.\n", mode, n)
 		if !o.Force {
 			fmt.Fprintln(r.Stderr, "Close each MCP client that uses LBA, then run `lba uninstall` again.")
@@ -216,8 +223,13 @@ func Run(env Env, o Options) int {
 	// E1, step 2, and E3.
 	r.logStep(logs, o)
 
-	// E1, step 3.
-	r.removeTree(removedDir) // The folder of a stopped run goes first (AM58).
+	// E1, step 3. The folder of a stopped run goes first (AM58). The host of that
+	// run can still watch it, so it goes with the write of removeWatched.
+	if info, err := os.Lstat(removedDir); err == nil && info.IsDir() {
+		r.removeWatched(removedDir, removedDir)
+	} else {
+		r.remove(removedDir)
+	}
 	r.removeSocketDir(removedDir)
 
 	// E1, step 4. The command takes no lock. With no live daemon no writer exists.
@@ -250,18 +262,28 @@ func (r *run) code() int {
 	return 0
 }
 
-// liveDaemons returns the count of the sockets in the socket folder that accept a
-// connection. A refused dial or a missing file is a dead socket, and no folder is
-// no daemon.
-func (r *run) liveDaemons() int {
-	entries, _ := os.ReadDir(r.SocketDir)
+// liveDaemons returns the count of the live daemons of the socket folder. A socket
+// that accepts a connection is a live daemon. A refused dial, a missing file, and a
+// file that is no socket are dead sockets, and no folder is no daemon. A dial that
+// fails in another way (a time limit, a refused permission) counts as live, because
+// the command cannot tell that the daemon is dead. It returns an error when it cannot
+// read the folder: then it knows no socket.
+func (r *run) liveDaemons() (int, error) {
+	entries, err := os.ReadDir(r.SocketDir)
+	if err != nil && !absent(err) {
+		return 0, err
+	}
 	n := 0
 	for _, e := range entries {
-		if _, ok := paths.SocketPID(e.Name()); ok && r.Dial(filepath.Join(r.SocketDir, e.Name())) == nil {
+		if _, ok := paths.SocketPID(e.Name()); !ok {
+			continue
+		}
+		err := r.Dial(filepath.Join(r.SocketDir, e.Name()))
+		if err == nil || !(absent(err) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOTSOCK)) {
 			n++
 		}
 	}
-	return n
+	return n, nil
 }
 
 // logStep is the step of the logs (E3): a flag decides, else the answer of the
@@ -323,16 +345,22 @@ func (r *run) removeSocketDir(removedDir string) {
 		r.done(r.SocketDir, err)
 		return
 	}
-	// CreateTemp makes a new name, so this is a write of the folder also when the
-	// folder holds files.
-	f, err := os.CreateTemp(removedDir, "removed-*")
+	r.removeWatched(removedDir, r.SocketDir)
+}
+
+// removeWatched removes the renamed socket folder at dir with its files, and its
+// removed line names path. First it makes one new file in dir, which is the write
+// that the watch of a live host sees. CreateTemp makes a new name, so this is a write
+// of the folder also when the folder holds files.
+func (r *run) removeWatched(dir, path string) {
+	f, err := os.CreateTemp(dir, "removed-*")
 	if err == nil {
 		err = f.Close()
 	}
 	if err != nil {
-		r.done(r.SocketDir, err)
+		r.done(path, err)
 	}
-	r.done(r.SocketDir, os.RemoveAll(removedDir))
+	r.done(path, os.RemoveAll(dir))
 }
 
 // removeStateDir removes the state folder only when it is empty, and says so when
@@ -389,12 +417,19 @@ func (r *run) done(path string, err error) {
 }
 
 // anyExists reports whether a file, a folder, or a symbolic link is at one of the
-// paths.
+// paths. A path that the command cannot read counts as there, so that the step of
+// the path names the fault and the run does not say that nothing is there.
 func anyExists(list ...string) bool {
 	for _, path := range list {
-		if _, err := os.Lstat(path); err == nil {
+		if _, err := os.Lstat(path); !absent(err) {
 			return true
 		}
 	}
 	return false
+}
+
+// absent reports whether err says that nothing is at a path: no such file, or a part
+// of the path that is no folder.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }

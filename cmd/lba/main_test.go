@@ -26,12 +26,13 @@ import (
 )
 
 // Safety rule: this package has no build tag, so an in-process run with register,
-// unregister, host, or an origin reaches the real Chrome folder or the real socket
-// folder. This also holds for a case that must fail: run(["register", "extra"])
-// writes the real folder if the argument check ever breaks, and a near-miss origin
-// does the same to the socket folder if the prefix check breaks. In-process run is
-// only for no arguments, nope, and mcp. Every other case runs the lbatest binary
-// through lbaCmd. Never run a release lba register or lba unregister from a test.
+// unregister, uninstall, host, or an origin reaches the real Chrome folder or the
+// real socket folder, and uninstall removes the real install of the person. This
+// also holds for a case that must fail: run(["register", "extra"]) writes the real
+// folder if the argument check ever breaks, and a near-miss origin does the same to
+// the socket folder if the prefix check breaks. In-process run is only for no
+// arguments, nope, and mcp. Every other case runs the lbatest binary through lbaCmd.
+// Never run a release lba register, lba unregister, or lba uninstall from a test.
 
 // binDir holds the lbatest binary, if a test built it.
 var binDir string
