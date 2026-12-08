@@ -3,9 +3,10 @@
 #
 #   curl -fsSL https://github.com/cleotev/browser_agent/releases/latest/download/install.sh | sh
 #
-# It asks for no administrator password. It writes one file, ~/.local/bin/lba, and then it runs
-# "lba register", which writes the native messaging file of Google Chrome.
-# A stop before the rename changes nothing. A second run is the upgrade.
+# It asks for no administrator password. It puts the program at ~/.local/bin/lba, and then it
+# runs "lba register", which writes the native messaging file of Google Chrome. Its other
+# writes are a temp folder and a temp copy of the program, which each exit removes.
+# A stop before the rename leaves the old program as it was. A second run is the upgrade.
 #
 # LBA_INSTALL_BASE: the base URL of the release files. The default is the GitHub
 # release of the version below. A mirror or a test server can stand in.

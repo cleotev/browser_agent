@@ -186,7 +186,7 @@ func newRoot(t *testing.T) string {
 func chromeRoot(t *testing.T) string {
 	t.Helper()
 	root := newRoot(t)
-	writeFile(t, filepath.Join(root, "bin", "chrome"), "", 0o755)
+	writeFile(t, chromePath(root), "", 0o755)
 	return root
 }
 

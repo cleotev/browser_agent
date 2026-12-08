@@ -452,10 +452,9 @@ func scriptValues(text, name string) []string {
 // each copy with its source, and the rows of test/acceptance/m5/rows/a10.json run it.
 func TestInstallScript(t *testing.T) {
 	// make test runs this package with no tag, and there paths.ChromePath is the
-	// constant. A run by hand with -tags lbatest reads the two test variables, so the
-	// test clears them, and paths.ChromePath is the constant there too.
+	// constant. A run by hand with -tags lbatest gives the fake Chrome of LBA_TEST_ROOT,
+	// so the test clears it, and paths.ChromePath is the constant there too.
 	t.Setenv("LBA_TEST_ROOT", "")
-	t.Setenv("LBA_TEST_CHROME_HOME", "")
 	script := readRepoFile(t, "install.sh")
 	for _, tc := range []struct{ name, want string }{
 		{"LBA_VERSION", fmt.Sprintf("%q", repoVersion(t))},
@@ -1493,7 +1492,7 @@ func TestMakeReleaseArchive(t *testing.T) {
 	needTool(t, "tar")
 	needTool(t, "shasum")
 	const archive = "lba-" + bedVersion + "-darwin-arm64.tar.gz"
-	// pack runs the target in a new bed, whose four files have the time when, and
+	// pack runs the target in a new bed, whose three files have the time when, and
 	// returns the release folder.
 	pack := func(t *testing.T, when time.Time) string {
 		t.Helper()
@@ -1502,13 +1501,14 @@ func TestMakeReleaseArchive(t *testing.T) {
 		// The modes are not those of the archive, so the recipe must set them.
 		for path, mode := range map[string]os.FileMode{
 			filepath.Join(dir, "lba"): 0o700, b.path("LICENSE"): 0o600, b.path("NOTICE"): 0o664,
-			b.path("install.sh"): 0o755,
 		} {
 			writeFile(t, path, "the file "+filepath.Base(path)+"\n", mode)
 			if err := os.Chtimes(path, when, when); err != nil {
 				t.Fatal(err)
 			}
 		}
+		// install.sh is no member of the archive: the recipe copies it beside it.
+		writeFile(t, b.path("install.sh"), "the file install.sh\n", 0o755)
 		if out, err := b.make(t, "release-archive", "RELEASE_DIR="+dir); err != nil {
 			t.Fatalf("make release-archive: %v\n%s", err, out)
 		}
