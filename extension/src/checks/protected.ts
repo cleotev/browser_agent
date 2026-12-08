@@ -383,10 +383,11 @@ export function submitsByKey(call: ToolCall): boolean {
 }
 
 // The protected step of a key or type call in its handler, or undefined for none (#256): `keys`
-// for the calls of submitsByKey, and the click rules alone for any other key with a point,
-// because its click is a click (A4). #262 reads it for the set of A13: a key or type call with no
-// step here gets ask_each in the pipeline step.
+// for the calls of submitsByKey, and the click rules alone for any other key or type with a
+// point, because the click of its point is a click (A4; for type, #620). #262 reads it for the
+// set of A13: a key or type call with no step here gets ask_each in the pipeline step.
 export function keyStep(call: ToolCall): StepOptions | undefined {
   if (submitsByKey(call)) return { keys: true };
-  return call.tool === "act" && call.args.action === "key" && call.args.point !== undefined ? {} : undefined;
+  const clicks = call.args.action === "key" || call.args.action === "type";
+  return call.tool === "act" && clicks && call.args.point !== undefined ? {} : undefined;
 }

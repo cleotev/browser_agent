@@ -448,7 +448,8 @@ export async function replaceText(session: CdpSession, tabId: number, node: Node
 // the focused node. The disabled check is in checkField, after the password check, so a
 // disabled password field also gives use_type_secret (the record of #175). A text with a
 // newline submits like Enter, so it gets the protected step of keyStep after the field checks
-// and the aim, and before the focus or the click (#256). A text with no newline reads nothing.
+// and the aim, and before the focus or the click (#256). A point with no newline gets the click
+// rules of that step before its click (#620). A ref with no newline reads nothing.
 const typeAction: ActStep = async (session, call) => {
   const tabId = call.args.tab_id as number;
   const value = text(call.args.text);
