@@ -9,9 +9,10 @@
 # Usage: test/gate/archive.sh <bin> <version variable> <next version> <version>...
 #
 # <bin> is an absolute path, the folder of the gate tools. The script writes only below
-# it: <bin>/release/v<version>/lba-<version>-darwin-arm64.tar.gz with its .sha256 for each
-# <version>, and <bin>/lba-next with the release <next version>. <version variable> is the
-# full name of the Go variable that -X stamps. It exits 2 on bad usage and 1 on a failure.
+# it: <bin>/release/v<version>/lba-<version>-darwin-arm64.tar.gz with its .sha256, and
+# install.sh with the line LBA_VERSION="<version>", for each <version>, and <bin>/lba-next
+# with the release <next version>. <version variable> is the full name of the Go variable
+# that -X stamps. It exits 2 on bad usage and 1 on a failure.
 
 set -eu
 
@@ -66,6 +67,10 @@ for v in "$@"; do
   tar -czf "$dir/$name" -C "$stage" lba LICENSE NOTICE
   (cd "$dir" && shasum -a 256 "$name" > "$name.sha256")
   rm -rf "$stage"
+  # The install script of this version (#489, AM14): the root script with the version line
+  # of <v>. The rule is the one of extension/scripts/set_version.mjs: one line LBA_VERSION=.
+  sed "s/^LBA_VERSION=.*/LBA_VERSION=\"$v\"/" install.sh > "$dir/install.sh"
+  [ "$(grep -cxF "LBA_VERSION=\"$v\"" "$dir/install.sh")" = 1 ] || fail "$dir/install.sh has no one line LBA_VERSION=\"$v\""
   printf 'archive.sh: %s\n' "$dir/$name"
 done
 

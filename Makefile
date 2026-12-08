@@ -27,8 +27,9 @@ LBA_LDFLAGS := -X $(VERSION_VAR)=$(VERSION) -X $(COMMIT_VAR)=$(COMMIT)
 NEED_VERSION = [ -n "$(VERSION)" ] || { echo "VERSION is empty"; exit 1; }
 
 # The stamp step comes before the install: it writes VERSION into the manifest, into
-# package.json and package-lock.json, and into the default of version.Release, and only
-# when the value differs. So a version change runs npm ci one time, then tsc.
+# package.json and package-lock.json, into the default of version.Release, and into the
+# line LBA_VERSION= of install.sh, and only when the value differs. So a version change
+# runs npm ci one time, then tsc.
 build:
 	@$(NEED_VERSION)
 	go build -ldflags "$(LBA_LDFLAGS)" -o lba ./cmd/lba
@@ -105,12 +106,13 @@ vet:
 	go vet -tags lbatest ./...
 
 # The release build (spec 17.6, D3 and S12; #484; docs/RELEASE.md, "REL"). It runs on the
-# commit of the tag v<VERSION>, with a clean tree. The folder release/ gets three built
-# files beside its tracked text files: lba, lba-<VERSION>-darwin-arm64.tar.gz, and the
-# .sha256 file of the archive. No recipe removes the folder itself.
+# commit of the tag v<VERSION>, with a clean tree. The folder release/ gets four built
+# files beside its tracked text files: lba, lba-<VERSION>-darwin-arm64.tar.gz, the
+# .sha256 file of the archive, and install.sh, the copy of the script of the repository
+# root (#489). No recipe removes the folder itself.
 RELEASE_DIR ?= release
 RELEASE_ARCHIVE = lba-$(VERSION)-darwin-arm64.tar.gz
-RELEASE_FILES = "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"
+RELEASE_FILES = "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256" "$(RELEASE_DIR)/install.sh"
 # The toolchain line of go.mod is a minimum. GOTOOLCHAIN with its name forces that one.
 GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.mod 2>/dev/null)
 # -buildvcs=false keeps the bytes free of the state of .git, so the build from an export
@@ -125,7 +127,8 @@ RELEASE_BUILD = GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=$(GO_TOOLCHAIN) go build -t
 # go version -m shows the release flags, the toolchain, and no -tags line, and the
 # program does not hold the name LBA_TEST_ROOT, which only a build with the tag lbatest
 # holds; lba version prints VERSION and the commit. Then release-archive makes the
-# archive and its checksum. The line with $(MAKE) stands alone: make -n runs each line
+# archive and its checksum, and copies install.sh, whose line LBA_VERSION= the check of
+# the stamped files read. The line with $(MAKE) stands alone: make -n runs each line
 # that names $(MAKE).
 release:
 	@$(NEED_VERSION)
@@ -169,6 +172,7 @@ release-archive:
 		--uid 0 --gid 0 --uname root --gname wheel --options 'gzip:!timestamp' \
 		-czf "../$(RELEASE_ARCHIVE)" lba LICENSE NOTICE
 	cd "$(RELEASE_DIR)" && shasum -a 256 "$(RELEASE_ARCHIVE)" > "$(RELEASE_ARCHIVE).sha256"
+	cp install.sh "$(RELEASE_DIR)/install.sh"
 	rm -rf "$(RELEASE_DIR)/pack"
 
 # The public tree (plan AM37 and AM48; docs/RELEASE.md, "The public tree"). It writes the
