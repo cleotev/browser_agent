@@ -460,7 +460,7 @@ test("B9 a refused read: the hello key is stored with its list, and with an empt
   assert.deepEqual(shown(doc), B5);
 });
 
-type Reach =(t: TestContext, doc: FakeDocument) => Promise<void>;
+type Reach = (t: TestContext, doc: FakeDocument) => Promise<void>;
 
 // Each form state, reached from an open form, and its texts. The row click is a no-op
 // in a form from B1, where that radio is already checked.
