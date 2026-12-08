@@ -582,7 +582,7 @@ Do these steps after each `make build` of a new version, for example the first b
 2. Restart Chrome, as in "Restart Chrome". Chrome then starts the native host from the new `lba`.
 3. Start a new session of each MCP client. The client then starts the new `lba mcp`.
 
-The protocol version of M4 is 4, that of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`: the message has the release version and the protocol number of both sides, and the `fix` names the older side (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
+The protocol version of M5 is 5, that of M4 is 4, that of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`: the message has the release version and the protocol number of both sides, and the `fix` names the older side (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
 
 ## After a move, or to remove LBA
 

@@ -109,10 +109,15 @@ func (h *testDaemon) waitMismatch(t *testing.T, f *fakeHost) {
 // release shows unknown (E9). The literals are the same as in dispatch.test.ts, so
 // both sides give one text for one pair (AM9).
 func TestVersionMismatchBothNumbers(t *testing.T) {
-	if version.Release != "0.5.0" || proto.ProtocolVersion != 5 {
-		t.Fatalf("the literals are for the release 0.5.0 and the protocol 5, and this build has %s and %d: write them again",
-			version.Release, proto.ProtocolVersion)
+	// The literals are for the daemon 0.5.0 at protocol 5. The stamp of a new release
+	// writes another default into version.Release, so the test sets the release for
+	// its run. A new protocol changes the contract, and then the literals change too.
+	if proto.ProtocolVersion != 5 {
+		t.Fatalf("the literals are for the protocol 5, and this build has %d: write them again", proto.ProtocolVersion)
 	}
+	stamped := version.Release
+	t.Cleanup(func() { version.Release = stamped })
+	version.Release = "0.5.0"
 	for _, tt := range []struct {
 		name    string
 		greet   func(t *testing.T, f *fakeHost)

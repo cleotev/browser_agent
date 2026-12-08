@@ -9,7 +9,7 @@
       "expect": {"has": {"result": {"paired": true}}}},
      {"kind": "save", "name": "lba_version", "from": "status", "path": "result.lba_version"},
      {"kind": "save", "name": "host_version", "from": "status", "path": "result.host_version"},
-     {"kind": "cmd", "argv": ["/usr/bin/grep", "-qx", "$lba_version", "VERSION"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-qxF", "$lba_version", "VERSION"], "expect": {"exit": 0}},
      {"kind": "cmd", "argv": ["/bin/test", "$host_version", "=", "$lba_version"], "expect": {"exit": 0}}
    ]}
 ]

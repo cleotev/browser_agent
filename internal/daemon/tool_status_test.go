@@ -230,6 +230,11 @@ func wantFixtureBrowser(t *testing.T, got map[string]any) {
 // result.stopped, and the block passes the schema. With no key, the result has no
 // stopped. The host version of the link reaches result.host_version (spec 17.6, S4).
 func TestStatusStopped(t *testing.T) {
+	// The fixture has the release 0.5.0. The stamp of a new release writes another
+	// default into version.Release, so the test sets the release for its run.
+	stamped := version.Release
+	t.Cleanup(func() { version.Release = stamped })
+	version.Release = "0.5.0"
 	stopped := strings.Replace(statusInner, `"group":`, `"stopped":true,"group":`, 1)
 	b := someBrowser()
 	b.HostVersion = "0.5.0"
