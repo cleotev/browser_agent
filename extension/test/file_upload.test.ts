@@ -619,6 +619,35 @@ test("UC12 a tab in state user gives user_has_control with no CDP command and no
   assert.deepEqual(records(run), [], "no prompt");
 });
 
+// UC19 (spec 17.6, S16; #496): "Allow access to file URLs" is off for the extension.
+test("file_upload with no file access returns file_access_off before the prompt", async (t) => {
+  const run = await bootUpload(t);
+  const refs = await read(run);
+  assert.equal(refs["Plain file"], ARGS.ref, "the ref is the <input type=file>");
+  const before = logged(run).length;
+
+  run.chrome.extension.fileAccess = false;
+  const refused = await upload(run);
+
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.error, {
+    code: "file_access_off",
+    message: "the LBA extension has no access to file URLs",
+    fix: 'Ask the user to turn on "Allow access to file URLs" for the LBA extension on the Extensions page of Chrome.',
+    source: "builtin",
+  });
+  assert.deepEqual(refused.error, readFixture("response_error_file_access_off.json").error, "the texts of the fixture of #480");
+  assert.deepEqual(records(run), [], "no prompt");
+  assert.deepEqual(logged(run).slice(before), [], "no DOM.describeNode, no DOM.setFileInputFiles, no intercept: no CDP command");
+  assert.deepEqual(refused.cdp ?? [], []);
+
+  // With the switch on again, the same call takes the M4 path.
+  run.chrome.extension.fileAccess = true;
+  const asked = promptOf(await upload(run));
+  assert.deepEqual(promptFields(asked), UPLOAD_GRANT);
+  assert.deepEqual(commands(run.chrome).slice(before), [DESCRIBE], "only the describe of the ref before the answer");
+});
+
 test("D12 a top site with no saved answer gives the site prompt first, with no DOM command", async (t) => {
   const run = await bootUpload(t, { sites: { always: [] } });
   const asked = promptOf(await upload(run));

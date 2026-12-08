@@ -20,7 +20,8 @@ func ServeStdio(ctx context.Context, d *Daemon) error {
 // newServer returns the server of d. The explicit capabilities turn off the logging
 // and listChanged defaults of the SDK. The raw AddTool runs no SDK schema check,
 // so a bad call gets the fix of checkArgs. The Logger stays nil, because stderr
-// must stay empty at a clean exit.
+// must stay empty at a clean exit. It adds no tool that a policy file bans
+// (toolNames).
 func (d *Daemon) newServer() *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "lba", Version: version.Release}, &mcp.ServerOptions{
 		Instructions: instructions,

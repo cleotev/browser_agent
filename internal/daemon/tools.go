@@ -298,6 +298,16 @@ func buildTools(s config.Settings) map[string]*toolDef {
 	return tools
 }
 
+// bannable returns the names that a "## Block tools" item can have: each tool of the
+// table, on or off, but browser_status (spec 17.6, S15).
+func bannable() map[string]bool {
+	names := make(map[string]bool, len(toolTable))
+	for _, def := range toolTable {
+		names[def.name] = def.name != toolStatus
+	}
+	return names
+}
+
 // inputSchema returns the schema of a tool with fields.
 func inputSchema(fields []field) json.RawMessage {
 	properties := make(map[string]any, len(fields))
@@ -318,8 +328,16 @@ func inputSchema(fields []field) json.RawMessage {
 	return raw
 }
 
-// toolNames returns the tool names of d, sorted.
-func (d *Daemon) toolNames() []string { return slices.Sorted(maps.Keys(d.tools)) }
+// toolNames returns the names of the tools that a client can call, sorted: the tools
+// of d but those that a policy file bans (spec 17.6, S15). The caller does not hold
+// d.mu.
+func (d *Daemon) toolNames() []string {
+	blocked := d.policyNow().blocked
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(d.tools)), func(name string) bool {
+		_, banned := blocked[name]
+		return banned
+	})
+}
 
 // invoke returns the SDK handler of def. It always returns a nil Go error, because
 // a Go error becomes a protocol error.

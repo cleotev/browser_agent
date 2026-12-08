@@ -966,6 +966,8 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"user_policy_skipped":         0.0,
 			"organization_policy_rules":   0.0,
 			"organization_policy_skipped": 0.0,
+			"user_policy_tools":           0.0,
+			"organization_policy_tools":   0.0,
 		}
 		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
 			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)

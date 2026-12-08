@@ -192,6 +192,10 @@ type daemonOpts struct {
 	settings config.Settings
 	tune     func(*timings)    // Changes the test timings.
 	before   func(root string) // Runs after the root is made and before the daemon starts.
+	// root, if not empty, is the root of an earlier daemon of the test, and no new
+	// root is made. The two daemons have one socket path, and the later one takes the
+	// name, so such a test dials no host.
+	root string
 
 	serve func(context.Context, *Daemon) error // Replaces the stdin wait. stop then only waits for it.
 	outer mcp.Middleware                       // startMCPServer puts it around the server's middleware.
@@ -228,7 +232,12 @@ type testDaemon struct {
 // cleanup waits for run, so no test leaks into the next.
 func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
 	t.Helper()
-	root := testRoot(t)
+	root := opts.root
+	if root == "" {
+		root = testRoot(t)
+	} else {
+		t.Setenv("LBA_TEST_ROOT", root)
+	}
 	if opts.before != nil {
 		opts.before(root)
 	}
