@@ -1,0 +1,4 @@
+[
+  {"method": "tools/list"},
+  {"call": "browser_status", "args": {}}
+]
