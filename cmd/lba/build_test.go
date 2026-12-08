@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -370,6 +372,223 @@ func TestNoticeMatchesLockfile(t *testing.T) {
 	}
 }
 
+// noticeSeparator is the line between two parts of NOTICE.
+var noticeSeparator = strings.Repeat("-", 70)
+
+// noticeBlocks returns the entries of a NOTICE text, each as its lines. An entry starts at
+// a line Module:, Package:, or Component:, and it ends before the next line of 70 -, or
+// before the next entry line, so two entries with no separator between them are still two
+// (#490).
+func noticeBlocks(notice string) [][]string {
+	var blocks [][]string
+	var block []string
+	for line := range strings.Lines(notice) {
+		line = strings.TrimSuffix(line, "\n")
+		entry := strings.HasPrefix(line, "Module: ") || strings.HasPrefix(line, "Package: ") ||
+			strings.HasPrefix(line, "Component: ")
+		if line == noticeSeparator || entry {
+			if block != nil {
+				blocks = append(blocks, block)
+			}
+			block = nil
+		}
+		if entry || block != nil {
+			block = append(block, line)
+		}
+	}
+	if block != nil {
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// noticeBlock returns the one entry of NOTICE whose first line is first, or a problem.
+func noticeBlock(notice, first string) ([]string, string) {
+	var found [][]string
+	for _, b := range noticeBlocks(notice) {
+		if b[0] == first {
+			found = append(found, b)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Sprintf("NOTICE has %d entries %q, want 1", len(found), first)
+	}
+	return found[0], ""
+}
+
+// foldSpace turns each run of white space into one space, as the tie of the public suffix
+// list does (extension/test/site_key.test.ts).
+func foldSpace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+const goStdlibEntry = "Component: Go standard library and runtime, embedded in every lba program"
+
+// goVersionProblem checks the line Version: of the NOTICE entry of the Go standard library,
+// which each lba program holds, against the toolchain of go.mod, which make release builds
+// with (spec 17.6, D3). It returns "" when they agree.
+func goVersionProblem(notice, toolchain string) string {
+	block, problem := noticeBlock(notice, goStdlibEntry)
+	if problem != "" {
+		return problem
+	}
+	var versions []string
+	for _, line := range block {
+		if v, ok := strings.CutPrefix(line, "Version: "); ok {
+			versions = append(versions, v)
+		}
+	}
+	if !slices.Equal(versions, []string{toolchain}) {
+		return fmt.Sprintf("the NOTICE entry of the Go standard library has the Version: lines %q, want one line Version: %s, the toolchain of go.mod",
+			versions, toolchain)
+	}
+	return ""
+}
+
+// Hole 1 of PNN-17 (#490): a change of the pinned toolchain fails this test until NOTICE
+// names the new version.
+func TestNoticeNamesGoVersion(t *testing.T) {
+	needTool(t, "go")
+	var mod struct{ Toolchain string }
+	if err := json.Unmarshal([]byte(runInRoot(t, "go", "mod", "edit", "-json")), &mod); err != nil {
+		t.Fatal(err)
+	}
+	if mod.Toolchain == "" {
+		t.Fatal("go.mod has no toolchain line")
+	}
+	if p := goVersionProblem(readRepoFile(t, "NOTICE"), mod.Toolchain); p != "" {
+		t.Error(p)
+	}
+	head := goStdlibEntry + "\nLicense: BSD-3-Clause\n"
+	for name, notice := range map[string]string{
+		"no entry":        "Component: other\nLicense: BSD-3-Clause\nVersion: " + mod.Toolchain + "\n",
+		"no Version line": head,
+		"another version": head + "Version: go1.0.0\n",
+		"two lines":       head + "Version: " + mod.Toolchain + "\nVersion: " + mod.Toolchain + "\n",
+	} {
+		if goVersionProblem(notice, mod.Toolchain) == "" {
+			t.Errorf("%s: goVersionProblem found no problem", name)
+		}
+	}
+}
+
+const (
+	keyTablesFile  = "extension/src/keys.ts"
+	keyTablesEntry = "Component: key tables of the extension, in " + keyTablesFile
+)
+
+// keyTablesProblems checks that NOTICE has one entry of the key tables, and that it names
+// the two projects and the two files that the tables come from.
+func keyTablesProblems(notice string) []string {
+	block, problem := noticeBlock(notice, keyTablesEntry)
+	if problem != "" {
+		return []string{problem}
+	}
+	text := foldSpace(strings.Join(block, "\n"))
+	var problems []string
+	for _, want := range []string{"Puppeteer", "Playwright", "USKeyboardLayout.ts", "macEditingCommands.ts"} {
+		if !strings.Contains(text, want) {
+			problems = append(problems, "the NOTICE entry of the key tables does not name "+want)
+		}
+	}
+	return problems
+}
+
+// Hole 2 of PNN-17 (#490): the key tables of the extension are code of Puppeteer and
+// Playwright, so their NOTICE entry and the header of the file name each other. The model
+// is the tie of the public suffix list (extension/test/site_key.test.ts).
+func TestNoticeKeyTables(t *testing.T) {
+	notice := readRepoFile(t, "NOTICE")
+	for _, p := range keyTablesProblems(notice) {
+		t.Error(p)
+	}
+	var lines []string
+	for line := range strings.Lines(readRepoFile(t, keyTablesFile)) {
+		if !strings.HasPrefix(line, "//") {
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(line, "//"))
+	}
+	header := foldSpace(strings.Join(lines, " "))
+	for _, want := range []string{"USKeyboardLayout.ts", "macEditingCommands.ts", "See NOTICE"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("the header of %s does not name %s", keyTablesFile, want)
+		}
+	}
+	if len(keyTablesProblems(strings.Replace(notice, keyTablesEntry, "Component: other", 1))) == 0 {
+		t.Error("keyTablesProblems found no problem in a NOTICE with no entry of the key tables")
+	}
+}
+
+// licenseTexts gives, for the first license of a License: line, the texts of which an
+// entry must hold one (white space folded). A license with no row fails, so a new license
+// needs a row here. The Apache-2.0 terms are the file LICENSE of this repository, or the
+// entry above (the last entry of NOTICE, the tsc program of typescript).
+var licenseTexts = map[string][]string{
+	"MIT":          {"Permission is hereby granted"},
+	"BSD-3-Clause": {"Redistribution and use in source and binary forms"},
+	"MPL-2.0":      {"Mozilla Public License"},
+	"Apache-2.0":   {"file LICENSE of this repository", "entry above applies"},
+}
+
+// licenseTextProblems checks that the line after each entry line is License: <license>,
+// and that the entry holds the text of the first license of that line.
+func licenseTextProblems(notice string) []string {
+	blocks := noticeBlocks(notice)
+	if len(blocks) == 0 {
+		return []string{"NOTICE has no entry"}
+	}
+	var problems []string
+	for _, b := range blocks {
+		var first string
+		if len(b) > 1 {
+			if rest, ok := strings.CutPrefix(b[1], "License: "); ok {
+				if fields := strings.Fields(rest); len(fields) > 0 {
+					first = strings.TrimRight(fields[0], ",;")
+				}
+			}
+		}
+		texts, ok := licenseTexts[first]
+		body := foldSpace(strings.Join(b[2:], "\n"))
+		switch {
+		case first == "":
+			problems = append(problems, b[0]+": the next line is not License: <license>")
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s: the license %s has no row in licenseTexts", b[0], first))
+		case !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(body, s) }):
+			problems = append(problems, fmt.Sprintf("%s: the entry holds none of the texts %q of %s", b[0], texts, first))
+		}
+	}
+	return problems
+}
+
+// Hole 3 of PNN-17 (#490): each entry of NOTICE has its license line and its license text.
+func TestNoticeEntriesHaveLicenseText(t *testing.T) {
+	const mit = "Package: a 1.0.0\nLicense: MIT\nPermission is hereby granted\n"
+	for _, tc := range []struct {
+		name, notice string
+		problems     int
+	}{
+		{"NOTICE", readRepoFile(t, "NOTICE"), 0},
+		{"a good entry", mit, 0},
+		{"folded text and a second license", "Package: a 1.0.0\nLicense: MIT, and ISC\nPermission is\n  hereby granted\n", 0},
+		{"no entry", "Third-party software\n", 1},
+		{"no License line", "Package: a 1.0.0\nPermission is hereby granted\n", 1},
+		{"an empty License line", "Package: a 1.0.0\nLicense: \nPermission is hereby granted\n", 1},
+		{"a license with no row", "Package: a 1.0.0\nLicense: ISC\nPermission to use\n", 1},
+		{"no license text", "Package: a 1.0.0\nLicense: MIT\nCopyright\n", 1},
+		{"the text past the separator", "Package: a 1.0.0\nLicense: MIT\n" + noticeSeparator + "\nPermission is hereby granted\n", 1},
+		{"a second entry with no separator", mit + "Module: b v1.0.0\nCopyright\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := licenseTextProblems(tc.notice)
+			if len(problems) != tc.problems {
+				t.Errorf("problems = %q, want %d", problems, tc.problems)
+			}
+		})
+	}
+}
+
 // privateKeyMarker is split so that this file does not match its own check.
 const privateKeyMarker = "PRIVATE " + "KEY-----"
 
@@ -518,6 +737,7 @@ func TestGitignoreRules(t *testing.T) {
 		// text files.
 		"release/lba-0.5.0-darwin-arm64.tar.gz": true,
 		"release/lba":                           true,
+		"release/lba-extension-0.5.0.zip":       true,
 		"release/private.txt":                   false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
@@ -570,6 +790,7 @@ type bedOptions struct {
 	goFail      stubFail
 	npmFail     stubFail // on arg ci, npm stops before it clears anything
 	tscFail     stubFail
+	tscAfter    string // the shell text that the local tsc runs after its log line
 	swiftFail   stubFail
 }
 
@@ -590,7 +811,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	// A tsc from PATH is the wrong compiler, so it stays in the log as a bad call.
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
 	const localTsc = `local tsc in ${PWD##*/}:`
-	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
+	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, opts.tscAfter)
 	writeStub(t, filepath.Join(b.bin, "swiftc"), "swiftc", opts.swiftFail, "")
 	// The stamp step of build. The stub writes no file.
 	writeStub(t, filepath.Join(b.bin, "node"), "node", stubFail{}, "")
@@ -610,7 +831,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 			b.setTime(t, lockPath, inputs)
 		}
 		if opts.nodeModules {
-			writeStub(t, b.path("extension/node_modules/.bin/tsc"), localTsc, opts.tscFail, "")
+			writeStub(t, b.path("extension/node_modules/.bin/tsc"), localTsc, opts.tscFail, opts.tscAfter)
 			writeFile(t, b.path(stampPath), "", 0o644)
 			b.setTime(t, stampPath, inputs.Add(30*time.Minute))
 		}
@@ -1375,11 +1596,27 @@ func TestMakeTestRunsGatePackages(t *testing.T) {
 }
 
 // The skip branch must not be able to fire in the real repository, and npm ci
-// needs the lockfile.
+// needs the lockfile. Each file of the extension zip is tracked, and each other tracked
+// file of extension/ is a source, a test, a script, or a build file, so no file that
+// Chrome loads stays out of the zip (#490: offscreen.html came after the first list).
 func TestExtensionFilesTracked(t *testing.T) {
 	needGitTree(t)
-	for _, name := range []string{packagePath, lockPath, "extension/manifest.json"} {
-		runInRoot(t, "git", "ls-files", "--error-unmatch", name)
+	tracked := trackedFiles(t, "extension")
+	for _, name := range []string{packagePath, lockPath} {
+		if !slices.Contains(tracked, name) {
+			t.Errorf("%s is not tracked", name)
+		}
+	}
+	build := []string{"package.json", "package-lock.json", "tsconfig.json"}
+	var loaded []string
+	for _, path := range tracked {
+		rel := strings.TrimPrefix(path, "extension/")
+		if top, _, _ := strings.Cut(rel, "/"); top != "src" && top != "test" && top != "scripts" && !slices.Contains(build, rel) {
+			loaded = append(loaded, rel)
+		}
+	}
+	if want := slices.Sorted(slices.Values(packageFiles)); !slices.Equal(loaded, want) {
+		t.Errorf("the tracked files of extension/ but the sources, the tests, the scripts, and the build files:\n got %q\nwant %q, the files of the zip (packageFiles)", loaded, want)
 	}
 }
 
@@ -1543,11 +1780,14 @@ func TestMakeReleaseArchive(t *testing.T) {
 	if !zr.ModTime.IsZero() {
 		t.Errorf("the gzip header has the time %v, want none", zr.ModTime)
 	}
+	// The bytes of each member are those of the file of the bed, so the archive holds the
+	// LICENSE and NOTICE of the tree that made it (#490).
 	type member struct {
 		name, owner, group string
 		uid, gid           int
 		mode               int64
 		when               time.Time
+		body               string
 	}
 	var got []member
 	for tr := tar.NewReader(zr); ; {
@@ -1558,13 +1798,17 @@ func TestMakeReleaseArchive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, member{h.Name, h.Uname, h.Gname, h.Uid, h.Gid, h.Mode, h.ModTime.UTC()})
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, member{h.Name, h.Uname, h.Gname, h.Uid, h.Gid, h.Mode, h.ModTime.UTC(), string(body)})
 	}
 	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 	want := []member{
-		{"lba", "root", "wheel", 0, 0, 0o755, fixed},
-		{"LICENSE", "root", "wheel", 0, 0, 0o644, fixed},
-		{"NOTICE", "root", "wheel", 0, 0, 0o644, fixed},
+		{"lba", "root", "wheel", 0, 0, 0o755, fixed, "the file lba\n"},
+		{"LICENSE", "root", "wheel", 0, 0, 0o644, fixed, "the file LICENSE\n"},
+		{"NOTICE", "root", "wheel", 0, 0, 0o644, fixed, "the file NOTICE\n"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the archive members:\n got %v\nwant %v", got, want)
@@ -1586,6 +1830,179 @@ func TestMakeReleaseArchive(t *testing.T) {
 	}
 	if !bytes.Equal(data, other) {
 		t.Error("two beds with other file times gave other archive bytes")
+	}
+}
+
+// packageFiles are the files of the extension zip beside dist/, LICENSE, and NOTICE (spec
+// 17.6, Extension package): PACKAGE_FILES of the Makefile, with the files of its folder
+// icons.
+var packageFiles = []string{
+	"manifest.json", "panel.html", "prompt.html", "offscreen.html", "lba.css", "icon128.png",
+	"icons/icon16.png", "icons/icon48.png", "icons/icon128.png",
+}
+
+// bedManifest is the manifest of a package bed, with a key and the icons key.
+const bedManifest = `{
+  "name": "the bed",
+  "key": "the key of the bed",
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
+`
+
+// packageBed runs make package in a new bed and returns the bed and the release folder.
+// The bed files have the time when and the mode mode. The bed has the LICENSE and NOTICE of
+// the repository, bedManifest, one line for each other package file, and the stale file
+// dist/guard.js of a module that is gone (research PNN-18). Its local tsc writes
+// dist/worker.js. The bed has the real zip, unzip, cmp, find, and touch behind its stubs.
+func packageBed(t *testing.T, when time.Time, mode os.FileMode) (*makeBed, string) {
+	t.Helper()
+	needTool(t, "zip")
+	needTool(t, "unzip")
+	b := newMakeBed(t, bedOptions{extension: true, nodeModules: true,
+		tscAfter: "mkdir -p dist && echo 'the worker' > dist/worker.js\n"})
+	files := map[string]string{
+		"LICENSE":                 readRepoFile(t, "LICENSE"),
+		"NOTICE":                  readRepoFile(t, "NOTICE"),
+		"extension/dist/guard.js": "the module that is gone\n",
+	}
+	for _, name := range packageFiles {
+		files["extension/"+name] = "the file " + name + "\n"
+	}
+	files["extension/manifest.json"] = bedManifest
+	for rel, body := range files {
+		writeFile(t, b.path(rel), body, mode)
+		b.setTime(t, rel, when)
+	}
+	dir := t.TempDir()
+	out, err := b.make(t, "package", "RELEASE_DIR="+dir)
+	if err != nil {
+		t.Fatalf("make package: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "skip:") {
+		t.Errorf("output has a skip line:\n%s", out)
+	}
+	b.wantCalls(t, goBuildCall, setVersionCall, tscCall)
+	return b, dir
+}
+
+// readZip opens a zip until the end of the test. The reader is an fs.FS, so fs.ReadFile
+// reads a member.
+func readZip(t *testing.T, path string) *zip.ReadCloser {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { zr.Close() })
+	return zr
+}
+
+// The extension zip of spec 17.6, S14 (plan AM7 as AM67 has it). The chain hop of #490:
+// the zip hands on the manifest with its key, so an unpacked copy has the extension ID that
+// the registration file accepts (AM66). Two beds whose files have other times and modes
+// must give the same zip bytes.
+func TestMakePackage(t *testing.T) {
+	const name = "lba-extension-" + bedVersion + ".zip"
+	b, dir := packageBed(t, time.Now().Add(-time.Hour), 0o644)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{name}) {
+		t.Errorf("the release folder holds %q, want only %s", names, name)
+	}
+
+	zr := readZip(t, filepath.Join(dir, name))
+	var members []string
+	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, f := range zr.File {
+		members = append(members, f.Name)
+		if f.Mode() != 0o644 || !f.Modified.Equal(fixed) || len(f.Extra) != 0 {
+			t.Errorf("%s has the mode %v, the time %v, and %d bytes of extra fields, want 0644, %v, and none",
+				f.Name, f.Mode(), f.Modified, len(f.Extra), fixed)
+		}
+	}
+	// dist/guard.js is not there: make package removes dist/ before tsc.
+	want := slices.Sorted(slices.Values(append([]string{"LICENSE", "NOTICE", "dist/worker.js"}, packageFiles...)))
+	if !slices.Equal(members, want) {
+		t.Errorf("the zip lists:\n got %q\nwant %q", members, want)
+	}
+
+	manifest, err := fs.ReadFile(zr, "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(manifest) != bedManifest {
+		t.Errorf("the manifest of the zip is\n%s\nwant the manifest of the bed\n%s", manifest, bedManifest)
+	}
+	var parsed struct{ Key string }
+	if err := json.Unmarshal(manifest, &parsed); err != nil || parsed.Key != "the key of the bed" {
+		t.Errorf("the manifest of the zip has the key %q (%v), want the key of the bed", parsed.Key, err)
+	}
+	if got, err := os.ReadFile(b.path("extension/manifest.json")); err != nil || string(got) != bedManifest {
+		t.Errorf("after make package the bed manifest is %q (%v), want it unchanged", got, err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files of the second bed have an execute bit, which the zip must not keep.
+	_, other := packageBed(t, time.Now().Add(-48*time.Hour), 0o755)
+	if again, err := os.ReadFile(filepath.Join(other, name)); err != nil || !bytes.Equal(data, again) {
+		t.Errorf("two beds with other file times and modes gave other zip bytes (%v)", err)
+	}
+
+	// A failed build prints the line of the target and leaves no zip of an earlier run.
+	failed := newMakeBed(t, bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}})
+	writeFile(t, filepath.Join(other, name), "the zip of an earlier run\n", 0o644)
+	if out := failed.wantFails(t, "package", 1, "RELEASE_DIR="+other); !strings.Contains(out, "make package: the build failed") {
+		t.Errorf("make package with a failed build printed no line make package: the build failed\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(other, name)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after a failed build the release folder still holds %s (%v)", name, err)
+	}
+}
+
+// Hole 4 of PNN-17 (#490; plan UC18): each shipped artifact, the extension zip and the
+// release archive, holds LICENSE and NOTICE of the tree that made it, and its recipe
+// checks them. The zip of a package bed holds the files of the repository
+// (TestMakeReleaseArchive reads the bytes of the archive). Then a cmp that finds each file
+// different stands for an artifact with other notices: make package and release-archive
+// each print the line of the check, exit 1, and leave no artifact. make release runs
+// release-archive, and gate step REL runs make release itself.
+func TestArtifactsHoldNotices(t *testing.T) {
+	needTool(t, "tar")
+	b, dir := packageBed(t, time.Now().Add(-time.Hour), 0o644)
+	zr := readZip(t, filepath.Join(dir, "lba-extension-"+bedVersion+".zip"))
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		if got, err := fs.ReadFile(zr, name); err != nil || string(got) != readRepoFile(t, name) {
+			t.Errorf("%s of the zip differs from the file of the repository (%v)", name, err)
+		}
+	}
+
+	writeFile(t, filepath.Join(b.bin, "cmp"), "#!/bin/sh\nexit 1\n", 0o755)
+	writeFile(t, filepath.Join(dir, "lba"), "the program\n", 0o755)
+	writeFile(t, b.path("install.sh"), "the file install.sh\n", 0o755)
+	for target, artifact := range map[string]string{
+		"package":         "lba-extension-" + bedVersion + ".zip",
+		"release-archive": "lba-" + bedVersion + "-darwin-arm64.tar.gz",
+	} {
+		out := b.wantFails(t, target, 1, "RELEASE_DIR="+dir)
+		if want := "make " + target + ": " + filepath.Join(dir, artifact) + " has no LICENSE of this tree"; !strings.Contains(out, want) {
+			t.Errorf("make %s printed no line %q:\n%s", target, want, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, artifact)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("after the failed check of make %s the release folder still holds %s (%v)", target, artifact, err)
+		}
+	}
+	if !strings.Contains(readRepoFile(t, "Makefile"), "\n\t@$(MAKE) -s --no-print-directory release-archive ") {
+		t.Error("the recipe of release does not run release-archive")
 	}
 }
 

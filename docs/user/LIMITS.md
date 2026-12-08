@@ -36,7 +36,7 @@ A saved answer, "Always allow" or "Allow for this session", holds for each MCP c
 
 A site is a registered domain, by the public suffix list that the extension holds. That list is a snapshot of one date:
 
-Public suffix list snapshot: `2026-12-03`
+Public suffix list snapshot: `2026-12-08`
 
 A suffix that is newer than the snapshot can make two sites count as one.
 
