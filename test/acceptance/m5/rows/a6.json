@@ -1,0 +1,15 @@
+[
+  {"id": "A6-versions", "step": "g1", "uc": ["UC6"], "proves": [], "tags": [],
+   "title": "browser_status of one client has lba_version and host_version, lba_version is the whole line of the file VERSION, and host_version, the lba_version of the host hello of the link, is the same text",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true}}}},
+     {"kind": "save", "name": "lba_version", "from": "status", "path": "result.lba_version"},
+     {"kind": "save", "name": "host_version", "from": "status", "path": "result.host_version"},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-qx", "$lba_version", "VERSION"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/test", "$host_version", "=", "$lba_version"], "expect": {"exit": 0}}
+   ]}
+]
