@@ -34,6 +34,7 @@ It runs the MCP server on stdin and stdout. An MCP client starts it, one `lba mc
 It writes the native messaging file of Google Chrome, which tells Chrome where the program `lba` is and that only the LBA extension can start it. The file names the path of the `lba` that you ran, so run it again after you move the program. It takes no flag.
 
 - Output: `registered <program> in <file>` on stdout.
+- Warning: when the folder `/Applications/Google Chrome.app` is absent, it still writes the file and exits 0, because Chrome reads the file at its next start, and it prints one line on stderr: `lba register: warning: Google Chrome is not in /Applications. Install Google Chrome, then start it.`
 - Exit codes: 0 after the write. 1 with one line on stderr that starts with `lba register: `.
 
 ### `lba unregister`
