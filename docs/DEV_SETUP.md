@@ -44,6 +44,8 @@ make vet
 
 `make test` runs all the Go tests and the extension tests. During the work on one issue, use `make test-fast`, which runs only the unit tests of `internal/`, with and without the tag `lbatest`, and of the extension. `make test` then runs one time before a merge (spec 10.1, rule 5). The gate runs are not part of either target.
 
+`make package` removes `extension/dist/`, builds, and writes the extension zip of a release, `release/lba-extension-<VERSION>.zip`, which git ignores (spec 17.6, **Extension package**).
+
 ## The extension key (one time, already done)
 
 The key was made on 2026-11-04. The private key is at `~/.config/lba/extension-key.pem`, with mode 600, in a directory with mode 700. It is not in git, and it must stay out of git. There is no backup of this file. Do not copy it into the repository. `TestNoPrivateKeyTracked` fails if a key file is tracked.
