@@ -399,16 +399,16 @@ for (const [what, profiles] of [
 test("B9 a refused read: the hello key is stored with its list, and with an empty union a press of Pick a profile or Change shows B9, with no key B8, and with a list the form", async (t) => {
   const env = await bootPicker(t);
   const stored = () => env.chrome.storage.session.data.clients[CLIENT];
-  const keyOf = () => [stored().profiles, stored().profiles_error];
+  const listAndKey = () => [stored().profiles, stored().profiles_error];
   const refused = { ...readFixture("event_hello_daemon_profiles_error.json"), client: CLIENT };
 
   // 1 and 2. The key goes with the list of its hello, and a hello with no list keeps both.
   env.port.deliver(refused);
   await flush();
-  assert.deepEqual(keyOf(), [[], "no_access"]);
+  assert.deepEqual(listAndKey(), [[], "no_access"]);
   env.port.deliver(daemonHello());
   await flush();
-  assert.deepEqual(keyOf(), [[], "no_access"], "a hello with no list keeps the list and the key");
+  assert.deepEqual(listAndKey(), [[], "no_access"], "a hello with no list keeps the list and the key");
 
   // 3. Pick a profile of B2 shows B9.
   const doc = await openPanel(env);
@@ -434,8 +434,7 @@ test("B9 a refused read: the hello key is stored with its list, and with an empt
   // 7. The key of a gone client counts for nothing, and another value is no key: B8.
   env.port.deliver(clientGone("777"));
   await flush();
-  env.port.deliver(daemonHello({ profiles: [], profiles_error: "denied" }));
-  await flush();
+  await hello(env, { profiles: [], profiles_error: "denied" });
   assert.deepEqual(stored().profiles, []);
   assert.equal(Object.hasOwn(stored(), "profiles_error"), false);
   await press(buttonOf(doc, "Pick a profile"));
@@ -451,13 +450,6 @@ test("B9 a refused read: the hello key is stored with its list, and with an empt
   assertB9(doc);
   await press(buttonOf(doc, "Cancel"));
   assert.deepEqual(shown(doc), B1);
-
-  // 9. No live client gives B5 from B9.
-  await press(buttonOf(doc, "Change"));
-  assertB9(doc);
-  env.port.deliver(clientGone());
-  await flush();
-  assert.deepEqual(shown(doc), B5);
 });
 
 type Reach = (t: TestContext, doc: FakeDocument) => Promise<void>;
@@ -526,6 +518,12 @@ const ALL_STATES: [string, object, Reach, string[]][] = [
     { clients: { [CLIENT]: clientWith({ profiles: [] }) } },
     (_, doc) => press(buttonOf(doc, "Pick a profile")),
     B8,
+  ],
+  [
+    "B9",
+    { clients: { [CLIENT]: clientWith({ profiles: [], profiles_error: "no_access" }) } },
+    (_, doc) => press(buttonOf(doc, "Pick a profile")),
+    B9,
   ],
 ];
 

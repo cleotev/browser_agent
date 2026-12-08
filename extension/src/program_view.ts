@@ -103,8 +103,7 @@ export function selectVersion(clients: Clients, live: string[], extension: strin
 }
 
 // The link opens the fault guide in a new tab at the part of the fault. A click of the
-// person opens it, and the extension itself sends no request. The pick state B9 of
-// browser_view.ts uses it too (#497).
+// person opens it, and the extension itself sends no request.
 export function guideLink(doc: Document, kind: keyof typeof FAULT_ANCHORS): HTMLElement {
   const link = textElement(doc, "a", "Open the fault guide");
   link.setAttribute("href", `${FAULT_GUIDE_URL}#${FAULT_ANCHORS[kind]}`);

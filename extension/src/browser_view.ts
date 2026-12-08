@@ -187,7 +187,7 @@ function profileFieldset(
 }
 
 export function browserPainter(doc: Document, area: HTMLElement): (view: BrowserView) => void {
-  let latest: BrowserView = { connected: false, records: [], profiles: [], profilesRefused: false };
+  let latest: BrowserView = selectBrowser({}, []);
   let atStatus = true; // B1, B2, or B5 shows, not B8, B9, or the form.
   let shown: string | undefined; // The content of the status block on show.
   let form: Form | null = null;

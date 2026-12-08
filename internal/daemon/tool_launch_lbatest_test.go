@@ -1041,18 +1041,15 @@ func TestRefusedLocalState(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			opts := launchOpts(t, fakechrome.Hold, tt.state)
-			write := opts.before
-			opts.before = func(root string) {
-				write(root)
-				if !tt.refused {
-					return
-				}
-				path, err := paths.LocalStatePath()
-				if err != nil {
-					t.Fatalf("path: %v", err)
-				}
-				if err := os.Chmod(path, 0); err != nil {
-					t.Fatalf("chmod: %v", err)
+			if tt.refused {
+				write := opts.before
+				opts.before = func(root string) {
+					write(root)
+					path, err := paths.LocalStatePath()
+					if err != nil {
+						t.Fatalf("path: %v", err)
+					}
+					chmod(t, path, 0)
 				}
 			}
 			h, cs := startMCPDaemon(t, opts)

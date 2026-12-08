@@ -115,8 +115,8 @@ func (d *Daemon) sealsWithNoList(f helloFields) bool {
 
 // profileList returns the profiles of Local State, sorted by directory, and the
 // value of the hello key profiles_error. A failure, also a missing file, gives an
-// empty list, which encodes as [] (spec 17.3, Profile pick, item 1). Only a refused
-// read also gives profilesNoAccess (spec 17.6, S19). Any other failure gives "".
+// empty list, which encodes as [] (spec 17.3, Profile pick, item 1). A refused read
+// also gives profilesNoAccess (spec 17.6, S19), and every other result gives "".
 func profileList() ([]proto.Profile, string) {
 	p, err := launch.ReadProfiles()
 	if err != nil {

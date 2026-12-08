@@ -607,8 +607,7 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
     const previous = clients[client] ?? null;
     const listed = profilesOf(hello.profiles);
     const profiles = listed ?? previous?.profiles;
-    const refused =
-      listed === undefined ? previous?.profiles_error === "no_access" : hello.profiles_error === "no_access";
+    const profiles_error = listed === undefined ? previous?.profiles_error : hello.profiles_error;
     const record: ClientRecord = {
       client_name: hello.client_name,
       client_path: hello.client_path,
@@ -619,7 +618,7 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
       ...(profiles === undefined ? {} : { profiles }),
-      ...(refused ? { profiles_error: "no_access" as const } : {}),
+      ...(profiles_error === "no_access" ? { profiles_error } : {}),
       protocol_version: hello.protocol_version,
       lba_version: hello.lba_version,
     };
