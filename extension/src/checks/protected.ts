@@ -3,14 +3,14 @@
 // actions, items 14 and 15; plan D27 to D33, D35, A2, A4, A5, A25, R19). The pipeline step runs
 // for navigate, tab_open, each act, the inner secret_site, and form_fill, and it asks for a
 // declined target of the `url` of a navigate or a tab_open (#256). The handler steps are a
-// click, a double or right click, a drag, the link_click of navigate, a key with a point, and
-// Enter, Space, or a type with a newline (submitsByKey). For them the pipeline step lets the
-// call pass, and the handler asks after the aim, so the pipeline step and the handler never both
-// ask. The rule ask_each of
-// a tab mode (#262; spec 17.4, Injection, modes, categories, item 5; A13) joins the rules of the
-// handler steps in their one ask, and the pipeline step asks it for each other act call (type,
-// scroll, select, hover, dialog, other keys), for secret_site, and for form_fill (AM22), before
-// the handler and so before the ref check. hasHandlerStep says which path a call takes. The
+// click, a double or right click, a drag, the link_click of navigate, a key or a type with a
+// point (#620), and Enter, Space, or a type with a newline (submitsByKey). For them the pipeline
+// step lets the call pass, and the handler asks after the aim, so the pipeline step and the
+// handler never both ask. The rule ask_each of a tab mode (#262; spec 17.4, Injection, modes,
+// categories, item 5; A13) joins the rules of the handler steps in their one ask, and the
+// pipeline step asks it for each other act call (type with a ref, scroll, select, hover, dialog,
+// other keys), for secret_site, and for form_fill (AM22), before the handler and so before the
+// ref check. hasHandlerStep says which path a call takes. The
 // read of clipboard asks in its handler too, with the rule clipboard_read and ask_each in one
 // ask (clipboardVerdict, #416). clipboard is no tool of the pipeline step, so a read asks once
 // and a write asks nothing. The paste chord of act key asks in its handler with the same rule,
