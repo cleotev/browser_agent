@@ -199,16 +199,26 @@ func (d *Daemon) warnPairing(err error) {
 	d.pairingWarn.Do(func() { d.logf("pairing file: %v", err) })
 }
 
-// noBrowserLocked returns the no_browser refusal for the current choice.
+// noBrowserLocked returns the no_browser refusal for the current choice. The caller
+// holds d.mu, so it reads d.policy itself: policyNow would wait for the same lock.
 func (d *Daemon) noBrowserLocked() proto.Error {
-	return d.refusals().noBrowser(d.choice)
+	return d.refusalsOf(d.policy).noBrowser(d.choice)
 }
 
-// refusals returns the refusal text for this daemon.
-func (d *Daemon) refusals() refusals { return refusals{launch: d.cfg.Settings.Launch} }
+// refusals returns the refusal text for this daemon. The caller does not hold d.mu.
+func (d *Daemon) refusals() refusals { return d.refusalsOf(d.policyNow()) }
 
-// refusals holds the text of the refusals that depend on the launch setting. With
-// launch false, no text names browser_launch.
+// refusalsOf returns the refusal text for the policy state p. The launch rule is
+// false when the launch setting is off, and when a policy file bans browser_launch
+// (spec 17.6, S15): no text names a tool that a call cannot use.
+func (d *Daemon) refusalsOf(p policyState) refusals {
+	_, banned := p.blocked["browser_launch"]
+	return refusals{launch: d.cfg.Settings.Launch && !banned}
+}
+
+// refusals holds the text of the refusals that depend on the launch rule. With
+// launch false, by the launch setting or with a ban of browser_launch, no text names
+// browser_launch.
 type refusals struct{ launch bool }
 
 // noBrowser returns no_browser. dir is the choice, or "".

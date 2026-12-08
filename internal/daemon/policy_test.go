@@ -44,7 +44,7 @@ func limitText(section, char string) string {
 // limitFile returns the file of limitText.
 func limitFile(t *testing.T, section, char string, source proto.ErrorSource) policy.File {
 	t.Helper()
-	f := policy.Parse([]byte(limitText(section, char)), source)
+	f := policy.Parse([]byte(limitText(section, char)), source, nil)
 	if f.Status != policy.StatusOK || f.Rules != policy.MaxItems {
 		t.Fatalf("status %s, rules %d", f.Status, f.Rules)
 	}
@@ -119,8 +119,8 @@ func TestDropLists(t *testing.T) {
 	d := bareDaemon(t, Config{})
 	wantDrop(t, d, emptyLists, emptyLists, "", noPolicy)
 
-	user := policy.Parse([]byte(countSample), proto.SourceUser)
-	org := policy.Parse([]byte("## Block\n- org.example\n## Blocked\n- a.example\n"), proto.SourceOrganization)
+	user := policy.Parse([]byte(countSample), proto.SourceUser, nil)
+	org := policy.Parse([]byte("## Block\n- org.example\n## Blocked\n- a.example\n"), proto.SourceOrganization, nil)
 	d.policy = newPolicyState(user, org)
 	full := string(d.policyNow().lists)
 	if got := d.policyNow().status; got != (policyStatus{User: policy.StatusOK, Organization: policy.StatusOK,
@@ -137,12 +137,23 @@ func TestDropLists(t *testing.T) {
 
 	// A user file with no rule keeps its values, and the organization items go at
 	// the first drop.
-	d.policy = newPolicyState(policy.Parse([]byte("## Blocked\n- a.example\n"), proto.SourceUser), org)
+	d.policy = newPolicyState(policy.Parse([]byte("## Blocked\n- a.example\n"), proto.SourceUser, nil), org)
 	wantDrop(t, d, orgBlockLists, emptyLists, "organization",
 		policyStatus{User: policy.StatusOK, Organization: policy.StatusTooLarge, UserSkipped: 1})
+
+	// A drop of the user lists keeps the tool bans and the tool count of the user file
+	// (AM10).
+	d.policy = newPolicyState(policy.Parse([]byte(countSample+"## Block tools\n- navigate\n"), proto.SourceUser, bannable()), org)
+	full = string(d.policyNow().lists)
+	wantDrop(t, d, full, orgBlockLists, "user", policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusOK,
+		OrganizationRules: 1, OrganizationSkipped: 1, UserTools: 1})
+	h := d.recordCall(d.breakLoop((&spy{f: failing}).next))
+	if block := callTool(t, h, t.Context(), "navigate", ""); block["code"] != "tool_blocked" || block["source"] != "user" {
+		t.Errorf("after the drop: %v", block)
+	}
 }
 
-// TestRecordEndPolicy: the end line of a record with policy values has all six,
+// TestRecordEndPolicy: the end line of a record with policy values has all eight,
 // each count also when it is 0, and a record with none has none.
 func TestRecordEndPolicy(t *testing.T) {
 	rec := &callRecord{Policy: &policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserRules: 6, UserSkipped: 1}}

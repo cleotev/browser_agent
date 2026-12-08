@@ -482,6 +482,7 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		badResponse(),
 		*versionError(proto.FromHost, proto.ProtocolVersion+1),
 		*versionError(proto.FromExtension, proto.ProtocolVersion+1),
+		toolBlocked("navigate", proto.SourceUser),
 	}
 	if launch { // Only browser_launch can reach it, and its fix names that tool.
 		list = append(list, otherDirOpen("Work", "Profile 1"))

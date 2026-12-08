@@ -9,7 +9,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// policyStatus is the six policy values of browser_status and of its audit end
+// policyStatus is the eight policy values of browser_status and of its audit end
 // line.
 type policyStatus = policy.Summary
 
@@ -22,11 +22,24 @@ type policyState struct {
 	// encoded at start, so no item keeps the text of the file alive and no encode
 	// runs under d.mu.
 	orgLists json.RawMessage
+	// blocked maps each tool that a policy file bans to the source of its ban:
+	// organization when both files ban it (spec 17.6, S15). No code writes the map
+	// after newPolicyState, so each copy of the state shares it, and dropLists keeps
+	// it (AM10).
+	blocked map[string]proto.ErrorSource
 }
 
 // newPolicyState returns the state of these two files: the user items first, then
-// the organization items. A file that is not ok has no item and no count.
+// the organization items. A file that is not ok has no item, no tool, and no count.
 func newPolicyState(user, organization policy.File) policyState {
+	// The organization names go in last, so its source wins for a tool of both files.
+	blocked := make(map[string]proto.ErrorSource, len(user.Tools)+len(organization.Tools))
+	for _, name := range user.Tools {
+		blocked[name] = proto.SourceUser
+	}
+	for _, name := range organization.Tools {
+		blocked[name] = proto.SourceOrganization
+	}
 	return policyState{
 		lists:    encodeLists(user, organization),
 		orgLists: encodeLists(policy.File{}, organization),
@@ -37,7 +50,10 @@ func newPolicyState(user, organization policy.File) policyState {
 			UserSkipped:         user.Skipped,
 			OrganizationRules:   organization.Rules,
 			OrganizationSkipped: organization.Skipped,
+			UserTools:           len(user.Tools),
+			OrganizationTools:   len(organization.Tools),
 		},
+		blocked: blocked,
 	}
 }
 
@@ -46,13 +62,14 @@ func newPolicyState(user, organization policy.File) policyState {
 // status, and it has no text of a file. No MCP result names a file or a path (spec
 // 17, refusal text).
 func (d *Daemon) loadPolicy() {
+	tools := bannable()
 	user := policy.File{Status: policy.StatusUnsafe} // A path that fails is a file that cannot be read.
 	if path, err := paths.UserPolicyPath(); err != nil {
 		d.logf("user policy: %v", err)
 	} else {
-		user = policy.ReadUser(path)
+		user = policy.ReadUser(path, tools)
 	}
-	organization := policy.ReadOrganization(paths.OrgPolicyPath())
+	organization := policy.ReadOrganization(paths.OrgPolicyPath(), tools)
 	d.logPolicy("user", user)
 	d.logPolicy("organization", organization)
 
@@ -79,6 +96,13 @@ func (d *Daemon) policyNow() policyState {
 	return d.policy
 }
 
+// blockedTool reports whether a policy file bans the tool name, and the source of
+// the ban. The caller does not hold d.mu.
+func (d *Daemon) blockedTool(name string) (proto.ErrorSource, bool) {
+	source, blocked := d.policyNow().blocked[name]
+	return source, blocked
+}
+
 // noLists is the lists object with no item: all six keys, each [].
 var noLists = encodeLists(policy.File{}, policy.File{})
 
@@ -96,7 +120,9 @@ func encodeLists(user, organization policy.File) json.RawMessage {
 // organization items, and then the lists are empty. The file whose items go gets
 // the status too_large, with no count. If another link dropped items since tried,
 // it returns the lists of now and drops nothing. With no item left it returns
-// tried and "".
+// tried and "". A drop changes neither the tool bans of a file nor its tool count,
+// because a ban does not travel in a hello (AM10). So a file can show too_large
+// with the counts 0 and 0 and a tool count that is not 0.
 func (d *Daemon) dropLists(tried json.RawMessage) (json.RawMessage, string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

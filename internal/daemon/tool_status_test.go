@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,9 +22,9 @@ var (
 	somePolicy = policyStatus{User: policy.StatusOK, Organization: policy.StatusUnsafe, UserRules: 6, UserSkipped: 1}
 )
 
-// policyKeys is the six policy keys of a browser_status result.
+// policyKeys is the eight policy keys of a browser_status result.
 var policyKeys = []string{"user_policy", "organization_policy", "user_policy_rules", "user_policy_skipped",
-	"organization_policy_rules", "organization_policy_skipped"}
+	"organization_policy_rules", "organization_policy_skipped", "user_policy_tools", "organization_policy_tools"}
 
 // statusBlock returns the checked block of a browser_status reply with inner on b.
 func statusBlock(t *testing.T, inner string, b *Browser, started *bool) map[string]any {
@@ -72,6 +73,8 @@ func TestStatusOutcomeFields(t *testing.T) {
 				"user_policy_skipped":         0.0,
 				"organization_policy_rules":   0.0,
 				"organization_policy_skipped": 0.0,
+				"user_policy_tools":           0.0,
+				"organization_policy_tools":   0.0,
 			}
 			if got := statusBlock(t, tt.inner, tt.b, nil)["result"]; !reflect.DeepEqual(got, want) {
 				t.Errorf("result = %v, want %v", got, want)
@@ -80,7 +83,7 @@ func TestStatusOutcomeFields(t *testing.T) {
 	}
 }
 
-// TestStatusOutcomePolicy is spec 17.4 (Policy files, item 8): the six policy
+// TestStatusOutcomePolicy is spec 17.4 (Policy files, item 8): the eight policy
 // values reach the result, for each status value, and the block
 // passes the schema (checkBlock). A count is in the result also when it is 0.
 func TestStatusOutcomePolicy(t *testing.T) {
@@ -89,6 +92,7 @@ func TestStatusOutcomePolicy(t *testing.T) {
 		somePolicy,
 		{User: policy.StatusTooLarge, Organization: policy.StatusOK, OrganizationRules: 2000, OrganizationSkipped: 3},
 		{User: policy.StatusUnsafe, Organization: policy.StatusTooLarge},
+		{User: policy.StatusTooLarge, Organization: policy.StatusOK, UserTools: 1, OrganizationTools: 2},
 	} {
 		o := okOutcome(t, statusInner)
 		o.Reply.Browser = someBrowser()
@@ -102,6 +106,8 @@ func TestStatusOutcomePolicy(t *testing.T) {
 			"user_policy_rules": float64(p.UserRules), "user_policy_skipped": float64(p.UserSkipped),
 			"organization_policy_rules":   float64(p.OrganizationRules),
 			"organization_policy_skipped": float64(p.OrganizationSkipped),
+			"user_policy_tools":           float64(p.UserTools),
+			"organization_policy_tools":   float64(p.OrganizationTools),
 		}
 		for _, key := range policyKeys {
 			if got, ok := result[key]; !ok || got != want[key] {
@@ -227,7 +233,15 @@ func wantFixtureBrowser(t *testing.T, got map[string]any) {
 func TestStatusStopped(t *testing.T) {
 	stopped := strings.Replace(statusInner, `"group":`, `"stopped":true,"group":`, 1)
 	block := statusBlock(t, stopped, someBrowser(), nil)
-	wantMCPFixture(t, block, "success_browser_status_stopped")
+	// The fixture is of #480 and has no tool count, and #491 changes no file under
+	// schema/, so the compare leaves the two keys out. TestStatusOutcomeFields pins
+	// them.
+	compared := maps.Clone(block)
+	result := maps.Clone(block["result"].(map[string]any))
+	delete(result, "user_policy_tools")
+	delete(result, "organization_policy_tools")
+	compared["result"] = result
+	wantMCPFixture(t, compared, "success_browser_status_stopped")
 	if result := block["result"].(map[string]any); result["stopped"] != true {
 		t.Errorf("result = %v", result)
 	}

@@ -34,7 +34,8 @@ type statusFields struct {
 	Group            []groupItem `json:"group"`
 	Permissions      string      `json:"permissions"`
 
-	// The six policy values, each always sent (spec 17.4, Policy files, item 8).
+	// The eight policy values, each always sent (spec 17.4, Policy files, item 8, and
+	// spec 17.6, S15).
 	policy.Summary
 
 	Started *bool `json:"started,omitempty"`
