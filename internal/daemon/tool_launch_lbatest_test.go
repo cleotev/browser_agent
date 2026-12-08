@@ -1044,7 +1044,7 @@ func TestLaunchNoHelloExtensionMissing(t *testing.T) {
 	h, cs := startMCPDaemon(t, launchOpts(t, fakechrome.Exit(0), twoProfiles))
 	block := mcpCall(t, cs, "browser_launch", workArgs)
 	wantRefusal(t, block, proto.CodeExtensionMissing, proto.SourceBuiltin)
-	if block["fix"] != "Load the extension in this profile, and run `lba register`." {
+	if block["fix"] != "Ask the user to install the LBA extension in this Chrome profile and to run `lba register`." {
 		t.Errorf("fix = %v", block["fix"])
 	}
 	h.wantRuns(t, 1)
