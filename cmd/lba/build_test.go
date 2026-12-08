@@ -142,7 +142,7 @@ func TestSpikeOutOfBuild(t *testing.T) {
 	}
 	// The public tree has no research/ (release/private.txt), so the spike is read only
 	// where it exists.
-	spike, err := os.ReadFile(filepath.Join(repoRoot, "research", "go_middleware_spike.go"))
+	spike, err := os.ReadFile(filepath.Join(repoRoot, "research/go_middleware_spike.go"))
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
