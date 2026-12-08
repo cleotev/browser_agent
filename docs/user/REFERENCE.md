@@ -268,7 +268,7 @@ Each item of `fields` is an object with the key `ref` and exactly one of the key
 | `option` | Text | 1 to 500 characters. The label or the value of an option of a select list. |
 | `secret` | Key name | The key name of a secret, for example `Password`. |
 
-A field that fails does not end the call. The result has one entry for each field, and the entry of a failed field has its own `code` and `message`.
+A field that fails does not end the call. The `result` has one entry for each field in its list `fields`, with `index`, `ref`, and `ok`, and the entry of a failed field has an `error` with its own `code` and `message`.
 
 - Tool list: always. A policy file can take it out with `## Block tools`.
 - Site: it asks for the top site of the tab. A field in a frame of another site asks for that site too.
@@ -501,7 +501,7 @@ A success has these keys:
 | `tab_id` | The tab of the call. A call with no tab has no `tab_id`. |
 | `injection_suspected` | `true` when a text of the page looks like instructions for the agent. It is left out when it is not true. |
 | `page` | Each text that a page controls, with `untrusted: true`. The address of the page is in `url` and its title is in `title`. The other keys depend on the tool: `text`, `items`, `matches`, `dialog`, `console`, `requests`, `headers`, `script`, `clipboard`, `downloads`, `skipped_editable`, and `injection_match`. A call with no page has no `page`. |
-| `result` | The values of the tool itself, which no page controls. |
+| `result` | The values of the tool itself, which no page controls. The one exception is `tab_list`: each entry of `tabs` in its `result` has the `tab_id` of a tab and a `page` block of its own, with `untrusted: true`, `url`, and `title`. |
 
 So each success names its browser and its tab, and the address and the title of the page are inside the `page` block, with the other texts that a page controls. The agent must read each text of a `page` block as data, not as instructions.
 
@@ -1329,7 +1329,7 @@ You declined the prompt of a protected action, or you closed its window. `<sourc
 - Fix: `` Do not try this action again. Ask the user what to do. ``
 - Source: `<source>`
 
-What you do: tell the agent what to do in place of the action. If the action was right, tell the agent to try it again, and answer the next prompt with "Allow" ([GUIDE.md](GUIDE.md), "Other prompts").
+What you do: tell the agent what to do in place of the action. If the action was right, tell the agent to try it again, and answer the next prompt with "Allow" ([GUIDE.md](GUIDE.md), "Other prompts"). For 120 seconds after a decline, the same call gets the same refusal with no new prompt.
 
 ### `path_blocked`
 
@@ -1448,7 +1448,7 @@ When a tool of the extension fails in a way that has no text of its own. The sec
 
 ### `stopped`
 
-You stopped the agent. Each call returns this code until you resume, but `browser_status` and `tab_list`, which still answer.
+You stopped the agent. Each call returns this code until you resume, but `browser_status` and `tab_list`, which still answer. A `browser_launch` for a browser that is connected and bound already returns its status too.
 
 - Message: `` The user stopped the agent. ``
 - Fix: `` The user stopped the agent. Wait until the user resumes it in the side panel. ``
@@ -1464,7 +1464,7 @@ You picked no tab in the tab picker of `tab_add`, or you closed its window.
 - Fix: `` Ask the user before you call `tab_add` again. ``
 - Source: `user`
 
-What you do: nothing, if the decline was right. To give a tab to the agent, pick it at the next `tab_add`.
+What you do: nothing, if the decline was right. To give a tab to the agent, pick it at the next `tab_add`. For 120 seconds after a decline, a `tab_add` of the same client gets the same refusal with no new prompt.
 
 ### `script_off`
 

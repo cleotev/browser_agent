@@ -32,11 +32,13 @@ const CONTROLS = [
   "Turn off",
 ];
 
-// The text of each .ts file below src.
+// The text of each .ts file below src, without the lines that are only a comment: a comment
+// that names a control must not stand in for the string of the control.
 function sources(): string[] {
   const src = join(EXT_DIR, "src");
   const names = readdirSync(src, { recursive: true }) as string[];
-  return names.filter((name) => name.endsWith(".ts")).map((name) => readFileSync(join(src, name), "utf8"));
+  const code = (text: string): string => text.split("\n").filter((line) => !line.trimStart().startsWith("//")).join("\n");
+  return names.filter((name) => name.endsWith(".ts")).map((name) => code(readFileSync(join(src, name), "utf8")));
 }
 
 // The search has the closing mark, so "Allow once" does not stand in for "Allow".

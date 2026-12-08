@@ -155,10 +155,11 @@ func sameNames(t *testing.T, kind, buildSide, docSide string, build, doc []strin
 }
 
 // TestReferenceMatchesTheBuild holds docs/user/REFERENCE.md equal to the build, in
-// both directions: the tools of toolTable with their fields, the error codes of the
-// schema, the config keys of setKey, and the flags of lba mcp. An issue that adds one
-// of these adds the name to the reference. The counts are logged and not fixed, so
-// such an issue changes no number here.
+// both directions: the tools of toolTable, the error codes of the schema, the config
+// keys of setKey, and the flags of lba mcp. The fields of a tool are checked in one
+// direction only: each field of toolTable is in a code span of the part of its tool. An
+// issue that adds one of these adds the name to the reference. The counts are logged
+// and not fixed, so such an issue changes no number here.
 func TestReferenceMatchesTheBuild(t *testing.T) {
 	lines := referenceLines(t)
 	part := func(heading string) string { return referenceFile + `, part "` + heading + `"` }

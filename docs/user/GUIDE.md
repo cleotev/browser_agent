@@ -83,7 +83,7 @@ A site in a category that is not allowed still needs your answer to the site pro
 
 ## Other prompts
 
-Each of these prompts shows in the side panel, or in the extension window when the panel is closed. Each waits for you with no time limit.
+Each of these prompts shows in the side panel, or in the extension window when the panel is closed. Each waits for you with no time limit. For 120 seconds after a decline of any of them but the download prompt, the same call gets the same refusal with no new prompt.
 
 **A protected action.** The agent asks before some actions, also on a site that you allowed. The prompt says what the client wants to do, for example "\<client> wants to click "\<name>" on \<site>." It shows the path of the client program, one line for each reason, and the source of the rule: "Source: built-in rule", "Source: your rule", or "Source: rule of your organization". The buttons are "Allow" and "Decline". These start the prompt:
 
@@ -91,7 +91,7 @@ Each of these prompts shows in the side panel, or in the extension window when t
 - A form that asks for a new password or for card data.
 - A page or a target whose address is a sign-up or checkout address.
 - A target that you declined before. The prompt then says "You declined this before."
-- A key press when LBA cannot see which control gets the key.
+- A press of Enter or Space with no target, when LBA cannot see which control gets the key.
 - Each action on a tab that asks before each action: a tab on a site of a category that is not allowed, and a tab with the alert of "Hand over" below for a page that may hold instructions.
 - A name, an `autocomplete` value, or a path segment of a policy file (see "The policy file").
 
@@ -302,7 +302,7 @@ Three controls stop the agent. The second and the third work with the side panel
 While the agent is stopped:
 
 - The badge shows `STOP` on red.
-- Each call returns `stopped`. Only `browser_status` and `tab_list` still answer, and `browser_status` has `stopped: true`.
+- Each call returns `stopped`. Only `browser_status` and `tab_list` still answer, and `browser_status` has `stopped: true`. A `browser_launch` for a browser that is connected and bound already returns that status too.
 - The side panel shows "The agent is stopped." and the button "Resume agent". The menu item reads "Resume agent".
 
 To resume, click "Resume agent" in the side panel or in the menu of the toolbar icon. The shortcut only stops. Resume does not turn "Page scripts" on again.
