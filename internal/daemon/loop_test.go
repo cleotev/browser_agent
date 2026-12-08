@@ -670,7 +670,23 @@ func openTestAudit(t *testing.T, d *Daemon) string {
 // readAudit returns each line of the log at path, decoded.
 func readAudit(t *testing.T, path string) []map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile(path)
+	return readAuditFrom(t, path, 0)
+}
+
+// readAuditFrom returns each line of the log at path that starts at the byte from
+// or after it, decoded. from must be the start of a line. A test of the audit cap
+// reads the end of a sparse file with it, because the hole of that file is no line.
+func readAuditFrom(t *testing.T, path string, from int64) []map[string]any {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		t.Fatal(err)
 	}
