@@ -38,6 +38,7 @@ export const EXTENSION_ORIGIN = "chrome-extension://lba-test-extension";
 const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 export const EXTENSION_NAME: string = MANIFEST.name;
+export const EXTENSION_VERSION: string = MANIFEST.version;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
 // With `clock`, Date runs on the fake clock as well, for a time in a result (waited_ms).
 const CLOCK_APIS = { apis: ["setTimeout", "Date"] } as const;

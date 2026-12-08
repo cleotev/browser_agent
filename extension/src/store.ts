@@ -114,6 +114,10 @@ export interface ClientRecord {
   paired: boolean;
   // The profiles of the last hello that had them (spec 17.3, Profile pick, item 1).
   profiles?: Profile[];
+  // The protocol and the release of the last daemon hello (spec 17.6, S5; #485). The panel shows
+  // V1 or V2 for a protocol that is not PROTOCOL_VERSION.
+  protocol_version?: number;
+  lba_version?: string;
 }
 
 export interface ClientUpdate {
@@ -131,7 +135,7 @@ export interface HostError {
 
 export type HelloFields = Pick<
   EventHelloDaemon,
-  "client_name" | "client_path" | "label" | "profile_directory" | "paired" | "profiles"
+  "client_name" | "client_path" | "label" | "profile_directory" | "paired" | "profiles" | "protocol_version" | "lba_version"
 >;
 
 // Client, then window id, then group id.
@@ -581,7 +585,9 @@ function profilesOf(value: unknown): Profile[] | undefined {
 }
 
 // A list in the hello replaces the stored one, also an empty list, and a hello with
-// no list keeps it, as with the label.
+// no list keeps it, as with the label. The two versions are the ones that handleHello read
+// for the version check, and each hello replaces both, so a hello with no release shows
+// "unknown" and never a stale one (E9).
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
@@ -597,6 +603,8 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
       ...(profiles === undefined ? {} : { profiles }),
+      protocol_version: hello.protocol_version,
+      lba_version: hello.lba_version,
     };
     await chrome.storage.session.set({
       [STORAGE_KEYS.clients]: { ...clients, [client]: record },
