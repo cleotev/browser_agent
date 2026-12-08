@@ -271,9 +271,8 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 		args []string
 	}{
 		{"host word", []string{"host"}},
-		{"origin", []string{"chrome-extension://abc/"}},
-		{"bare prefix", []string{"chrome-extension://"}},
-		{"origin with a trailing argument", []string{"chrome-extension://abc/", "--parent-window=0"}},
+		{"origin", []string{install.Origin}},
+		{"origin with a trailing argument", []string{install.Origin, "--parent-window=0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, root := hostCmd(t, tc.args...)
@@ -306,12 +305,40 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 	}
 }
 
-// An argument close to an origin must not start the host.
+// An argument close to an origin has no origin prefix. So it is a usage error with the
+// code 2, not a refused origin, and it must not start the host.
 func TestNearOriginIsUsage(t *testing.T) {
 	for _, arg := range []string{"chrome-extension:/abc/", "Chrome-Extension://abc/", "xchrome-extension://abc/", ""} {
 		t.Run(arg, func(t *testing.T) {
 			cmd, root := hostCmd(t, arg)
 			wantCmdUsage(t, cmd)
+			wantMissing(t, filepath.Join(root, "state"))
+		})
+	}
+}
+
+// An origin that is not the origin of the LBA extension must not start the host: one
+// line on stderr, the code 1, and no folder (spec 17.6, S7).
+func TestOtherOriginIsRefused(t *testing.T) {
+	for _, arg := range []string{
+		"chrome-extension://abc/",
+		"chrome-extension://",
+		install.OriginPrefix + "fakeext/", // The origin of test/fakeext before #494.
+		install.OriginPrefix + strings.Repeat("a", 32) + "/",
+		strings.TrimSuffix(install.Origin, "/"), // Chrome gives the slash (row K13).
+	} {
+		t.Run(arg, func(t *testing.T) {
+			cmd, root := hostCmd(t, arg)
+			code, stdout, stderr := runLba(t, cmd)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if want := "lba host: this origin is not the LBA extension\n"; stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
 			wantMissing(t, filepath.Join(root, "state"))
 		})
 	}
