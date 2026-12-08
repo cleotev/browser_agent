@@ -14,6 +14,10 @@
 // The pipeline ran the steps before this handler: the owner, Stop, the state (user_has_control), the
 // dialog, the block lists, and the top site. file_upload is in no list of dispatch.ts, so a dialog
 // during the call ends it with dialog_open (endForDialog), and the intercept goes off at that end.
+//
+// The first step of the handler is the file access of the extension (spec 17.6, S16; #496): with
+// "Allow access to file URLs" off the call ends with file_access_off, before the ref, the prompt,
+// and each CDP command.
 
 import { fileNameOf } from "../caps.js";
 import type { CdpSession } from "../cdp.js";
@@ -48,6 +52,17 @@ function noChooserError(shown: boolean): ProtocolError {
     fix: shown
       ? "Use read_page with filter all to find the file input."
       : "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over.",
+    source: "builtin",
+  };
+}
+
+// The extension has no file access when the person turned off "Allow access to file URLs". Without
+// it Chrome answers DOM.setFileInputFiles with "Not allowed" (spec 17.6, S16; the message of AM11).
+function fileAccessOffError(): ProtocolError {
+  return {
+    code: "file_access_off",
+    message: "the LBA extension has no access to file URLs",
+    fix: 'Ask the user to turn on "Allow access to file URLs" for the LBA extension on the Extensions page of Chrome.',
     source: "builtin",
   };
 }
@@ -119,9 +134,11 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
 // aim and no protected step: it sends no input event, and the prompt file_upload is the word
 // of the person for that file. The lookup of a control runs after the prompt, so the send that ends
 // with the prompt sends only DOM.describeNode (spec 18.1). The click path runs the click of act with
-// each check, inside the intercept in the session of the control.
-export const fileUpload: ToolHandler = (call) =>
-  withCall(call, async (session) => {
+// each check, inside the intercept in the session of the control. The file access check is an
+// extension API and comes before withCall, so a refused call sends no CDP command.
+export const fileUpload: ToolHandler = async (call) => {
+  if (!(await chrome.extension.isAllowedFileSchemeAccess())) throw new ToolError(fileAccessOffError());
+  return withCall(call, async (session) => {
     const tabId = call.args.tab_id as number;
     const target = await targetOf(call, call.args);
     const node = target.node as NodeRef; // ref is required, so the target has its node.
@@ -135,3 +152,4 @@ export const fileUpload: ToolHandler = (call) =>
     const file = { name: fileNameOf(text(call.args.path)), size: call.args.size as number };
     return { ...body, result: { ...body.result, file } };
   });
+};
