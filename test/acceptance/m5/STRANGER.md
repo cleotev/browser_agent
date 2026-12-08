@@ -18,7 +18,7 @@ The files:
 - Each command that it types in the guest and each click is one line of the record, with its kind. `doc`: a public document gives the step, and the line names the document and the heading. `instrument`: this recipe gives the step (the guest, the page server, a T8 prompt, a read for a check). `none`: no document and no part of this recipe gives the step.
 - When the subagent cannot go on with the documents, it does what is necessary and writes a `none` line. It does not hide the step, because the judge needs it.
 - No key and no token goes into a record, a log, an image, or a command line.
-- The host commands are for zsh and for bash. The guest commands go through the function `G` of part 1, which runs one command in the guest with `tart exec`. A function, and not a variable, because zsh does not split an unquoted variable into words.
+- The host commands are for zsh and for bash, and they run from the root of the repository. The guest commands go through the function `G` of part 1, which runs one command in the guest with `tart exec`. A function, and not a variable, because zsh does not split an unquoted variable into words.
 
 ## Part 1. The stage (on the host)
 
@@ -34,13 +34,6 @@ cp test/gate/bin/uidrive test/gate/bin/server test/gate/bin/probe "$STAGE/"
 cp -R test/pages "$STAGE/pages"
 cp test/acceptance/m3/tasks/t8.json test/acceptance/m5/stranger/t8_run.sh "$STAGE/"
 (cd "$STAGE" && ls -A)         # pages, probe, server, t8.json, t8_run.sh, uidrive
-```
-
-The stage has `uidrive`, `server`, `probe`, `pages/`, `t8.json`, and `t8_run.sh`, and no other file. It has no `lba`, no extension, and no document. `t8.json` of the stage is the task file of M3, and `t8_run.sh` reads its prompts. No step of this recipe runs `probe`: the guest kit of #512 (gate step INV-G) uses the same layout of the stage. `$OUT` is a new, empty folder for the run, outside the repository (spec 17.6, item 30). For a trial run, `STEP` is `trial-<issue>`.
-
-Each tool call of a subagent can be a new shell, with no variable and no function of an earlier call. So part 1 writes the names into one file, and each later block of this recipe starts with `. ~/lba-stranger/env.sh`:
-
-```sh
 cat > "$HOME/lba-stranger/env.sh" <<EOF
 STEP='$STEP'
 STAGE='$STAGE'
@@ -50,18 +43,24 @@ S='/Volumes/My Shared Files/stage'
 O='/Volumes/My Shared Files/out'
 G() { tart exec "\$VM" "\$@"; }
 EOF
+. "$HOME/lba-stranger/env.sh"
 ```
 
-`$S` and `$O` are the paths of the stage and of `$OUT` in the guest.
+The stage has `uidrive`, `server`, `probe`, `pages/`, `t8.json`, and `t8_run.sh`, and no other file. It has no `lba`, no extension, and no document. `t8.json` of the stage is the task file of M3, and `t8_run.sh` reads its prompts. No step of this recipe runs `probe`: the guest kit of #512 (gate step INV-G) uses the same layout of the stage. `$OUT` is a new, empty folder for the run, outside the repository (spec 17.6, item 30). For a trial run, `STEP` is `trial-<issue>`.
+
+Each tool call of a subagent can be a new shell, with no variable and no function of an earlier call. So part 1 writes the names of the run into the file `~/lba-stranger/env.sh`, and each block of the parts 2 to 5 that runs on the host starts with `. ~/lba-stranger/env.sh`. `$S` and `$O` are the paths of the stage and of `$OUT` in the guest.
 
 ## Part 2. The guest
 
 A new clone of the cached image, with the two shares and the default network:
 
 ```sh
+. ~/lba-stranger/env.sh
 tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest "$VM"    # the cached image; if tart starts a download, stop
 nohup tart run --dir=stage:"$STAGE":ro --dir=out:"$OUT" "$VM" > "$OUT/tart-run.log" 2>&1 &   # a window; the default network
-until G /usr/bin/true 2> /dev/null; do sleep 5; done   # the guest has started, and its agent answers
+test/gate/awake.sh $!                           # holds the display of the host awake while the guest runs (issue 91)
+for i in $(seq 60); do G /usr/bin/true 2> /dev/null && break; sleep 5; done   # at most 5 minutes for the agent of the guest
+G /usr/sbin/sysctl -n hw.model                  # VirtualMac...: the record has it
 G /usr/bin/sw_vers
 G /usr/bin/csrutil status                       # "disabled": the image has SIP off (plan D26)
 G /bin/ls "/Volumes/My Shared Files"            # only: out, stage
@@ -70,12 +69,13 @@ G /bin/zsh -lc 'brew install cliclick'          # uidrive clicks through cliclic
 G "$S/uidrive" check                            # accessibility=true screen_recording=true screen_locked=false cliclick=true
 ```
 
-`tart run` must outlive the command that starts it: in Claude Code, a call with `run_in_background`, or the `nohup` line above. If `echo "$HOME"` prints nothing, stop: each guest form of this recipe needs `HOME`.
+`tart run` must outlive the command that starts it: in Claude Code, a call with `run_in_background`, or the `nohup` line above. If the guest does not answer in 5 minutes, or `echo "$HOME"` prints nothing, stop: each guest form of this recipe needs the agent of the guest and `HOME`.
 
 The Full Disk Access rows of the guest (plan AM63), with the read-only query of row K14 of #482 (`tcc_rows` in `test/investigate/m5/k14_guest.sh`), on the database of the user and on the database of the system:
 
 ```sh
-G /bin/sh -c "for db in \"\$HOME/Library/Application Support/com.apple.TCC/TCC.db\" '/Library/Application Support/com.apple.TCC/TCC.db'; do echo \"== \$db\"; /usr/bin/sqlite3 -readonly \"\$db\" \"select client, auth_value from access where service = 'kTCCServiceSystemPolicyAllFiles'\" 2>&1; done" | tee "$OUT/fda-rows.txt"
+. ~/lba-stranger/env.sh
+G /bin/sh -c "for db in \"\$HOME/Library/Application Support/com.apple.TCC/TCC.db\" '/Library/Application Support/com.apple.TCC/TCC.db'; do echo \"== \$db\"; /usr/bin/sqlite3 -readonly \"\$db\" \"select client, client_type, auth_value, auth_reason from access where service = 'kTCCServiceSystemPolicyAllFiles'\" 2>&1; done" | tee "$OUT/fda-rows.txt"
 ```
 
 If a step of the documents meets state B9 of the pick ("macOS does not let LBA read the profile list of Chrome."), the subagent gives the grant by real clicks in System Settings, as the quick start says, with the password of the guest account, and the judge counts that as a step of the documents. The subagent then reads the rows again with the same command.
@@ -91,6 +91,7 @@ The first start of Claude Code. A stranger who uses Claude Code has passed its f
 Before the first step of a document, the guest has these added things and no other: Google Chrome, Claude Code, the credential file of the person, `cliclick`, and the two shares `stage` (read-only) and `out`. It must not have: a mount of the repository, a file of the checkout, the `lbatest` build, the gate copy of the extension, Go for a build of LBA, or a credential of the author for GitHub. The record keeps the output of these checks, each of which must find nothing:
 
 ```sh
+. ~/lba-stranger/env.sh
 G /bin/sh -c 'ls -d ~/.local/bin/lba ~/.config/lba "$HOME/Library/Application Support/lba" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json" 2>&1'
 G /bin/zsh -lc 'claude mcp list'                # no server lba (with the full path of the client, when it is not on the PATH)
 G /bin/zsh -lc 'command -v go'                  # nothing, and the exit code 1
@@ -101,9 +102,11 @@ G /bin/zsh -lc 'command -v go'                  # nothing, and the exit code 1
 The documents. The subagent gets the documents from the public `main` of `cleotev/browser_agent`, at the commit that it records at the start of the run (plan AM48). It gets them on the host, and not from the checkout:
 
 ```sh
+. ~/lba-stranger/env.sh
 V=<the version of the release, from the page of the release>   # https://github.com/cleotev/browser_agent/releases/latest
 C=$(git ls-remote https://github.com/cleotev/browser_agent.git refs/heads/main | cut -f1)   # the commit of the public main at the start
 echo "$C" > "$OUT/commit.txt"
+printf "V='%s'\nC='%s'\n" "$V" "$C" >> ~/lba-stranger/env.sh
 curl -fsSL "https://raw.githubusercontent.com/cleotev/browser_agent/$C/README.md" -o "$OUT/docs/README.md"
 mkdir -p "$OUT/docs/docs/user"
 for f in $(grep -o 'docs/user/[A-Za-z0-9_-]*\.md' "$OUT/docs/README.md" | sort -u); do
@@ -117,7 +120,7 @@ So it gets each file of `docs/user/` that `README.md` links in the same way, fro
 The fixed addresses (plan AM38). The file `release/addresses.txt` of #515 has one address in each line: each address that a shipped file holds (the quick start address, the fault guide address of the panel link, the uninstall guide address that `lba uninstall` prints, and the report address). The subagent gets the file from the same commit and requests each line from the guest. Both commands are `instrument` lines:
 
 ```sh
-C=$(cat "$OUT/commit.txt")     # the commit of the block above: a new shell has no $C
+. ~/lba-stranger/env.sh
 curl -fsSL "https://raw.githubusercontent.com/cleotev/browser_agent/$C/release/addresses.txt" -o "$OUT/addresses.txt"
 G /bin/sh -c 'while read -r a || [ -n "$a" ]; do case $a in "" | "#"*) continue ;; esac; printf "%s %s\n" "$(/usr/bin/curl -sI -o /dev/null -w "%{http_code}" "$a")" "$a"; done < "/Volumes/My Shared Files/out/addresses.txt"' | tee "$OUT/addresses-read.txt"
 ```
@@ -133,6 +136,15 @@ The steps of the quick start. The subagent then does the steps of the quick star
 | The client entry | `G /bin/zsh -lc 'claude mcp list'` | a line for the server of LBA |
 | The first use, with the first prompts | the image of each prompt before its click | each prompt and each button is one that a document names |
 
+After the install command, the read of the registration file also checks its content, as row `CC1-install` of `test/acceptance/m5/rows/cc1.json` does on the host. It prints `true` and exits 0:
+
+```sh
+. ~/lba-stranger/env.sh
+G /bin/sh -c '/usr/bin/jq -e --arg p "$HOME/.local/bin/lba" ".path == \$p and .allowed_origins == [\"chrome-extension://agmbedgicndepfbaimjnlidgbflgijio/\"]" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json"'
+```
+
+The read of `lba doctor` after the extension also wants no line `fix:` and the line `ok program: lba <V>, protocol `, as in the same row.
+
 A check that a document asks for, such as the compare of the extension ID on the card or a run of `lba doctor`, is a `doc` line. The reads of the table are `instrument` lines, also when they run the same command.
 
 How the subagent types and clicks:
@@ -142,11 +154,11 @@ How the subagent types and clicks:
 - **The zip of gate step S1.** "Load unpacked" uses `lba-extension-<V>.zip` of the release. Its manifest keeps `key`, so the unpacked copy has the extension ID `agmbedgicndepfbaimjnlidgbflgijio` and the registration file of the install command accepts it (plan AM7, AM66).
 - **The pid of Chrome**: `G /usr/bin/pgrep -x "Google Chrome"`. Each `uidrive` call on Chrome names that pid.
 - **An address**: `G "$S/uidrive" activate <pid>`, `key <pid> cmd+l`, `type <pid> <address>`, `key <pid> return`.
-- **A button of a web page** (for example a button of an LBA prompt, or "Load unpacked" on `chrome://extensions`): `G "$S/uidrive" list <pid> --role AXButton --name "<text>"`, and then `click-on` with the same select (`test/gate/README.md`, `click-on`).
+- **A button of a web page** (for example a button of an LBA prompt, or "Load unpacked" on `chrome://extensions`): `G "$S/uidrive" list <pid> --role AXButton --name "<text>"`, and then `click-on` with the same select (`test/gate/README.md`, `click-on`). `--name` takes a prefix, so `Allow` also selects `Allow once`: with more than one match, `--index <n>` takes the button whose full text is the answer. A prompt takes no click in its first 500 ms, so the subagent clicks one second or more after it first sees the prompt. When `click-on` exits 3 (the focus guard), it runs `activate <pid>` one time and clicks again. When the same prompt still shows 5 seconds after a click, that click did not take, and the subagent clicks the same answer again (`test/README.md`, "The answers of a person": the rules that `clientrun` measured).
 - **A control of the own window of Chrome** (for example a toolbar button): `G "$S/uidrive" press <pid> --role AXButton --name "<text>"`.
 - **A file panel** (S1, "load unpacked"): `key <pid> cmd+shift+g`, `type <pid> <folder>`, and `key <pid> return` two times. This is the form of the act "choose the folder" of the quick start.
 - **An image** before and after each click: `G "$S/uidrive" shot <pid> "$O/img/<nn>-<name>.png"`. A prompt in a window of its own: `windows <pid>` gives the id of the window, and `shot <pid> <png> <id>` takes it.
-- **A session in Terminal.** Step 5 of the quick start runs the client in Terminal (`claude`) and talks to it, and the command form above has no terminal. So the subagent uses the Terminal app of the guest: `G /usr/bin/open -a Terminal`, the pid from `G /usr/bin/pgrep -x Terminal`, then for each line `activate <tpid>`, `type <tpid> '<the line>'`, `key <tpid> return`, and an image of the window after each answer of the client. The session starts with the line `. ~/.lba-stranger-env` of part 2. A question of the client in the session (for example "may it use this tool") gets the answer that the document gives, with `key <tpid> return` or the number of that answer.
+- **A session in Terminal.** Step 5 of the quick start runs the client in Terminal (`claude`) and talks to it, and the command form above has no terminal. So the subagent uses the Terminal app of the guest: `G /usr/bin/open -a Terminal`, the pid from `G /usr/bin/pgrep -x Terminal`, a wait until `windows <tpid>` lists a window (as `open_terminal` of `test/investigate/m5/k14_guest.sh`), then for each line `activate <tpid>`, `type <tpid> '<the line>'`, `key <tpid> return`, and an image of the window after each answer of the client. The session starts with the line `. ~/.lba-stranger-env` of part 2. A question of the client in the session (for example "may it use this tool") gets the answer that the document gives, with `key <tpid> return` or the number of that answer.
 - No step uses a Chrome flag, a policy, the CDP command `Extensions.loadUnpacked`, or `scratch`. Those are tools of the gate, and a stranger does not have them (research, STE-12).
 
 ## Part 4. T8
@@ -154,23 +166,28 @@ How the subagent types and clicks:
 The page server and the pages are instruments. First, if the session of step 5 of the quick start still runs, the subagent ends it (`/exit` in the session, then it quits Terminal), so that each T8 run is the one client of LBA. That is an `instrument` line of this part. Then the server runs in the guest, on the address that the tasks name:
 
 ```sh
+. ~/lba-stranger/env.sh
 G /bin/sh -c "nohup '$S/server' --addr 127.0.0.1:8765 --pages '$S/pages' --log '$O/server.log' > /dev/null 2>&1 &"
 G /usr/bin/curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/m3/t8/list.html     # 200
 ```
 
+The server needs a moment to start: if the read does not print `200`, the subagent runs it again after a second.
+
 The five tasks are `t8-list`, `t8-table`, `t8-form`, `t8-search`, and `t8-links`, with two runs each (spec section 10, T8). The subagent runs the five tasks in this order with the run number 1, then the five again with the run number 2, one run at a time. For each task and each run number:
 
 ```sh
+. ~/lba-stranger/env.sh
 G /usr/bin/env LBA_STRANGER_OUT="$O" /bin/zsh -lc "'$S/t8_run.sh' t8-list 1"
 ```
 
-The run must outlive the call that starts it, so that the subagent can answer the prompts while it goes on: in Claude Code, a call with `run_in_background`, and with no `&` at the end of the line, so that the notice of the end of the call comes when the run ends. It ends with the line `t8_run.sh: <task> run <n>: client exit <code>, <count> log lines`, at the latest about 10 seconds after the limit of 300 seconds. The next run starts only after that line, so that each run is the one client of LBA and its log holds only its own lines. The helper runs Claude Code with the user entry that the quick start made: its `claude` line is the line of the M3 template (`test/acceptance/m3/clients/claude/client.json`) without `--mcp-config`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, the `--tools ""` of the mode `eager`, and the `env` block, so it is the form that a stranger runs. Each T8 record of M3 through Claude Code has `--tools ""`, so gate step S1 is the first T8 record of this form (plan 4.5; plan 4.6, Q8). The helper refuses to run on a computer that is not this guest, with one line and the exit code 1.
+The run must outlive the call that starts it, so that the subagent can answer the prompts while it goes on: in Claude Code, a call with `run_in_background`, and with no `&` at the end of the line, so that the notice of the end of the call comes when the run ends. It ends with the line `t8_run.sh: <task> run <n>: client exit <code>, <count> log lines`, at the latest at the limit of 300 seconds. The next run starts only after that line, so that each run is the one client of LBA and its log holds only its own lines. The helper runs Claude Code with the user entry that the quick start made: its `claude` line is the line of the M3 template (`test/acceptance/m3/clients/claude/client.json`) without `--mcp-config`, `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`, the `--tools ""` of the mode `eager`, and the `env` block, so it is the form that a stranger runs. Each T8 record of M3 through Claude Code has `--tools ""`, so gate step S1 is the first T8 record of this form (plan 4.5; plan 4.6, Q8 (a)). The helper refuses to run on a computer that is not this guest, with one line and the exit code 1.
 
 While a run goes on, the subagent reads the window of Chrome every 2 seconds for a button of an LBA prompt (`G "$S/uidrive" list <pid> --role AXButton`). It answers a prompt only as a document says, and each answer is a `doc` line with its image. A prompt that no document names gets a `none` line. The first run asks for the site of the page server, and the answer comes from the quick start.
 
 After the ten runs, the check runs on the host. `$OUT/runs/` has one file `<task>-<n>.log` for each run, with the lines that the page server wrote in that run.
 
 ```sh
+. ~/lba-stranger/env.sh
 LBA_GATE_OUT="$OUT/t8" LBA_STRANGER_RUNS="$OUT/runs" test/gate/bin/gaterun run \
   --table test/acceptance/m5/stranger --step g1 --bin test/gate/bin --record "$STEP-t8.md" --evidence "$STEP-t8"
 cp "$OUT/t8/$STEP-t8.md" "$OUT/$STEP-t8.md"   # the record of the ten rows, for parts 6 and 7
@@ -183,6 +200,7 @@ The runner prints `PASS` or `FAIL` for each of the ten rows, and it exits 1 when
 This part is the end of gate step S1, in the guest of the parts 2 to 4 (plan AM73). After T8, the subagent does each step of the uninstall guide (`docs/user/UNINSTALL.md` of `$OUT/docs/`, UC10) in the order of the document, with the forms of part 3. Then these reads must find nothing:
 
 ```sh
+. ~/lba-stranger/env.sh
 G /bin/sh -c 'ls -d ~/.local/bin/lba ~/.config/lba "$HOME/Library/Application Support/lba" "$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json" "$HOME/lba-extension" "$HOME"/lba-extension-*.zip 2>&1'
 G /bin/zsh -lc 'claude mcp list'
 ```
@@ -192,6 +210,7 @@ The last path of the first read is the zip of part 3, which the download put in 
 A terminal for `lba uninstall` (plan AM58). The command asks its question only with a terminal on stdin (rule E3), and the command form of part 3 gives none. So this one command of the guide runs through `/usr/bin/expect`, which gives it a terminal and types the answer. The form is the form of the row `CC4-uninstall` of #501, with the answer "y". First the check that the guest has the program, then the script, then the run:
 
 ```sh
+. ~/lba-stranger/env.sh
 G /bin/test -x /usr/bin/expect                        # exit 0: the guest has expect
 cat > "$OUT/uninstall.exp" <<'EOF'
 set timeout 30
@@ -208,7 +227,7 @@ EOF
 G /bin/zsh -lc "cd ~ && /usr/bin/expect '$O/uninstall.exp'"   # the login shell reads ~/.zprofile, so expect finds lba
 ```
 
-The `spawn` line has the command of the guide, word for word. The script exits with the exit code of the command. It exits 98 when the question does not come in 30 seconds, and 99 when the command ends with no question. The record has the run as one `doc` line with the command `lba uninstall` and the answer "y", and a note that `expect` gave the terminal. The check and the write of the script are `instrument` lines. On the host of #511, the script with `/usr/bin/true` in the place of `lba uninstall` exits 99 (part 8).
+The `spawn` line has the command of the guide, word for word. The braced argument of `expect` starts with a line end, so `expect` reads it as a list of patterns and not as one pattern (`test/README.md`, the note on `CC4-uninstall`). The script exits with the exit code of the command. It exits 98 when the question does not come in 30 seconds, and 99 when the command ends with no question. The record has the run as one `doc` line with the command `lba uninstall` and the answer "y", and a note that `expect` gave the terminal. The check and the write of the script are `instrument` lines. On the host of #511, the script with `/usr/bin/true` in the place of `lba uninstall` exits 99 (part 8).
 
 The fallback (plan AM58). If the check finds no `/usr/bin/expect`, or the script exits 98 or 99, the guest gives no terminal. The subagent then follows the branch of the guide with no terminal: `lba uninstall` keeps the logs and prints their paths, and step 7 of the guide removes them. The record says so, and the judge accepts that as the path of the documents.
 
@@ -325,10 +344,14 @@ The script of part 5 on the host, taken from this file, with `/usr/bin/true` in 
 [ -n "${SC:-}" ] || SC=$(mktemp -d "${TMPDIR:-/tmp}/lba-stranger-self.XXXXXX")   # a new shell has no $SC
 awk '/^cat > "\$OUT\/uninstall.exp"/ { on = 1; next } /^EOF$/ { on = 0 } on' test/acceptance/m5/STRANGER.md \
   | sed 's|^spawn lba uninstall$|spawn /usr/bin/true|' > "$SC/true.exp"
-/usr/bin/expect "$SC/true.exp"; echo "exit $?"
+if grep -qx 'spawn /usr/bin/true' "$SC/true.exp"; then
+  /usr/bin/expect "$SC/true.exp"; echo "exit $?"
+else
+  echo "the script has no line 'spawn /usr/bin/true': the spawn line of part 5 changed, so nothing ran"
+fi
 ```
 
-It prints `spawn /usr/bin/true` and `exit 99`: the command ended with no question.
+It prints `spawn /usr/bin/true` and `exit 99`: the command ended with no question. The `grep` keeps the check from running `lba uninstall` itself on the host when the `spawn` line of part 5 changes.
 
 ## Part 9. Limits
 

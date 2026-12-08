@@ -2116,7 +2116,7 @@ LBA_GATE_OUT="$OUT/t8" LBA_STRANGER_RUNS="$OUT/runs" test/gate/bin/gaterun run \
   --table test/acceptance/m5/stranger --step g1 --bin test/gate/bin --record "$STEP-t8.md" --evidence "$STEP-t8"
 ```
 
-The first step of each row adds the lines of its run to the server log of the check run, so its `report` checks see only that run. The bar of T8 is read from the ten lines of the record, not from the exit code: at least 9 rows pass, and each task passes one time or more. The dry run, `test/gate/bin/gaterun run --table test/acceptance/m5/stranger --step g1 --bin test/gate/bin --dry-run`, lists the ten rows. The self-check of part 8 shows on the host, with no Chrome, no guest, and no model, that the rows pass on right reports and fail on a wrong one. These files have no test (spec 10.1, rule 4).
+The dry run, `test/gate/bin/gaterun run --table test/acceptance/m5/stranger --step g1 --bin test/gate/bin --dry-run`, lists the ten rows. Part 4 of `STRANGER.md` has the bar of T8, and part 8 the self-check on the host. These files have no test (spec 10.1, rule 4).
 
 ## `test/investigate`
 
