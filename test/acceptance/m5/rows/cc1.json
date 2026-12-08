@@ -19,6 +19,7 @@
      {"kind": "call", "client": "inst", "tool": "browser_status", "args": {}, "as": "status",
       "expect": {"has": {"result": {"paired": true, "lba_version": "0.5.0", "host_version": "0.5.0"}}}},
      {"kind": "cmd", "argv": ["/usr/bin/pgrep", "-f", "$home/.local/bin/lba chrome-extension://"], "expect": {"exit": 0}},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "LBA program", "role": "AXHeading", "gone": true, "timeout": "5s"},
      {"kind": "check", "what": "ax", "in": "panel", "lacks": "LBA program"},
      {"kind": "cmd", "argv": ["$home/.local/bin/lba", "doctor"], "as": "doctor",
       "expect": {"exit": 0, "out": ["ok program: lba 0.5.0, protocol ", ", $home/.local/bin/lba\n"], "not_out": ["\nfault ", "fix:"]}},
