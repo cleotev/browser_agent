@@ -84,7 +84,7 @@ func TestUsageNamesEachMode(t *testing.T) {
 	for _, line := range lines[1:] {
 		modes = append(modes, strings.Fields(line)[0])
 	}
-	if want := []string{"mcp", "register", "unregister", "version", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
+	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
 		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
 	}
 }
@@ -97,6 +97,35 @@ func TestVersionCommand(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	wantCmdUsage(t, lbaCmd(t, root, "version", "x"))
+}
+
+// lba uninstall is wired into run, and it fills its paths from internal/paths: under a
+// test root, a register and then an uninstall leave no registration file, and the
+// output has the first line of what stays (spec 17.6, S10 and E5). A usage error is
+// one line and the exit code 2. The rules of the command have their table test in
+// internal/uninstall. This test is here for the exit code of the program and for the
+// two parts that the table test cannot reach (spec 10.1, rule 7).
+func TestUninstallCommand(t *testing.T) {
+	root := newRoot(t)
+	for _, args := range [][]string{{"uninstall", "x"}, {"uninstall", "--remove-logs", "--keep-logs"}} {
+		code, stdout, stderr := runLba(t, lbaCmd(t, root, args...))
+		if code != 2 || stdout != "" {
+			t.Errorf("lba %q: exit code = %d, stdout = %q, want 2 and no stdout", args, code, stdout)
+		}
+		wantOneLine(t, stderr, "uninstall")
+	}
+
+	file := regFile(root)
+	wantOK(t, lbaCmd(t, root, "register"))
+	stdout := wantOK(t, lbaCmd(t, root, "uninstall", "--keep-logs"))
+	wantMissing(t, file)
+	const head = "These parts stay. The uninstall guide has the step for each (" + version.DocsBase + "UNINSTALL.md):\n"
+	if !strings.HasPrefix(stdout, "removed "+file+"\n") || !strings.Contains(stdout, head) {
+		t.Errorf("stdout = %q, want the removed line of %s and the line %q", stdout, file, head)
+	}
+	if got, want := wantOK(t, lbaCmd(t, root, "uninstall")), "LBA is not installed for this user.\n"; got != want {
+		t.Errorf("second run: stdout = %q, want %q", got, want)
+	}
 }
 
 // versionText is what lba version prints for a release version and a commit. The
