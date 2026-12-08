@@ -103,7 +103,7 @@ The extension uses no `chrome.storage.sync`, so no value of LBA goes to a Google
 | `browser_id` | local | A random ID of this browser, which the program records in `pairing.json`. |
 | `site_always` | local | The sites that you allowed with "Always allow". |
 | `category_allow` | local | The categories that you allowed in the side panel. |
-| `clients` | session | For each connected client: its name, its program path, the label and the profile folder of its browser, and the names of the Chrome profiles. |
+| `clients` | session | For each connected client: its name, its program path, the label and the profile folder of its browser, the names of the Chrome profiles, and the protocol version and the release version of its `lba`. |
 | `tab_sets` | session | The tab IDs of the agent tabs of each client. |
 | `gone` | session | The clients that ended or were lost. |
 | `host_error` | session | The last fault of the link to the program, for the side panel. |
