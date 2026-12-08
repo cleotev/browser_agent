@@ -2325,6 +2325,7 @@ There is no state V3: no update of the extension waits, because Chrome never upd
    6. Note 2: "LBA tries again every 30 seconds."
    7. The panel copy keeps the bare commands `lba register` and `lba doctor`, and each part of the fault guide also gives the form with the full path (AM8).
    8. Paths: from H1, H2, or H3, a press of "Try again" goes to H4. From H4, the answer of Chrome goes to H1, H2, H3, or the normal panel. H4 ends when Chrome reports a fault, or when the port stays open for 2 seconds (AM21). "Open the fault guide" opens `docs/user/FAULTS.md` of the public repository in a new tab, at the part of the fault.
+   9. The build (#486, 2026-12-08). The state comes from the stored fault text by the match rule of row K4 (**Investigation records**): equality with one of the two fixed texts gives H1 or H2, and each other text gives H3 (`hostFault`, `extension/src/program_view.ts`). A press sends the page message `{ type: "host_retry" }`, and the worker stores `trying: true` in `host_error` for the time of the try, which is H4. One timer of `TRY_WAIT_MS` runs, for the newest press (`retryNow`, `extension/src/native.ts`). The link is `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md` with the anchor of the state in `FAULT_ANCHORS` (AM38).
 2. **Block "LBA program" (V1, V2).** Place: the same block and place as board H. Reason: `p.error`. Versions: `dl` with two rows, "Extension" and "Program", each with its release version. Step: `p`. V2 also has one `p.help` line and `p.path` with `chrome://extensions`. Controls: `.buttons`, the link only.
    1. V1 reason: "The LBA program is older than this extension." Step: "Run the LBA install command again. Then start your MCP client again."
    2. V2 reason: "This extension is older than the LBA program." Step: "Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the Extensions page." Help line: "The reload ends a Stop and each answer \"for this session\"." (AM68, which replaces the V2 copy of AM30.)
@@ -2359,6 +2360,7 @@ The message and the source of `file_access_off` are from AM11. In a message of S
 5. The word `host` still starts host mode, so a same-user program can pass the origin check of `lba host` (AM23).
 6. `lba doctor` runs in Terminal, so it sees only the grant of Terminal. A client app with no Full Disk Access is not found by it (AM63).
 7. The first mark of a link stays, so with an older host the result names the host and not the extension (AM45).
+8. A worker that stops inside the 2 seconds of a pressed try leaves `trying` in the stored fault. The panel then shows H4, with the button disabled, until the next fault or the next alarm tick with an open port, 30 seconds at most (#486).
 
 **Stored state.** A stored file with no version field is format 1 (AM60). This holds for `pairing.json` and for the keys of `chrome.storage.local`. So a later release can add the field with no migration now. M5 adds no version field.
 

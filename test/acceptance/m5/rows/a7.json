@@ -1,0 +1,56 @@
+[
+  {"id": "A7-try", "step": "g1", "uc": ["UC4"], "proves": [], "tags": [],
+   "title": "On a home with no registration file the panel shows the block LBA program in the state H1, and after lba register one press of Try again takes the block away with no Chrome start, and a client then gets a browser_status",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": false, "registered": false},
+   "clients": {"a": {"name": "gate-alpha", "flags": [], "start": false}},
+   "files": [],
+   "steps": [
+     {"kind": "check", "what": "file", "path": "$registration", "state": "absent"},
+     {"kind": "wait", "for": "text", "in": "panel", "contains": "Chrome cannot find the LBA program.", "timeout": "30s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "LBA program"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "lba register"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Chrome says:"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Open the fault guide"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "LBA tries again every 30 seconds."},
+     {"kind": "check", "what": "image", "name": "a7-h1", "question": "Does the side panel show the block LBA program with the reason Chrome cannot find the LBA program., the step with the command lba register, the button Try again, the link Open the fault guide, a line that starts with Chrome says:, and the line LBA tries again every 30 seconds., each in view and with no cut text?"},
+     {"kind": "cmd", "argv": ["$bin/lba", "register"]},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Try again"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "gone": true, "timeout": "10s"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Open the fault guide", "role": "AXLink", "gone": true, "timeout": "10s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "No client is connected."},
+     {"kind": "check", "what": "ax", "in": "panel", "lacks": "LBA program"},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status", "again": {"every": "10s", "timeout": "25s"},
+      "expect": {"has": {"result": {"paired": false}}}}
+   ]},
+  {"id": "A7-h2", "step": "g1", "uc": ["UC4"], "proves": [], "tags": [],
+   "title": "With a registration file that allows another extension ID, a press of Try again gives the block LBA program in the state H2, with the text of Chrome",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": false, "registered": false},
+   "clients": {},
+   "files": [
+     {"path": "$registration", "mode": "0644", "text": "{\"name\": \"lba.host\", \"description\": \"Local Browser Agent native host\", \"path\": \"/usr/bin/true\", \"type\": \"stdio\", \"allowed_origins\": [\"chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/\"]}\n"}
+   ],
+   "steps": [
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "30s"},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Try again"},
+     {"kind": "wait", "for": "text", "in": "panel", "contains": "The LBA program does not accept this extension.", "timeout": "15s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Chrome says:"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "lba register"},
+     {"kind": "check", "what": "image", "name": "a7-h2", "question": "Does the side panel show the block LBA program with the reason The LBA program does not accept this extension., the step with the command lba register, the button Try again, the link Open the fault guide, and a line that starts with Chrome says:, each in view and with no cut text?"}
+   ]},
+  {"id": "A7-h3", "step": "g1", "uc": ["UC4"], "proves": [], "tags": [],
+   "title": "With a registration file whose program ends at once, a press of Try again gives the block LBA program in the state H3, with the command lba doctor",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": false, "registered": false},
+   "clients": {},
+   "files": [
+     {"path": "$registration", "mode": "0644", "text": "{\"name\": \"lba.host\", \"description\": \"Local Browser Agent native host\", \"path\": \"/usr/bin/false\", \"type\": \"stdio\", \"allowed_origins\": [\"chrome-extension://$ext_id/\"]}\n"}
+   ],
+   "steps": [
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "30s"},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Try again"},
+     {"kind": "wait", "for": "text", "in": "panel", "contains": "The LBA program stopped.", "timeout": "15s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Chrome says:"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "lba doctor"},
+     {"kind": "check", "what": "image", "name": "a7-h3", "question": "Does the side panel show the block LBA program with the reason The LBA program stopped., the step with the command lba doctor, the button Try again, the link Open the fault guide, and a line that starts with Chrome says:, each in view and with no cut text?"}
+   ]}
+]
