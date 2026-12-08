@@ -55,7 +55,7 @@ The program `lba` has the ad hoc signature of the Go linker. It has no Developer
 
 The install command gets the program with `curl`. `curl` sets no quarantine mark on the file, so macOS starts the program. The test runs of this release measured this on macOS 26.6.2.
 
-A browser sets the quarantine mark on a file that it downloads, and Gatekeeper of macOS blocks a program with that mark that is not notarized (from the documents of Apple). So get the program with the install command, and not with a browser. The test runs of this release do not show that block: on their virtual Mac, with System Integrity Protection off, a copy with the mark still ran. The fault guide [FAULTS.md](FAULTS.md) has the step for a program that macOS blocks.
+A browser sets the quarantine mark on a file that it downloads, and Gatekeeper of macOS blocks a program with that mark that is not notarized (from general knowledge of macOS). So get the program with the install command, and not with a browser. The test runs of this release do not show that block: on their virtual Mac, with System Integrity Protection off, a copy with the mark still ran. The part [macOS blocks the program](FAULTS.md#macos-blocks-the-program) of the fault guide has the step for such a copy.
 
 ## Build from source
 
