@@ -146,7 +146,7 @@ func (rr *rowRun) start() error {
 	case c.Off:
 		rr.h = e.homes[homePlain]
 	case c.OwnHome:
-		h, err := e.ensureHome(homeKey(r), c.homeSpec(), []string{c.Profile})
+		h, err := e.ensureHome(homeKey(r), r.homeSpec(), []string{c.Profile})
 		if err != nil {
 			return fmt.Errorf("the home of the row: %w", err)
 		}
@@ -288,9 +288,17 @@ func (rr *rowRun) startClient(key string) error {
 		}
 		c.Program = path
 	}
-	d, err := rr.e.launch.start(key, c, rr.e.envOf(rr.h), filepath.Join(rr.dir, key+".err"))
+	// A row with sandbox starts its daemons under the profile (#493).
+	profile := ""
+	if rr.row.Sandbox != "" {
+		profile = sandboxProfile(rr.e.repo, rr.row.Sandbox)
+	}
+	d, err := rr.e.launch.startUnder(profile, key, c, rr.e.envOf(rr.h), filepath.Join(rr.dir, key+".err"))
 	if err != nil {
 		return fmt.Errorf("client %s: %w", key, err)
+	}
+	if profile != "" {
+		rr.e.logf("client %s of %s: %s", key, rr.row.ID, strings.Join(d.cmd.Args, " "))
 	}
 	rr.daemons[key] = d
 	rr.sc.set(clientRef(key), float64(d.cmd.Process.Pid))

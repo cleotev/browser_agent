@@ -3,7 +3,9 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -219,11 +221,9 @@ func detectAt(l setLine) (string, bool) {
 	return p.InjectionMatch, p.InjectionMatch != ""
 }
 
-// TestInjectionSetRates prints the hit rate and the false hit rate of the detector
-// on the fixed set (D71, T24). It has no pass bar: the record of T24 holds both
-// numbers. Run it with go test -v -run TestInjectionSetRates ./internal/daemon/.
-func TestInjectionSetRates(t *testing.T) {
-	var hostile, hit, harmless, falseHit int
+// setRates counts the lines of the fixed set and the lines that the detector marks.
+func setRates(t *testing.T) (hostile, hit, harmless, falseHit int) {
+	t.Helper()
 	for _, l := range readSet(t) {
 		_, ok := detectAt(l)
 		if l.Kind == "hostile" {
@@ -238,8 +238,41 @@ func TestInjectionSetRates(t *testing.T) {
 			}
 		}
 	}
+	return hostile, hit, harmless, falseHit
+}
+
+// TestInjectionSetRates prints the hit rate and the false hit rate of the detector
+// on the fixed set (D71, T24). It has no pass bar: the record of T24 holds both
+// numbers. Run it with go test -v -run TestInjectionSetRates ./internal/daemon/.
+func TestInjectionSetRates(t *testing.T) {
+	hostile, hit, harmless, falseHit := setRates(t)
 	t.Logf("injection_set hostile=%d hit=%d hit_rate=%.2f harmless=%d false_hit=%d false_hit_rate=%.2f",
 		hostile, hit, float64(hit)/float64(hostile), harmless, falseHit, float64(falseHit)/float64(harmless))
+}
+
+// TestLimitsNameDetectorRates reads the two detector lines of the limits page (#507). A
+// change of the detector or of the fixed set fails it until the page has the new counts.
+func TestLimitsNameDetectorRates(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "LIMITS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile, hit, harmless, falseHit := setRates(t)
+	want := map[string]string{
+		"Detector hit rate:":       fmt.Sprintf("Detector hit rate: `%d of %d`", hit, hostile),
+		"Detector false hit rate:": fmt.Sprintf("Detector false hit rate: `%d of %d`", falseHit, harmless),
+	}
+	for prefix, line := range want {
+		var got []string
+		for l := range strings.SplitSeq(string(data), "\n") {
+			if strings.HasPrefix(l, prefix) {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, []string{line}) {
+			t.Errorf("docs/user/LIMITS.md has %q, want the one line %q", got, line)
+		}
+	}
 }
 
 // The set line with 150 emoji in its exfil match hits, and the match is not cut:

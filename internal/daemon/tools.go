@@ -298,9 +298,11 @@ func buildTools(s config.Settings) map[string]*toolDef {
 	return tools
 }
 
-// bannable returns the names that a "## Block tools" item can have: each tool of the
-// table, on or off, but browser_status (spec 17.6, S15).
-func bannable() map[string]bool {
+// Bannable returns the names that a "## Block tools" item can have: each tool of the
+// table, on or off, but browser_status (spec 17.6, S15). lba doctor gives the same set
+// to the policy readers, so it counts the items that a file leaves out as the daemon
+// does.
+func Bannable() map[string]bool {
 	names := make(map[string]bool, len(toolTable))
 	for _, def := range toolTable {
 		names[def.name] = def.name != toolStatus

@@ -107,8 +107,9 @@ type daemon struct {
 }
 
 // startDaemon starts <lba> mcp <flags...> with two pipes, and a reader on its stdout.
-// The stderr of the daemon goes to errFile.
-func startDaemon(lba string, key string, c Client, env []string, errFile string) (*daemon, error) {
+// With a profile it starts the same command under sandbox-exec (sandboxArgv, #493). The
+// stderr of the daemon goes to errFile.
+func startDaemon(lba, profile, key string, c Client, env []string, errFile string) (*daemon, error) {
 	stdinRead, stdinWrite, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -132,7 +133,8 @@ func startDaemon(lba string, key string, c Client, env []string, errFile string)
 		stdin: stdinWrite, errFile: errOut,
 		calls: map[int]*call{}, exited: make(chan struct{}),
 	}
-	d.cmd = exec.Command(lba, append([]string{"mcp"}, c.Flags...)...)
+	argv := sandboxArgv(profile, append([]string{lba, "mcp"}, c.Flags...)...)
+	d.cmd = exec.Command(argv[0], argv[1:]...)
 	d.cmd.Env = env
 	d.cmd.Stdin = stdinRead
 	d.cmd.Stdout = stdoutWrite
@@ -395,10 +397,17 @@ type launcher struct {
 
 func newLauncher(lba string) *launcher { return &launcher{lba: lba, live: map[*daemon]bool{}} }
 
-// start starts one daemon, of c.Program or else of l.lba, and does the handshake.
-// rowRun.startClient has checked a program of a row (gateProgram).
+// start starts one daemon with no sandbox profile. The ready loop, the pairing, and the
+// seed use it.
 func (l *launcher) start(key string, c Client, env []string, errFile string) (*daemon, error) {
-	d, err := startDaemon(cmp.Or(c.Program, l.lba), key, c, env, errFile)
+	return l.startUnder("", key, c, env, errFile)
+}
+
+// startUnder starts one daemon, of c.Program or else of l.lba, and does the handshake.
+// profile is the profile file of a row with sandbox, or "" (#493). rowRun.startClient
+// has checked a program of a row (gateProgram).
+func (l *launcher) startUnder(profile, key string, c Client, env []string, errFile string) (*daemon, error) {
+	d, err := startDaemon(cmp.Or(c.Program, l.lba), profile, key, c, env, errFile)
 	if err != nil {
 		return nil, err
 	}

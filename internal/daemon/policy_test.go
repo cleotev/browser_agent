@@ -143,7 +143,7 @@ func TestDropLists(t *testing.T) {
 
 	// A drop of the user lists keeps the tool bans and the tool count of the user file
 	// (AM10).
-	d.policy = newPolicyState(policy.Parse([]byte(countSample+"## Block tools\n- navigate\n"), proto.SourceUser, bannable()), org)
+	d.policy = newPolicyState(policy.Parse([]byte(countSample+"## Block tools\n- navigate\n"), proto.SourceUser, Bannable()), org)
 	full = string(d.policyNow().lists)
 	wantDrop(t, d, full, orgBlockLists, "user", policyStatus{User: policy.StatusTooLarge, Organization: policy.StatusOK,
 		OrganizationRules: 1, OrganizationSkipped: 1, UserTools: 1})

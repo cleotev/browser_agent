@@ -26,12 +26,13 @@ import (
 )
 
 // Safety rule: this package has no build tag, so an in-process run with register,
-// unregister, host, or an origin reaches the real Chrome folder or the real socket
-// folder. This also holds for a case that must fail: run(["register", "extra"])
-// writes the real folder if the argument check ever breaks, and a near-miss origin
-// does the same to the socket folder if the prefix check breaks. In-process run is
-// only for no arguments, nope, and mcp. Every other case runs the lbatest binary
-// through lbaCmd. Never run a release lba register or lba unregister from a test.
+// unregister, uninstall, host, or an origin reaches the real Chrome folder or the
+// real socket folder, and uninstall removes the real install of the person. This
+// also holds for a case that must fail: run(["register", "extra"]) writes the real
+// folder if the argument check ever breaks, and a near-miss origin does the same to
+// the socket folder if the prefix check breaks. In-process run is only for no
+// arguments, nope, and mcp. Every other case runs the lbatest binary through lbaCmd.
+// Never run a release lba register, lba unregister, or lba uninstall from a test.
 
 // binDir holds the lbatest binary, if a test built it.
 var binDir string
@@ -84,7 +85,7 @@ func TestUsageNamesEachMode(t *testing.T) {
 	for _, line := range lines[1:] {
 		modes = append(modes, strings.Fields(line)[0])
 	}
-	if want := []string{"mcp", "register", "unregister", "version", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
+	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "doctor", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
 		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
 	}
 }
@@ -97,6 +98,57 @@ func TestVersionCommand(t *testing.T) {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	wantCmdUsage(t, lbaCmd(t, root, "version", "x"))
+}
+
+// lba uninstall is wired into run, and it fills its paths from internal/paths: under a
+// test root, a register and then an uninstall leave no registration file, and the
+// output has the first line of what stays (spec 17.6, S10 and E5). A usage error is
+// one line and the exit code 2. The rules of the command have their table test in
+// internal/uninstall. This test is here for the exit code of the program and for the
+// two parts that the table test cannot reach (spec 10.1, rule 7).
+func TestUninstallCommand(t *testing.T) {
+	root := newRoot(t)
+	for _, args := range [][]string{{"uninstall", "x"}, {"uninstall", "--remove-logs", "--keep-logs"}} {
+		code, stdout, stderr := runLba(t, lbaCmd(t, root, args...))
+		if code != 2 || stdout != "" {
+			t.Errorf("lba %q: exit code = %d, stdout = %q, want 2 and no stdout", args, code, stdout)
+		}
+		wantOneLine(t, stderr, "uninstall")
+	}
+
+	file := regFile(root)
+	wantOK(t, lbaCmd(t, root, "register"))
+	stdout := wantOK(t, lbaCmd(t, root, "uninstall", "--keep-logs"))
+	wantMissing(t, file)
+	const head = "These parts stay. The uninstall guide has the step for each (" + version.DocsBase + "UNINSTALL.md):\n"
+	if !strings.HasPrefix(stdout, "removed "+file+"\n") || !strings.Contains(stdout, head) {
+		t.Errorf("stdout = %q, want the removed line of %s and the line %q", stdout, file, head)
+	}
+	if got, want := wantOK(t, lbaCmd(t, root, "uninstall")), "LBA is not installed for this user.\n"; got != want {
+		t.Errorf("second run: stdout = %q, want %q", got, want)
+	}
+}
+
+// lba doctor runs its checks as the mode doctor of the program, with the exit code of
+// a fault, and lba doctor x is a usage fault (spec 17.6, S7 and S9). An empty root
+// gives the fault of the registration file, and the run leaves the root empty.
+// internal/doctor has the table test of each line.
+func TestDoctorCommand(t *testing.T) {
+	root := newRoot(t)
+	wantCmdUsage(t, lbaCmd(t, root, "doctor", "x"))
+	code, stdout, stderr := runLba(t, lbaCmd(t, root, "doctor"))
+	if code != 1 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and no stderr", code, stderr)
+	}
+	for _, part := range []string{"ok program: lba " + version.Release + ", protocol ", "\nfault registration: no file at " + regFile(root) + "\n",
+		"\nThe fault guide has more steps: " + version.DocsBase + "FAULTS.md\n"} {
+		if !strings.Contains(stdout, part) {
+			t.Errorf("stdout = %q, want %q", stdout, part)
+		}
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("the root holds %v, %v after lba doctor, want nothing", entries, err)
+	}
 }
 
 // versionText is what lba version prints for a release version and a commit. The
@@ -241,9 +293,8 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 		args []string
 	}{
 		{"host word", []string{"host"}},
-		{"origin", []string{"chrome-extension://abc/"}},
-		{"bare prefix", []string{"chrome-extension://"}},
-		{"origin with a trailing argument", []string{"chrome-extension://abc/", "--parent-window=0"}},
+		{"origin", []string{install.Origin}},
+		{"origin with a trailing argument", []string{install.Origin, "--parent-window=0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, root := hostCmd(t, tc.args...)
@@ -276,12 +327,40 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 	}
 }
 
-// An argument close to an origin must not start the host.
+// An argument close to an origin has no origin prefix. So it is a usage error with the
+// code 2, not a refused origin, and it must not start the host.
 func TestNearOriginIsUsage(t *testing.T) {
 	for _, arg := range []string{"chrome-extension:/abc/", "Chrome-Extension://abc/", "xchrome-extension://abc/", ""} {
 		t.Run(arg, func(t *testing.T) {
 			cmd, root := hostCmd(t, arg)
 			wantCmdUsage(t, cmd)
+			wantMissing(t, filepath.Join(root, "state"))
+		})
+	}
+}
+
+// An origin that is not the origin of the LBA extension must not start the host: one
+// line on stderr, the code 1, and no folder (spec 17.6, S7).
+func TestOtherOriginIsRefused(t *testing.T) {
+	for _, arg := range []string{
+		"chrome-extension://abc/",
+		"chrome-extension://",
+		install.OriginPrefix + "fakeext/", // The origin of test/fakeext before #494.
+		install.OriginPrefix + strings.Repeat("a", 32) + "/",
+		strings.TrimSuffix(install.Origin, "/"), // Chrome gives the slash (row K13).
+	} {
+		t.Run(arg, func(t *testing.T) {
+			cmd, root := hostCmd(t, arg)
+			code, stdout, stderr := runLba(t, cmd)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if want := "lba host: this origin is not the LBA extension\n"; stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
 			wantMissing(t, filepath.Join(root, "state"))
 		})
 	}

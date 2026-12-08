@@ -470,7 +470,8 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		unknownProfile([]string{"Default", "Profile 1"}),
 		extensionMissing(),
 		bindDeclined(),
-		localStateFailed(),
+		localStateFailed(false),
+		localStateFailed(true),
 		startFailed(),
 		pairingWriteFailed(),
 		asleep(),
@@ -480,8 +481,10 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		callCancelled(),
 		detached(),
 		badResponse(),
-		*versionError(proto.FromHost, proto.ProtocolVersion+1),
-		*versionError(proto.FromExtension, proto.ProtocolVersion+1),
+		*versionError(proto.FromHost, proto.ProtocolVersion+1, ""),
+		*versionError(proto.FromExtension, proto.ProtocolVersion+1, ""),
+		*versionError(proto.FromHost, proto.ProtocolVersion-1, ""),
+		*versionError(proto.FromExtension, proto.ProtocolVersion-1, ""),
 		toolBlocked("navigate", proto.SourceUser),
 	}
 	if launch { // Only browser_launch can reach it, and its fix names that tool.

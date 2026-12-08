@@ -78,7 +78,8 @@ const (
 // test/acceptance/m1_lifecycle.sh does: the tap goes first in the worker, with the
 // port of the page server of this run in its TAP line, and the manifest names that
 // server, so a request from the worker needs no prompt. The copy gets no other
-// permission: the tap must report what the product can do.
+// permission: the tap must report what the product can do. The copy loses the key
+// content_security_policy (#493).
 func installTap(root, dest string, port int) error {
 	source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(tapSource)))
 	if err != nil {
@@ -125,6 +126,9 @@ func installTap(root, dest string, port int) error {
 	// stays.
 	hosts, _ := m["host_permissions"].([]any)
 	m["host_permissions"] = append(hosts, base+"/*")
+	// The product manifest has connect-src 'none' (#493), which stops the fetch of the tap
+	// (row K7 of gate step INV of M5). So the copy has no such key (plan AM35).
+	delete(m, "content_security_policy")
 	data, err = proto.EncodeValue(m)
 	if err != nil {
 		return err

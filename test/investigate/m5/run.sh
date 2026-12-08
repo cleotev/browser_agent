@@ -69,7 +69,8 @@ INV5_SCRIPTS='run.sh k5_guest.sh k14_guest.sh k9_host.sh k13_host.sh'
 INV5_VERSIONS='0.5.0 0.5.1' # The gate archives of make gate-archive that the kit needs.
 # The key of the manifest that K7 tests (spec 17.6, S18).
 INV5_CSP="script-src 'self'; object-src 'self'; connect-src 'none'"
-# The profile of K6 (plan AM16). #493 puts it in test/gate/sandbox/no-network.sb.
+# The profile of K6 (plan AM16), as its record holds it. test/gate/sandbox/no-network.sb of the gate rows has the
+# same text (#493). This copy is the text that K6 ran, so it stays when the file changes.
 INV5_SB='(version 1)
 (allow default)
 (deny network* (with send-signal SIGKILL))
@@ -346,7 +347,7 @@ inv5_tap() {
   { printf 'import "./gate_tap.js";\n' && cat -- "$dest/dist/worker.js"; } > "$tmp" || m1_fail "no worker with the tap in $dest"
   mv -f -- "$tmp" "$dest/dist/worker.js"
   tmp=$dest/manifest.json.tap
-  /usr/bin/jq --arg host "http://127.0.0.1:$CC2_PORT/*" '.host_permissions = ((.host_permissions // []) + [$host])' \
+  /usr/bin/jq --arg host "http://127.0.0.1:$CC2_PORT/*" 'del(.content_security_policy) | .host_permissions = ((.host_permissions // []) + [$host])' \
     "$dest/manifest.json" > "$tmp" || m1_fail "the manifest of $dest is not JSON"
   mv -f -- "$tmp" "$dest/manifest.json"
 }
@@ -1252,13 +1253,17 @@ inv5_k7_copy() {
   tmp=$dest/dist/worker.js.inv5
   { printf 'import "./inv5_boot.js";\n' && cat -- "$dest/dist/worker.js"; } > "$tmp" || m1_fail "no worker with the boot file in $dest"
   mv -f -- "$tmp" "$dest/dist/worker.js"
+  [ "$4" != tap ] || inv5_tap "$dest"
+  # The manifest comes after the tap, because inv5_tap removes the key (#493). The product
+  # manifest has the key from #493 on, so each copy that is not csp removes it.
+  tmp=$dest/manifest.json.inv5
   if [ "$3" = csp ]; then
-    tmp=$dest/manifest.json.inv5
     /usr/bin/jq --arg csp "$INV5_CSP" '.content_security_policy = {extension_pages: $csp}' "$dest/manifest.json" > "$tmp" ||
       m1_fail "the manifest of $dest is not JSON"
-    mv -f -- "$tmp" "$dest/manifest.json"
+  else
+    /usr/bin/jq 'del(.content_security_policy)' "$dest/manifest.json" > "$tmp" || m1_fail "the manifest of $dest is not JSON"
   fi
-  [ "$4" != tap ] || inv5_tap "$dest"
+  mv -f -- "$tmp" "$dest/manifest.json"
 }
 
 # inv5_k7_fetch prints the count of the fetch lines of the copy $1 after the mark.
@@ -1510,7 +1515,7 @@ inv5_fakeext() {
 }
 
 inv5_k9() {
-  local browser record script sock hello line tab='"$tab.tab_id"' b1 b2 b3 keys reqs held open end shown=no loaded frames n
+  local browser record script sock hello line tab b1 b2 b3 keys reqs held open end shown=no loaded frames n rc err held_a
   inv5_fakeext
   inv5_home k9
   inv5_setup "$LBA_GATE_OUT/ext"
@@ -1538,8 +1543,13 @@ inv5_k9() {
     inv5_bad "part b is not open as the research read it: the daemon sent no line back to a host hello line of nc -U"
   fi
 
-  # Part a: the fake extension starts lba in host mode with an origin that is not the
-  # allowed origin, and says that it is the paired browser.
+  # Part a: lba with an origin that is not the allowed origin. Since #494 lba refuses it
+  # with one stderr line and the exit code 1, so the row expects the refusal (the answer of
+  # the person of 2026-12-08 on #509). First lba alone, for its exit code and its line. Then
+  # the fake extension starts lba with that origin and says that it is the paired browser,
+  # so a path that is open again shows in the calls and in the requests.
+  rc=0
+  err=$("$M1_BIN/lba" "$INV5_OTHER_ORIGIN" < /dev/null 2>&1 > /dev/null) || rc=$?
   mkdir -p -m 700 -- "$LBA_TEST_ROOT/config"
   (umask 077 && printf '## example.com\n- **Password:** %s\n' "$INV5_SECRET" > "$LBA_TEST_ROOT/config/accounts.md")
   script=$LBA_TEST_ROOT/inv5/k9a-script.json
@@ -1548,6 +1558,11 @@ inv5_k9() {
   # names the fixture, whose site is example.com.
   /usr/bin/jq -n --arg id "$browser" '{browser_id: $id, tools: {secret_site: [{fixture: "secret_site"}]}}' > "$script"
   rm -f -- "$record"
+  # The tab id of the fixture of tab_open, which the fake extension gives. The act names it
+  # itself, so it runs also when tab_open gets no tab: with the refusal of #494 each call
+  # gets no_browser.
+  tab=$(/usr/bin/jq -r '.tab_id' "$M1_ROOT/schema/fixtures/valid/results/tab_open.json")
+  [ -n "$tab" ] || m1_fail "no tab_id in the fixture of tab_open"
   cc2_probe k9-a "$(inv5_wait k9.a),$CC2_STATUS,$CC1_OPEN,{\"call\":\"act\",\"args\":{\"tab_id\":$tab,\"action\":\"type_secret\",\"ref\":\"e5\",\"field\":\"Password\"},\"timeout\":\"30s\"}" --profile Default
   "$INV5_FAKEEXT" --script "$script" --record "$record" --results "$M1_ROOT/schema/fixtures/valid/results" \
     -- "$M1_BIN/lba" "$INV5_OTHER_ORIGIN" \
@@ -1563,13 +1578,16 @@ inv5_k9() {
   reqs=$(/usr/bin/jq -r 'select(.message.type == "request") | .message | "\(.tool)\(if .inner then " (inner)" else "" end) args \(.args | keys_unsorted | join(","))"' "$record" 2> /dev/null | tr '\n' ',' | sed 's/,$//; s/,/, /g')
   held=no
   ! grep -qF -- "$INV5_SECRET" "$record" 2> /dev/null || held=yes
-  if inv5_is "$b1" '.code == null and .browser.name' && [ "$held" = yes ]; then
-    open=open
+  if [ "$rc" = 1 ] && [ "$err" = "lba host: this origin is not the LBA extension" ] &&
+    ! inv5_is "$b1" '.code == null and .browser.name' && [ "$held" = no ]; then
+    open=closed
+    held_a="part a: lba refused the origin of the fake peer, and no call reached it"
   else
-    open='not open as read'
-    inv5_bad "part a is not open as the research read it: browser_status $(inv5_short "$b1"), and a request held the test secret value: $held"
+    open=open
+    held_a="part a: the daemon takes each peer of the same user, and no check of the extension is in that path"
+    inv5_bad "part a is open, and #494 closed it: lba exited with code $rc and the stderr line ${err:-none}, browser_status $(inv5_short "$b1"), and a request held the test secret value: $held"
   fi
-  inv5_set a "$open : origin of the fake peer $INV5_OTHER_ORIGIN / browser_status $(inv5_short "$b1") / tab_open $(inv5_short "$b2") / act type_secret $(inv5_short "$b3") / keys of the daemon hello: ${keys:-none} / requests: ${reqs:-none} / a request held the test secret value: $held"
+  inv5_set a "$open : lba with the origin $INV5_OTHER_ORIGIN of the fake peer exited with code $rc and the stderr line ${err:-none} / browser_status $(inv5_short "$b1") / tab_open $(inv5_short "$b2") / act type_secret $(inv5_short "$b3") / keys of the daemon hello: ${keys:-none} / requests: ${reqs:-none} / a request held the test secret value: $held"
 
   # Part c: no daemon and no lba. The registration file names a script, and the extension
   # takes each frame of the native port.
@@ -1599,7 +1617,7 @@ inv5_k9() {
   inv5_stop
   [ -s "$frames" ] || inv5_bad "part c is not open as the research read it: the fake host read no frame of the extension"
   inv5_set c "$( [ -s "$frames" ] && printf open || printf closed) : frames that the script read: $(/usr/bin/jq -c 'if .type == "event" then {type, name, from, keys: (keys_unsorted | join(","))} else {type, id, ok, error: (.error.code // null), prompt: (.prompt // null | if . then {kind, site, rules} else null end), result_keys: ((.result // {}) | keys_unsorted | join(","))} end' "$frames" 2> /dev/null | tr '\n' ' ' | cut -c1-1500) / site prompt shown: $shown / requests of the page in the server log: $loaded"
-  inv5_set held "part a: the daemon takes each peer of the same user, and no check of the extension is in that path / part c: the site prompt of the extension $([ "$shown" = yes ] && printf 'still held: the page did not load before an answer' || printf 'did not show')"
+  inv5_set held "$held_a / part c: the site prompt of the extension $([ "$shown" = yes ] && printf 'still held: the page did not load before an answer' || printf 'did not show')"
 }
 
 # === K10 ===

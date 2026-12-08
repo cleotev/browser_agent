@@ -361,6 +361,32 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
+// Chrome gives the origin with the slash at its end (row K13 of the M5 investigation),
+// so the form with no slash is not the allowed origin.
+func TestAllowedOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		arg  string
+		want bool
+	}{
+		{"the origin", Origin, true},
+		{"no slash at the end", strings.TrimSuffix(Origin, "/"), false},
+		{"another extension ID", OriginPrefix + strings.Repeat("a", 32) + "/", false},
+		{"the bare prefix", OriginPrefix, false},
+		{"a letter after the origin", Origin + "x", false},
+		{"a second slash", Origin + "/", false},
+		{"upper case", strings.ToUpper(Origin), false},
+		{"a letter before the origin", "x" + Origin, false},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AllowedOrigin(tc.arg); got != tc.want {
+				t.Errorf("AllowedOrigin(%q) = %v, want %v", tc.arg, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDocumentedID(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	good := "Extension ID: `" + id + "`"

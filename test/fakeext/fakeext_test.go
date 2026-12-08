@@ -383,8 +383,8 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 			t.Errorf("message %q does not have %s", env.Error.Message, want)
 		}
 	}
-	if !strings.Contains(env.Error.Fix, "lba") {
-		t.Errorf("fix %q does not name the older side", env.Error.Fix)
+	if want := "Ask the user to run the LBA install command again, then to start the MCP client again."; env.Error.Fix != want {
+		t.Errorf("fix = %q, want %q", env.Error.Fix, want)
 	}
 	if env.V != otherVersion || env.Client != client {
 		t.Errorf("v = %d, client = %q", env.V, env.Client)

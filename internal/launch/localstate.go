@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"slices"
@@ -14,9 +15,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/paths"
 )
 
-// ErrLocalState means the Local State file is missing or has no usable profile
-// data. The format is internal to Chrome and can change.
+// ErrLocalState means the Local State file is missing, cannot be read, or has no
+// usable profile data. The format is internal to Chrome and can change.
 var ErrLocalState = errors.New("launch: bad Chrome profile data")
+
+// Refused reports whether macOS or the file mode refused the read of Local
+// State. macOS gives "Operation not permitted" (EPERM) when the app that
+// started the client has no Full Disk Access (spec 17.6, S19).
+func Refused(err error) bool { return errors.Is(err, fs.ErrPermission) }
 
 // Profiles is the profile data of one read of Local State.
 type Profiles struct {
@@ -24,22 +30,24 @@ type Profiles struct {
 	lastUsed string
 }
 
-// ReadProfiles reads Chrome's Local State file. All failures wrap ErrLocalState.
-// An untagged test must not call it, because it reads the real file.
+// ReadProfiles reads Chrome's Local State file. All failures wrap ErrLocalState. A
+// failed read of the path or of the file also keeps its cause (%w), so Refused can
+// see a refusal. An untagged test must not call it, because it reads the real file.
 func ReadProfiles() (Profiles, error) {
 	path, err := paths.LocalStatePath()
 	if err != nil {
-		return Profiles{}, fmt.Errorf("%w: %v", ErrLocalState, err)
+		return Profiles{}, fmt.Errorf("%w: %w", ErrLocalState, err)
 	}
 	return loadProfiles(path)
 }
 
-// loadProfiles reads the file at path. A missing file, bad JSON, a wrong type, no
-// profile key, or no entry in info_cache returns ErrLocalState.
+// loadProfiles reads the file at path. A missing file, an unreadable file, bad
+// JSON, a wrong type, no profile key, or no entry in info_cache returns
+// ErrLocalState.
 func loadProfiles(path string) (Profiles, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Profiles{}, fmt.Errorf("%w: %v", ErrLocalState, err)
+		return Profiles{}, fmt.Errorf("%w: %w", ErrLocalState, err)
 	}
 	var state struct {
 		Profile struct {

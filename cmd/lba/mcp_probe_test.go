@@ -955,7 +955,7 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"protocol_version":  float64(proto.ProtocolVersion),
 			"extension_version": "0.1.0",
 			"lba_version":       version.Release,
-			"host_version":      nil,
+			"host_version":      version.Release, // The lba host of the test sends its own release.
 			"group":             group,
 			"permissions":       "site permissions",
 

@@ -5978,7 +5978,7 @@ See the epic.
    | `## What ends when the extension updates or Chrome starts again` | The list of step 6. When it happens: Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours, a new folder and a press of the reload control, and the part "Upgrade" of the README has the steps (AM53, AM68). That reload ends the states of the list, and a Chrome restart ends the same states (AM70; research, TMS-23). The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (from general knowledge of Chrome). | E12; AM25; AM53; AM56; AM68; AM70; spec `:1660`; research, TMS-23, CWS-5, SWP-16 to SWP-18 |
    | `## file_upload and the file access switch` | `file_upload` needs the Chrome setting "Allow access to file URLs" of the extension. A copy of the extension from the release zip has that access by default, and Chrome shows the switch for it on the Extensions page (from the Chromium source). When the switch is off, `file_upload` returns `file_access_off`, and the fix of that error names the setting. A change of the switch can make Chrome load the extension again, which ends the states of the part above (from general knowledge of Chrome). | S16; AM11; AM25; AM56; AM69; research, CWS-15 |
    | `## The tools for files, the clipboard, and developers` | The limits of the M4 tools, from the part "Limits of M4" of `docs/DEV_SETUP.md` (M4 issue #424; #479 confirms the text): a hard link to a credential file and a change of the file between the check and the read of Chrome; the agent and you share one clipboard; `network_read` masks the value of `Authorization` and of the cookie headers, and no other header; the request list and a recording end at a restart of the worker. | M4 plan D20, D22, D35, D38; research, TMS-32 |
-   | `## The audit log` | The log has the calls of LBA only. It has no line for what the client did with another tool. With the cap of 50 MiB and one old file, the oldest lines go. The cap holds at the start of a client session only, so two sessions that are live for a long time can make the two files larger than 100 MiB together. The log is a plain file of yours, with no guard against a change. | spec `:140`; S17; AM20; research, TMS-18 |
+   | `## The audit log` | The log has the calls of LBA only. It has no line for what the client did with another tool. With the cap of 50 MiB and one old file, the oldest lines go. The cap holds at the start of a client session only, so two sessions that are live for a long time can make the two files larger than 100 MiB together. One more limit of the cap (step 9): a rename at the cap replaces the old file, and a client session that was live at an earlier rename still writes to that old file, so the later lines of that session are lost at the next rename. The log is a plain file of yours, with no guard against a change. | spec `:140`; S17; AM20; research, TMS-18; spec 17.6, "Recorded limits" (step 9) |
    | `## Not in this release` | No signed and notarized download. No Intel Mac, Linux, Windows, or other Chromium browser. No managed preference for the organization policy. No secure store for the secrets. No relay. The program does not update itself, and LBA never looks for a new version: the part "Upgrade" of the README says how to learn of one (AM54). | plan 2.8; D28; spec 14.1; AM54 |
 
 5. **The fixed lines of `LIMITS.md`.** Each alone on its line, in the form of the `Extension ID:` line of `docs/DEV_SETUP.md:9`, so that a test can read them:
@@ -6003,6 +6003,8 @@ See the epic.
    |---|---|---|---|
    | `PRIVACY.md`, "The proof": the two source tests and the run of the row `A14-sandbox` with a test build. The part makes no statement on the release build. | The tests and the gate row of #493 | KS7 | If the record differs: a defect issue of the gate with the label `found-by:UC12` |
    | `PRIVACY.md`, "What the extension stores in Chrome": Chrome removes the stored data with the extension. | General knowledge of Chrome | KS4 | If the record differs: a defect issue of the gate with the label `found-by:UC10` |
+
+9. **The recorded limit of the audit cap (#492; the answer of the person of 2026-12-08).** The review of #492 found one more limit of S17. A daemon renames `audit.jsonl` to `audit.jsonl.1` at its start when the file is over the cap, and the rename replaces an old file that is there. A daemon that was live at an earlier rename still has that old file open and writes to it. After the next rename its file has no name, so its later lines are lost when it ends. The person ruled on 2026-12-08: this is a recorded limit, and S17 does not change. In `BROWSER_AGENT_SPEC.md`, section 17.6, the list "Recorded limits" gets one dated item with this limit and with the case that gives it: two renames at the cap while one client session stays live. `LIMITS.md` states it under "The audit log" (step 4). This step changes no code.
 
 ## Blocked by
 - #479
@@ -6037,6 +6039,7 @@ Proves: UC12, UC13
 - [ ] `LIMITS.md` has the three fixed lines of step 5, and the two tests that read them pass.
 - [ ] The two documents name no decision, no ruling, and no milestone: `rg -n '\b(D|R|AM)[0-9]+\b|\bM[1-6]\b|M2\.[12]' docs/user/PRIVACY.md docs/user/LIMITS.md` returns no match.
 - [ ] `git diff --stat m5 -- extension/src cmd internal ':!*_test.go'` is empty.
+- [ ] Spec section 17.6, "Recorded limits", has the dated item on the second rename at the audit cap, and `LIMITS.md`, "The audit log", says that the later lines of a session that was live at an earlier rename are lost at the next rename (the answer of the person of 2026-12-08).
 - [ ] `make test-fast` passes. `make test` passes one time before the merge.
 
 ## Test strategy
@@ -6296,6 +6299,8 @@ See the epic.
 
    Gate step REL runs `make test` in the public tree (AM37). A private path of `release/private.txt` does not exist there, so the first check also fails when the document cites a plan, draft, research, or review document of `docs/`, or a file of `research/` or `prototypes/`. The document names a research finding by its ID only where it needs one, and it links no such file.
 
+9. **The pass rule of row K9, part a, after #494 (the answer of the person of 2026-12-08, `Q3: a`).** Row K9 of the investigation kit of #482 was recorded on code before #494. Its part a starts `lba` in host mode with the origin `INV5_OTHER_ORIGIN` (`chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/`, `test/investigate/m5/run.sh`), and its pass rule counts the path as a failed check when it is not open. Since #494, `lba` refuses that origin with the stderr line `lba host: this origin is not the LBA extension` and exit 1 (`cmd/lba/main.go`, `install.AllowedOrigin`). So a new run of `make investigate-m5` would fail on code that is right. Change the kit so that part a expects the refusal: in `test/investigate/m5/README.md`, part "K9", the parts "Default" (part a: `lba` refuses each origin but the allowed origin, #494), "Pass" (part a is a failed check when the path is open: `lba` does not exit 1 with that line, `browser_status` returns a browser through the fake peer, or a request holds the test value), and "Fallback" (the sentence on the before state of #494 becomes history), and the record form of part a (`a=<closed or open, the exit code and the stderr line of lba, ...>`); in `test/investigate/m5/run.sh`, the code of part a (`inv5_k9`) and its message, so that it records the exit code and the stderr line of `lba` and fails the check when the path is open. Parts b and c, the record of the run of 2026-12-08 in `test/investigate/m5/records-m5.md`, and each other row stay as they are. Check the change with `bash -n` and with `GATE_DRY_RUN=1 make investigate-m5`; a live run of K9 under the chrome lock is welcome when it fits, and else gate step INV on the remote Mac runs it.
+
 ## Blocked by
 - #479
 - #482
@@ -6327,6 +6332,7 @@ Proves: UC16
 - [ ] `rg -n -i 'pairing' README.md docs/user` shows no sentence that presents the pairing as a protection. The pull request lists the matches.
 - [ ] `TestSecurityCitesRealTestsAndRows` passes. It fails when the document cites a test name that does not exist: the pull request shows that failed run.
 - [ ] `SECURITY.md` links `LIMITS.md` for each limit of a user and copies no part of it.
+- [ ] The kit of #482 expects the refusal of #494 in row K9, part a: `test/investigate/m5/README.md`, part "K9", says that part a is a failed check when the path is open, `run.sh` records the exit code and the stderr line of `lba` for part a, `bash -n test/investigate/m5/run.sh` passes, and `GATE_DRY_RUN=1 make investigate-m5` exits 0 (the answer of the person of 2026-12-08, step 9).
 - [ ] `make test-fast` passes. `make test` passes one time before the merge.
 
 ## Test strategy
@@ -7674,6 +7680,120 @@ Proves: UC25
 
 ## Test strategy
 Plan D24 and spec 10.1 apply. The documents hold no logic, so the issue has no gate row. It adds two tests. `TestUserDocLinks` has this reason (rule 7, AM19): five issues write the files that `README.md` links, so a renamed file or heading breaks a link with no sign, and the stranger of gate step S1 follows these links. `TestFixedAddresses` has this reason (rule 7, AM38): five issues put an address of the public repository in a shipped file, and a new address with no line in `release/addresses.txt` gets no read at PUB. Both tests are in `cmd/lba`, beside the document tests of #505, so `make test` runs them and `make test-fast` does not. They open no network connection, and both pass in the public tree, where gate step REL runs `make test` (AM37). The target `make check-addresses` is a release tool with no test of its own: its run that passes is a part of gate step PUB, and no criterion of this issue needs it. The greps above are the check of the other texts.
+
+---
+
+## TM1. Title: `P15-lba-m5: The answer to a download of a client that ended sends no download_done to a new client with the same id`
+
+## Context
+Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 17.4, **Downloads**, item 9 (7), and section 10.1 for the test levels. Found by the threat model of #509: row RV17 of the part "Review record" of `docs/user/SECURITY.md` (step 3 of #509, the read of `extension/src/downloads.ts`; research TMS-G9, TMS-G11). Epic: #516. Work from the branch that `project-orc` gives. M5 has no feature switch. This draft goes through Phase 5.5 before it starts (plan 10.2, last paragraph; AM27), and the person marks it "before the release" or "after the release" on #509.
+
+What exists today (lines of `project/15` at 147ce41, a read of the code, not a run):
+- Spec 17.4, **Downloads**, item 9 (7): "`client_gone` sets `exited` in `show` of each download record that has no waiter left, and no event goes out then or at its answer."
+- `downloadsGone` (`extension/src/downloads.ts:928-932`) sets `exited` on such a record, and the record stays for the person (`DOWNLOAD_KIND`, `keepAtClientGone: true`, `:917-921`).
+- `answerDownload` (`:895-911`) sends `download_done` through `sendDone` (`:274-277`) to the client of the claim or of the `held_downloads` entry when the claim or the entry has its events on. `sendDone` checks only `isGone(client)` at the time of the answer. `answerDownload` does not read `record.show.exited`.
+- A new hello with the same client id takes the id off the gone list (`extension/src/store.ts:611`). The client id is the daemon pid that the host reads from the socket file name (`internal/host/watch.go`). The same id comes back when the host drops a link and finds the same live daemon again, when a new process gets the pid of a daemon that ended, or when a program of the same user makes a socket file with that number (the host checks no peer).
+- So after such a return, the answer of the person to a download that was held for the client that ended goes out as `download_done`, with the tab id and the answer, to the client with that id. The daemon takes the event for each tab id that is not negative (`tabEventOK`, `internal/daemon/inbound.go:122`).
+
+Goal: an answer to a download whose record has `exited` sends no event, also when a client with the same id is live again, as spec 17.4, **Downloads**, item 9 (7), says.
+
+## Use cases served
+See the epic.
+- UC16: As the author, a threat model for a hostile web page, a hostile local program, and a hostile MCP client, with a review of the socket rules, of the host link, and of the defense against hostile page text, is done before the release, and each finding is fixed or recorded as a limit. It also settles the three places where the spec disagrees with itself (research TMS-31).
+
+## Scope
+**In:**
+- The check of `exited` in `answerDownload`, before `sendDone`.
+- One unit test of the extension.
+- The status of row RV17 of `docs/user/SECURITY.md`.
+
+**Out:**
+- The hold, the signals, and the answer on the item: they do not change, and the answer still resumes or cancels the item.
+- The id of a client. A client id stays the daemon pid (spec 17.1). A proof of the program behind a socket is a limit of `docs/user/SECURITY.md` (row RV24).
+- The `tab_open` that still runs at `client_gone` (row RV23). It stays a limit.
+
+## Concrete changes
+1. `extension/src/downloads.ts`, `answerDownload` (`:895-911`): when `record.show.exited === true`, send no `download_done`. The claim and the entry still go, and the answer still acts on the item. Read `sendPending` (`:269-272`) with the same question: a `download_pending` of a claim whose record has `exited` sends no event either. The comment names spec 17.4, **Downloads**, item 9 (7).
+2. `extension/test/downloads.test.ts`: one test. A download of an agent tab is held for client `"7"`. `client_gone` of `"7"`, then a hello of `"7"` again. The answer Allow resumes the item, and no `download_done` goes out. The test fails on the code before step 1.
+3. `docs/user/SECURITY.md`, part "Review record": row RV17 gets the status `fixed: an answer to a download of a client that ended sends no event` (words, no issue number, as AM62 wants for a public document).
+4. No change of the spec rule: the code now does what item 9 (7) says. One dated line after that item names the check of `exited`.
+
+## Blocked by
+- #509
+
+## Rollout order
+After #509. With the mark "before the release", gate step PUB waits for it (plan 10.3).
+
+## Proves
+Proves: UC16
+
+## Acceptance criteria
+- [ ] `answerDownload` sends no `download_done` for a record whose `show.exited` is true, and the answer still acts on the item.
+- [ ] The test of step 2 passes, and it fails on the code before step 1: the pull request shows that failed run.
+- [ ] `docs/user/SECURITY.md`, row RV17, has the status `fixed` with the change in words, and `TestSecurityCitesRealTestsAndRows` passes.
+- [ ] `make test-fast` passes. `make test` passes one time before the merge.
+
+## Test strategy
+Spec 10.1 applies. The logic is in one layer, the extension, so one unit test in TypeScript. No gate row, with this reason (rule 7): a scratch Chrome cannot give a second daemon with the pid of a daemon that ended on demand, and the hello of the same live daemon after a dropped link needs a link drop that the gate has no step for. No test through `test/fakeext` or `test/fakechrome`.
+
+---
+
+## TM2. Title: `P15-lba-m5: act type at a point gets the click rules of the protected step`
+
+## Context
+Project: LBA M5, packaging for others (board P15). Spec: [`BROWSER_AGENT_SPEC.md`](https://github.com/cleotev/browser_agent/blob/m5/BROWSER_AGENT_SPEC.md), section 6, item 2, section 17.4, **Protected actions**, item 15 (4), section 18.1 (the row `act` type), and section 10.1 for the test levels. Found by the threat model of #509: row RV21 of the part "Review record" of `docs/user/SECURITY.md` (step 3 of #509, the read of `extension/src/checks/protected.ts`; research TMS-G9). Epic: #516. Work from the branch that `project-orc` gives. M5 has no feature switch. This draft goes through Phase 5.5 before it starts (plan 10.2, last paragraph; AM27), and the person marks it "before the release" or "after the release" on #509.
+
+What exists today (lines of `project/15` at 147ce41, a read of the code, not a run):
+- Spec 17.4, **Protected actions**, item 15 (4), the orders: a `key` with a `point` gets the step for each key, with the click rules (A4), before the click. "A `type` with a newline and a `point`: the aim, the field checks on the hit node, the step with `keys`, the click, and the text." A `type` with a `point` and no newline gets no protected step.
+- `keyStep` (`extension/src/checks/protected.ts:389-392`) follows it: `{ keys: true }` for the calls of `submitsByKey`, `{}` (the click rules alone) for an `act` `key` with a `point`, and `undefined` for each other call.
+- `typeAction` (`extension/src/tools/act.ts:452-472`), the branch of a `point`: the aim, `checkField` on the hit node, the protected step only when `keyStep` gave one, then `clickAt` and the text.
+- `checkField` (`extension/src/tools/act.ts:372` and the lines after) passes a node that is no form field when it has a `contenteditable` attribute that is not `false`.
+- So a page can put an element with `contenteditable` inside a button or a link whose name is "Buy now", or whose target path is `/checkout`. A `type` at the point of that element clicks it with no check of `pattern`, `r_form`, `r_url`, `target_path`, or `sticky`. That the click of a child element activates the button or the link around it is from general knowledge of the activation rules of the DOM, not established in Chrome: the gate row of step 4 records it. A tab in the mode "ask each action" still asks (spec 17.4, **Injection, modes, categories**).
+
+Goal: a `type` at a `point` meets the click rules of the protected step before its click, as a `key` at a `point` does.
+
+## Use cases served
+See the epic.
+- UC16: As the author, a threat model for a hostile web page, a hostile local program, and a hostile MCP client, with a review of the socket rules, of the host link, and of the defense against hostile page text, is done before the release, and each finding is fixed or recorded as a limit. It also settles the three places where the spec disagrees with itself (research TMS-31).
+
+## Scope
+**In:**
+- `keyStep` gives the click rules to an `act` `type` with a `point` and no newline.
+- The CDP row of `act` type in spec 18.1, when the click rules read the form of the target (`r_form` reads `DOMSnapshot.captureSnapshot`, as for a `key` with a `point`).
+- One unit test of the extension and one gate row on a scratch Chrome.
+- A dated decision in spec 17.4, **Protected actions**, after item 15, and the status of row RV21 of `docs/user/SECURITY.md`.
+
+**Out:**
+- A `type` with a `ref`: it focuses the node with `DOM.focus` and sends no click, so it does not change.
+- A `type` with a newline: it keeps `{ keys: true }`.
+- The other actions with no protected step (`select`, `hover`, `scroll`, `dialog`): spec 17.4 gives them `ask_each` only, and they do not change.
+
+## Concrete changes
+1. `extension/src/checks/protected.ts`, `keyStep` (`:389-392`): an `act` call with `action` `type`, a `point`, and no newline in its text gets `{}`, the click rules alone, as a `key` with a `point`. The comment names the click of the point (A4) and this issue.
+2. `BROWSER_AGENT_SPEC.md`, section 17.4, **Protected actions**, after item 15: keep the first text, and add a dated decision: "A `type` with a `point` and no newline: the aim, the field checks on the hit node, the step with the click rules, the click, and the text." Section 18.1, the row `act` type: a `type` with a `point` gets the reads of the click rules, as a `key` with a `point` (the row `act` select, key, hover), and T20 still holds: focus emulation only inside the call.
+3. `extension/test/act.test.ts`: one test. A `type` with a `point` on a node with `contenteditable` inside a button named "Buy now" gives a response with `prompt`, the rule `pattern`, and no `Input` command before the answer. After Decline, no click and no key go out.
+4. `test/acceptance/m5/rows/tm2.json` and one test page under `test/pages/m5/`: a button "Buy now" that holds an element with `contenteditable`, and a page report of the click. One `g1` row: `act` `type` at the point of that element asks with the rule `pattern`, and after Decline the page report has no click. The row records whether Chrome activates the button on a click of the child (step 4 of the context).
+5. `docs/user/SECURITY.md`, part "Review record": row RV21 gets the status `fixed: a type at a point meets the click rules of the protected step`.
+
+## Blocked by
+- #509
+
+## Rollout order
+After #509. With the mark "before the release", gate step PUB waits for it (plan 10.3).
+
+## Proves
+Proves: UC16
+
+## Acceptance criteria
+- [ ] `keyStep` returns the click rules for an `act` `type` with a `point` and no newline.
+- [ ] The test of step 3 passes, and it fails on the code before step 1: the pull request shows that failed run.
+- [ ] The two dry runs of the M5 table pass with the new row, and a live run with `--only` and the id of the row passes on a scratch Chrome before the pull request, as for each row of the M5 table (`test/README.md`, "The M5 table (#481).").
+- [ ] Spec 17.4 and 18.1 have the dated decision of step 2, and `git diff` of the spec removes no line.
+- [ ] `docs/user/SECURITY.md`, row RV21, has the status `fixed`, and `TestSecurityCitesRealTestsAndRows` passes.
+- [ ] `make test-fast` passes. `make test` passes one time before the merge.
+
+## Test strategy
+Spec 10.1 applies: one unit test in the layer that holds the logic (the extension) and one gate row on a scratch Chrome. No test through `test/fakeext` or `test/fakechrome`.
 
 ---
 

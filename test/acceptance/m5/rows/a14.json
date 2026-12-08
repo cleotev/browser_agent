@@ -1,0 +1,21 @@
+[
+  {"id": "A14-sandbox", "step": "g1", "uc": ["UC12"], "proves": [], "tags": [],
+   "title": "Under a sandbox profile that ends a process at each network operation but one on a Unix socket, the daemon and the native host answer browser_status and a tab_open with a debugger attach, and a control connect under the same profile is ended",
+   "sandbox": "no-network",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status", "expect": {"has": {"result": {"paired": true}}}},
+     {"kind": "cmd", "argv": ["/usr/bin/python3", "-I", "-c", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)", "$client_a"], "as": "daemon_sandboxed", "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "exec /usr/bin/python3 -I -c \"$$1\" $$(/usr/bin/pgrep -f \"lba chrome-extension://$$2\")", "sh", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)", "$ext_id"], "as": "host_sandboxed", "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "exec /usr/bin/python3 -I -c \"$$1\" $$$$", "sh", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)"], "as": "plain_process", "expect": {"exit": 1}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {}, "as": "open", "expect": {"has": {"page": {"url": "about:blank"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "tab_close", "args": {"tab_id": "$tab_id"}, "as": "close", "expect": {"has": {"tab_id": "$tab_id", "result": {"ok": true}}}},
+     {"kind": "cmd", "argv": ["/usr/bin/jq", "-e", "--arg", "wrapper", "$root/sandbox-host", "--arg", "lba", "$bin/lba", ".path == $$wrapper and .path != $$lba", "$registration"], "as": "wrapper", "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "/usr/bin/sandbox-exec -f \"$$1\" /usr/bin/nc -z -w 2 127.0.0.1 \"$$2\"; exit $$?", "sh", "$repo/test/gate/sandbox/no-network.sb", "$port"], "as": "control", "expect": {"exit": 137}},
+     {"kind": "cmd", "argv": ["/usr/bin/nc", "-z", "-w", "2", "127.0.0.1", "$port"], "as": "plain", "expect": {"exit": 0}},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status_end", "expect": {"has": {"result": {"paired": true}}}}
+   ]}
+]

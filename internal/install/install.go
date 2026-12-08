@@ -1,4 +1,4 @@
-// Package install writes and removes the native messaging registration file. The
+// Package install writes, reads, and removes the native messaging registration file. The
 // file tells Chrome which executable to start for the host name and which extension
 // may connect (spec 17.1). The caller gives the folder and the executable path, so
 // this package reads no environment variable and finds no real folder.
@@ -29,9 +29,16 @@ const (
 	OriginPrefix = "chrome-extension://"
 
 	// Origin is the one value of allowed_origins. Chrome permits no wildcard there.
-	// The trailing slash follows the example in the Chrome docs.
+	// The trailing slash follows the example in the Chrome docs, and Chrome gives the
+	// origin to the host in this form, so AllowedOrigin needs the slash.
 	Origin = OriginPrefix + ExtensionID + "/"
 )
+
+// AllowedOrigin reports whether arg, the first argument of a host start, is the origin
+// of the LBA extension. Chrome gives the origin of the extension that asked for the
+// host, with the slash at its end, as its only argument (row K13 of
+// test/investigate/m5/records-m5.md, Chrome 158). So only that form passes.
+func AllowedOrigin(arg string) bool { return arg == Origin }
 
 const description = "Local Browser Agent native host"
 
@@ -47,6 +54,31 @@ type manifest struct {
 // File returns the path of the registration file in dir. Chrome requires the name
 // <host name>.json.
 func File(dir string) string { return filepath.Join(dir, HostName+".json") }
+
+// Registration is what a registration file holds.
+type Registration struct {
+	Path           string
+	AllowedOrigins []string
+}
+
+// Read reads the registration file of dir. A missing file returns an error that wraps
+// fs.ErrNotExist. A file that is not the JSON of a registration returns another
+// error: Chrome needs the name HostName, the type stdio, and an absolute path.
+func Read(dir string) (Registration, error) {
+	path := File(dir)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Registration{}, fmt.Errorf("install: read %q: %w", path, err)
+	}
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return Registration{}, fmt.Errorf("install: %q is not a registration file: %v", path, err)
+	}
+	if m.Name != HostName || m.Type != "stdio" || !filepath.IsAbs(m.Path) {
+		return Registration{}, fmt.Errorf("install: %q is not a registration file of %s", path, HostName)
+	}
+	return Registration{Path: m.Path, AllowedOrigins: m.AllowedOrigins}, nil
+}
 
 // Register writes the registration file in dir, with exe as the path that Chrome
 // runs. Chrome requires an absolute path, so a relative or empty exe is an error

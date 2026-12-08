@@ -1,0 +1,27 @@
+[
+  {"id": "CC7-session", "step": "g1", "uc": ["UC12"], "proves": ["CC7"], "tags": [],
+   "title": "With the daemon and the native host under a sandbox profile that ends a program at each network operation but a Unix socket, a session with navigate to a loopback page and read_page passes, neither program ends, and a control connect under the same profile is ended",
+   "sandbox": "no-network",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status", "expect": {"has": {"result": {"paired": true}}}},
+     {"kind": "cmd", "argv": ["/usr/bin/python3", "-I", "-c", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)", "$client_a"], "as": "daemon_sandboxed", "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "exec /usr/bin/python3 -I -c \"$$1\" $$(/usr/bin/pgrep -f \"lba chrome-extension://$$2\")", "sh", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)", "$ext_id"], "as": "host_sandboxed", "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "exec /usr/bin/python3 -I -c \"$$1\" $$$$", "sh", "import ctypes, sys; sys.exit(0 if any(ctypes.CDLL(None).sandbox_check(int(p), None, 0) == 1 for p in sys.argv[1:]) else 1)"], "as": "plain_process", "expect": {"exit": 1}},
+     {"kind": "cmd", "argv": ["/usr/bin/jq", "-e", "--arg", "wrapper", "$root/sandbox-host", "--arg", "lba", "$bin/lba", ".path == $$wrapper and .path != $$lba", "$registration"], "as": "wrapper", "expect": {"exit": 0}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {}, "as": "open", "expect": {"has": {"page": {"url": "about:blank"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$base/m22/plain-a.html"}, "as": "nav", "expect": {"has": {"page": {"url": "$base/m22/plain-a.html", "title": "LBA m22 plain A"}, "result": {}}}},
+     {"kind": "wait", "for": "report", "match": {"page": "plain-a", "ev": "load"}, "timeout": "10s"},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read", "expect": {"has": {"page": {"title": "LBA m22 plain A"}}}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "code": "ok"}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "read_page", "client": "gate-alpha", "code": "ok"}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "/usr/bin/sandbox-exec -f \"$$1\" /usr/bin/nc -z -w 2 127.0.0.1 \"$$2\"; exit $$?", "sh", "$repo/test/gate/sandbox/no-network.sb", "$port"], "as": "control", "expect": {"exit": 137}},
+     {"kind": "cmd", "argv": ["/usr/bin/nc", "-z", "-w", "2", "127.0.0.1", "$port"], "as": "plain", "expect": {"exit": 0}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "alive", "expect": {"has": {"page": {"title": "LBA m22 plain A"}}}},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status_end", "expect": {"has": {"result": {"paired": true}}}}
+   ]}
+]
