@@ -1955,9 +1955,21 @@ func TestMakePackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, other := packageBed(t, time.Now().Add(-48*time.Hour), 0o600)
+	// The files of the second bed have an execute bit, which the zip must not keep.
+	_, other := packageBed(t, time.Now().Add(-48*time.Hour), 0o755)
 	if again, err := os.ReadFile(filepath.Join(other, name)); err != nil || !bytes.Equal(data, again) {
 		t.Errorf("two beds with other file times and modes gave other zip bytes (%v)", err)
+	}
+
+	// A failed build prints the line of the target and leaves no zip of an earlier run.
+	failed := newMakeBed(t, bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}})
+	writeFile(t, filepath.Join(other, name), "the zip of an earlier run\n", 0o644)
+	out, err := failed.make(t, "package", "RELEASE_DIR="+other)
+	if err == nil || !strings.Contains(out, "make package: the build failed") {
+		t.Errorf("make package with a failed build: %v, want an error and the line make package: the build failed\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(other, name)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after a failed build the release folder still holds %s (%v)", name, err)
 	}
 }
 

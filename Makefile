@@ -187,11 +187,13 @@ release-archive:
 # #490): a release asset of S12, and the route of "load unpacked". Its manifest is the
 # file of extension/, byte for byte, with its key, so an unpacked copy has the extension
 # ID that the registration file accepts (AM66). dist/ goes first, because tsc leaves the
-# files of modules that are gone. The stage folder gets fixed modes and times, and zip
-# gets a sorted list with no hidden file, -X (no extra field), and -D (no folder entry),
-# so two runs give the same bytes. A failed step prints one line, and no zip and no stage
+# files of modules that are gone. The stage folder gets fixed modes (0644 for a file, also
+# one with an execute bit in the tree, 0755 for a folder) and times, and zip gets a sorted
+# list with no hidden file, -X (no extra field), and -D (no folder entry), so two runs give
+# the same bytes. A failed step, the build too, prints one line, and no zip and no stage
 # folder stay. The line with $(MAKE) stands alone, as in release. Gate step REL runs this
-# target in the public tree, so it reads only extension/, LICENSE, NOTICE, and VERSION.
+# target in the public tree, so beside make build it reads only extension/, LICENSE,
+# NOTICE, and VERSION.
 EXT_ZIP = lba-extension-$(VERSION).zip
 # The files and folders of extension/ beside dist/ that Chrome loads.
 # TestExtensionFilesTracked fails on a tracked file of extension/ that is in neither this
@@ -200,16 +202,17 @@ PACKAGE_FILES := manifest.json panel.html prompt.html offscreen.html lba.css ico
 
 package:
 	@$(NEED_VERSION)
+	rm -f "$(RELEASE_DIR)/$(EXT_ZIP)"
 	rm -rf extension/dist
-	@$(MAKE) --no-print-directory build
+	@$(MAKE) --no-print-directory build || { echo "make package: the build failed"; exit 1; }
 	@fail() { echo "make package: $$1"; rm -f "$(RELEASE_DIR)/$(EXT_ZIP)"; exit 1; }; \
-	rm -f "$(RELEASE_DIR)/$(EXT_ZIP)"; \
-	tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	tmp=$$(mktemp -d) || fail "cannot make the temp folder"; trap 'rm -rf "$$tmp"' EXIT; \
 	mkdir -p "$(RELEASE_DIR)" "$$tmp/ext" || fail "cannot make the folders"; \
 	zip=$$(cd "$(RELEASE_DIR)" && pwd -P)/$(EXT_ZIP) || fail "cannot read the folder $(RELEASE_DIR)"; \
 	(cd extension && cp -R $(PACKAGE_FILES) dist "$$tmp/ext/") && cp LICENSE NOTICE "$$tmp/ext/" || \
 		fail "cannot copy the files of the zip"; \
-	(cd "$$tmp/ext" && chmod -R u=rwX,go=rX . && TZ=UTC find . -exec touch -t 198001010000 {} + && \
+	(cd "$$tmp/ext" && find . -type d -exec chmod 755 {} + && find . -type f -exec chmod 644 {} + && \
+		TZ=UTC find . -exec touch -t 198001010000 {} + && \
 		find . -type f ! -name '.*' | LC_ALL=C sort | TZ=UTC zip -X -D -q "$$zip" -@) || fail "zip failed"; \
 	$(call HAS_NOTICES,$(RELEASE_DIR)/$(EXT_ZIP),unzip -p)
 	@echo "$(RELEASE_DIR)/$(EXT_ZIP)"
