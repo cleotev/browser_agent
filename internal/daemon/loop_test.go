@@ -327,7 +327,7 @@ func wantToolBlocked(t *testing.T, block map[string]any, name string, source pro
 // the source organization on the host, and of the launch rule with a ban of
 // browser_launch (AM57).
 func TestLoopBlockedTool(t *testing.T) {
-	tools := bannable()
+	tools := Bannable()
 	parse := func(text string, source proto.ErrorSource) policy.File {
 		return policy.Parse([]byte("## Block tools\n"+text), source, tools)
 	}

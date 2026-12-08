@@ -58,7 +58,16 @@ LBA writes no log file. The program writes its messages to standard error, and y
 - `/Library/Application Support/lba/policy.md`: the policy file of an organization.
 - `~/Library/Application Support/Google/Chrome/Local State`: the file of Chrome with the names of the profiles and the profile that you used last. LBA reads only these values. In a test run of LBA of 2026-12-02 on macOS 27.0.1, macOS let LBA read this file only after the app that starts the MCP client got Full Disk Access. In a test run of 2026-12-07 on macOS 26.6.2, the read needed no such grant.
 
-With `LBA_HOME` set, the first three files are in that folder. You make the first three files. LBA reads no other file of Chrome.
+With `LBA_HOME` set, the first three files are in that folder. You make the first three files.
+
+`lba doctor` reads these files too. It runs only when you start it, it prints what it finds on your terminal, and it writes no file:
+
+- `Secure Preferences` and `Preferences` in each profile folder of Chrome, for example `~/Library/Application Support/Google/Chrome/Default/Secure Preferences`: the entry of the LBA extension. `lba doctor` reads only the `path` of that entry, the folder of the extension.
+- `manifest.json` in the folder of the LBA extension that the entry names: the version of the extension.
+- The folder `Extensions/agmbedgicndepfbaimjnlidgbflgijio` in each profile folder: the names of its folders, which give the version of an extension from the Chrome Web Store.
+- `/Applications/Google Chrome.app/Contents/Info.plist`: the version of Chrome.
+
+LBA reads no other file of Chrome.
 
 With `file_upload`, LBA checks the path of the file that the agent names, and Chrome reads that file and sends it to the page. LBA asks you before each upload.
 

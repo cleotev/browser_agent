@@ -2,7 +2,7 @@
 // folders it owns. The one exception is the registration file: this package names
 // its folder, and internal/install names the file, because Chrome ties that file
 // name to the host name. The functions in this file do no filesystem work.
-// EnsureDir makes and checks a folder.
+// EnsureDir makes and checks a folder, and CheckDir only checks one.
 //
 // The home folder comes from user.Current, never from $HOME, because an MCP
 // client can pass a fake HOME. Do not build with the tag osusergo: with that tag,
@@ -22,9 +22,13 @@ import (
 	"strings"
 )
 
+// MaxSocketPath is the longest socket path in bytes: sun_path holds 104 bytes with the
+// NUL. lba doctor prints it.
+const MaxSocketPath = 103
+
 const (
 	chromeBinary  = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	maxSocketPath = 103 // sun_path holds 104 bytes with the NUL.
+	maxSocketPath = MaxSocketPath
 	socketSuffix  = ".sock"
 	dirMode       = 0o700
 	orgPolicyFile = "/Library/Application Support/lba/policy.md"
@@ -179,6 +183,17 @@ func ChromePath() string {
 		return p
 	}
 	return chromeBinary
+}
+
+// ChromeAppPath returns the application folder of ChromePath, three levels up from
+// the executable: /Applications/Google Chrome.app. A scratch home runs the real
+// Chrome, so it gives the same folder. The fake Chrome of a test root has no
+// application folder, and it gives "".
+func ChromeAppPath() string {
+	if testChromePath() != "" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(filepath.Dir(chromeBinary)))
 }
 
 // ChromeEnv returns the extra environment entries for Chrome. It is empty in a
