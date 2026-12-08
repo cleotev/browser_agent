@@ -1,7 +1,8 @@
 // Command lba is the Local Browser Agent program. It has the modes mcp, register,
-// unregister, version, and host. Chrome starts the host with no mode word: the first
-// argument is the origin of the extension that asked for the host. Only the origin of
-// the LBA extension selects host mode, and each other origin is refused (spec 17.6, S7).
+// unregister, version, uninstall, and host. Chrome starts the host with no mode word:
+// the first argument is the origin of the extension that asked for the host. Only the
+// origin of the LBA extension selects host mode, and each other origin is refused
+// (spec 17.6, S7).
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/uninstall"
 	"github.com/cleotev/browser_agent/internal/version"
 )
 
@@ -30,6 +32,7 @@ const usage = "usage: lba <mode>\n" +
 	"  register    write the native messaging file of Google Chrome\n" +
 	"  unregister  remove the native messaging file\n" +
 	"  version     print the version of this program\n" +
+	"  uninstall   remove LBA from this user account\n" +
 	"  host        run the native host (Chrome starts it)\n"
 
 // lastLogWait limits the last stderr line of a mode. Chrome gives the host 2
@@ -44,7 +47,8 @@ func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 // only when it is the origin of the LBA extension. Each other origin gets one line on
 // stderr and the code 1, before the host makes a folder or opens a socket. Host mode
 // ignores the arguments after the first. The register, unregister, and version modes
-// take no other argument.
+// take no other argument. The uninstall mode reads its own flags, and it prints its
+// own line for a usage error.
 func run(args []string, stderr io.Writer) int {
 	if len(args) > 0 {
 		mode := args[0]
@@ -74,6 +78,8 @@ func run(args []string, stderr io.Writer) int {
 			if len(args) == 1 {
 				return runVersion(os.Stdout)
 			}
+		case "uninstall":
+			return uninstall.Main(args[1:], os.Stdin, os.Stdout, stderr)
 		}
 	}
 	fmt.Fprint(stderr, usage)
