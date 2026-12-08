@@ -592,7 +592,7 @@ A tool error does not count as a closed tab. Only exit 4 of `list` on a walk of 
 
 **The tap.** Some facts exist only in the worker: `windowId`, `groupId`, the badge text, and the time of a detach. AX cannot read them, and no tool result shows a tab that left the set. So `tap_install` adds `test/gate/tap/gate_tap.js` to the scratch copy of the extension, as the first import of `dist/worker.js`. The tap only records: each read gives the caller the value or the rejection of Chrome. A post is one GET to the page server, with the fields in the path, and `server.log` keeps each path. The header of the file lists the kinds of row.
 
-The copy also gets `host_permissions` for the page server, so a local request from the worker needs no prompt (general knowledge, unverified). `extension/` has neither the tap nor that key, and a test holds this. So G3 runs the product code plus a recorder, and a release has no seam.
+The copy also gets `host_permissions` for the page server, so a local request from the worker needs no prompt (general knowledge, unverified). `extension/` has neither the tap nor that key, and a test holds this. So G3 runs the product code plus a recorder, and a release has no seam. From #493 the product manifest has `content_security_policy` with `connect-src 'none'`, which stops the `fetch` of the tap (row K7 of gate step INV of M5). So `tap_install` also removes the key `content_security_policy` from the copy.
 
 **The kinds of #242.** The tap has four more kinds, for the rows of the M2.2 table, and #462 adds `download_created`. Each line has `seq` and `ms`, the `Date.now()` of the worker in epoch milliseconds, before its own keys.
 
@@ -611,8 +611,9 @@ The id list of Chrome holds no title, so the tap wraps `create` for the title an
 - It copies `gate_tap.js` to `dist/gate_tap.js`. The file has the line `const TAP = "http://127.0.0.1:8765/gate-tap/";`, and `gaterun` rewrites the port of that line in its copy to the port of its page server. It finds the line by its start, `const TAP = "`, and it fails unless the file has one such line.
 - It puts `import "./gate_tap.js";` first in `dist/worker.js`.
 - It adds `http://127.0.0.1:<port>/*` after the `host_permissions` that the manifest has. `tap_install` of G3 sets the list to that one host.
+- It removes the key `content_security_policy` from the manifest of the copy (#493, plan AM35). The product manifest has `connect-src 'none'`, and with it the tap gave no line (row K7 of gate step INV of M5).
 
-The copy gets no other permission, so the tap reports what the product can do. The product manifest has `notifications` since #254, so the tap copy has it and can post the notify lines. J7 of #244 recorded such lines with the tap, on a test copy of the extension in a live scratch Chrome (spec 17.4, Investigation records).
+The copy gets no other permission, so the tap reports what the product can do. The copy has no `connect-src` limit, so a row with `tap: true` does not show what that key stops. The product manifest has `notifications` since #254, so the tap copy has it and can post the notify lines. J7 of #244 recorded such lines with the tap, on a test copy of the extension in a live scratch Chrome (spec 17.4, Investigation records).
 
 **Rows that read the tap.**
 
@@ -651,7 +652,7 @@ So `cc7_answer` in `test/acceptance/m2/cc7.sh` brings the scratch Chrome to the 
 
 ## `gaterun`
 
-`gaterun` runs the gate table of M2.2 (#242), the rows of M3 (#350), the table of M4 (#399), and the table of M5 (#481). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the gate archives and `lba-next`, the copy `ext-next`, the verb `seed`, the home of a row with `profile_seed: false`, and the output files. `--only <id>[,<id>...]` (#399, AM26) runs only the named rows of one step. An issue that adds rows to `test/acceptance/m4/rows/` runs them with it live on a scratch Chrome before its pull request (plan D43), and G1 and G2 of M4 run all the rows (`test/README.md`, "The M4 table"). An issue that adds rows to `test/acceptance/m5/rows/` does the same, after `make gate-run-tools gate-archive` (`test/README.md`, "The M5 table").
+`gaterun` runs the gate table of M2.2 (#242), the rows of M3 (#350), the table of M4 (#399), and the table of M5 (#481). `test/README.md`, "`test/acceptance/m22/rows` and `gaterun`", has the form of a row, the steps, the checks, the lines of a run, and the evidence files. This part has what belongs to the harness: the targets, the check `gate binaries`, the gate archives and `lba-next`, the copy `ext-next`, the sandbox profiles, the verb `seed`, the home of a row with `profile_seed: false`, and the output files. `--only <id>[,<id>...]` (#399, AM26) runs only the named rows of one step. An issue that adds rows to `test/acceptance/m4/rows/` runs them with it live on a scratch Chrome before its pull request (plan D43), and G1 and G2 of M4 run all the rows (`test/README.md`, "The M4 table"). An issue that adds rows to `test/acceptance/m5/rows/` does the same, after `make gate-run-tools gate-archive` (`test/README.md`, "The M5 table").
 
 ```sh
 make acceptance-m22                            # G1 of M2.2: gate-awake, gate-preflight, gate-run-tools, then the rows of step g1
@@ -755,6 +756,28 @@ A row with `ext: "next"` (#481; plan AM14 and AM45) loads a third copy of the ex
 | `dist/native.js` | `protocol_version: PROTOCOL_VERSION,` | One new line after it, with the same indent: `gate_next: true,`. So the hello of the copy has one field that no build knows. |
 
 Each edit must find its line one time. With no such line the setup of the home fails with `the copy ext-next: no line <text>`, and with more than one with `the copy ext-next: <n> lines <text>, want 1`, where `<text>` is the line of the table. So a build of the extension that moved one of the three lines fails the row before its first step, and no row runs on a copy that is not the skew build. With `lba-next`, the copy is one of the two skew builds of M5: each has the next protocol number and the release `0.6.0`. `ext-next` is no id of a row, as `ext` and `ext-tap` (`test/README.md`, "One row").
+
+### The sandbox profiles
+
+A row with `sandbox` (#493; plan AM14, AM16, and AM63; `test/README.md`, "One row") runs the `lba` processes of the row under `/usr/bin/sandbox-exec` with one profile file of `test/gate/sandbox/`. The value of the field is the file name with no `.sb`, and `gaterun/sandbox.go` has the code.
+
+| File | What it does | Who uses it |
+|---|---|---|
+| `no-network.sb` | It ends a process at each network operation that is not on a Unix socket. It is the profile of row K6 of gate step INV of M5 (spec 17.6, **Investigation records**). | The row `A14-sandbox` (#493), the row of #504, and row KS7 of gate step INV-G, which copies the file into the guest (#512). So the file keeps this path and names no path of a computer. |
+
+```
+(version 1)
+(allow default)
+(deny network* (with send-signal SIGKILL))
+(allow network* (local unix-socket))
+(allow network* (remote unix-socket))
+```
+
+- The daemons. For each client of the row, also at a `do: start`, the runner starts `/usr/bin/sandbox-exec -f <repo>/test/gate/sandbox/<value>.sb <bin>/lba mcp <flags>` (`startDaemon` in `gaterun/mcp.go`). `sandbox-exec` replaces itself with the program, so the pid of the child is the pid of the `lba mcp`, and the process list shows no `sandbox-exec`.
+- The host. At the setup of the home, after `lba register`, the runner writes `<root>/sandbox-host` with mode 0755: the line `#!/bin/sh`, and then `exec '/usr/bin/sandbox-exec' '-f' '<profile>' '<bin>/lba' "$@"`. Then it writes the registration file again with `install.Register`, with the path of the wrapper as `path`. Chrome starts the wrapper with the origin as its one argument, and `lba` gets it. So each host of the home runs under the profile, also the host of the pairing and of the seed. After the two `exec` steps the host is the `lba` of `--bin`, so the `ui` step `host_term` still finds it.
+- What has no profile. The ready loop, the pairing, and the seed of the runner start the plain `<bin>/lba mcp`, because `browser_launch` of the pairing runs a Chrome process. A `cmd` step has no profile: a control such as the one of `A14-sandbox` names `sandbox-exec` itself.
+- The end. `scratch stop --pass` removes the root of the home, and the wrapper with it.
+- A profile file that is absent is a table error (`test/README.md`, "The table"). The field has no test of its own (spec 10.1, rule 4): the row `A14-sandbox` is its check.
 
 ### The verb `seed`
 

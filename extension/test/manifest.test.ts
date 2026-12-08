@@ -116,6 +116,11 @@ test("manifest.json fields match the contract", () => {
   assert.deepEqual(m.side_panel, { default_path: "panel.html" });
   assert.deepEqual(m.action, {});
   assert.equal(m.minimum_chrome_version, "125");
+  // Row K7 of gate step INV of M5 ran this value (spec 17.6, "No connection of its own").
+  // The gate tap reports through fetch, so each tap copy removes the key.
+  assert.deepEqual(m.content_security_policy, {
+    extension_pages: "script-src 'self'; object-src 'self'; connect-src 'none'",
+  });
 });
 
 // The file VERSION is the one source (spec 17.6, S1). The stamp step of make build writes

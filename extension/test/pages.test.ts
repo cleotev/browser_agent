@@ -284,6 +284,26 @@ function badImports(text: string) {
   return bad;
 }
 
+// The network APIs that the extension must not use (spec 17.6, S18). A form in quotes
+// passes: "WebSocket" and "EventSource" are also CDP resource types, and M4 reads the
+// traffic of a page through CDP Network commands. That is data for the client, not a
+// connection of the extension. connect-src does not limit WebRTC, so the scan is its
+// only check.
+const NETWORK_FORMS: [string, RegExp][] = [
+  ["fetch", /\bfetch\s*\(|\.\s*fetch\b|\[\s*["'`]fetch["'`]\s*\]|[=(,]\s*fetch\b/],
+  ["XMLHttpRequest", /\bXMLHttpRequest\b/],
+  ["WebSocket", /(?<!["'`])\bWebSocket\b(?!["'`])/],
+  ["sendBeacon", /\bsendBeacon\b/],
+  ["EventSource", /(?<!["'`])\bEventSource\b(?!["'`])/],
+  ["importScripts", /\bimportScripts\b/],
+  ["WebTransport", /\bWebTransport\b/],
+  ["RTCPeerConnection", /\bRTCPeerConnection\b/],
+];
+
+function networkUses(text: string) {
+  return NETWORK_FORMS.filter(([, form]) => form.test(text)).map(([name]) => name);
+}
+
 test("the scanners catch each bad form", () => {
   for (const form of PAGE_WRITES) assert.deepEqual(pageWrites(`a ${form} b`), [form]);
   assert.deepEqual(pageWrites("element.textContent = text;"), []);
@@ -320,12 +340,46 @@ test("the scanners catch each bad form", () => {
   assert.deepEqual(badImports("chrome.storage.session.set({});"), ["chrome.storage.session.set"]);
   assert.deepEqual(badImports('import type { Envelope } from "./proto.js";'), []);
   assert.deepEqual(badImports('import { STORAGE_KEYS } from "./store.js";'), []);
+
+  const NETWORK_USES: [string, string][] = [
+    ['fetch("x")', "fetch"],
+    ["await self.fetch(u)", "fetch"],
+    ['globalThis["fetch"](u)', "fetch"],
+    ["const get = fetch;", "fetch"],
+    ["new XMLHttpRequest()", "XMLHttpRequest"],
+    ["new WebSocket(u)", "WebSocket"],
+    ["const s: WebSocket = x", "WebSocket"],
+    ["navigator.sendBeacon(u)", "sendBeacon"],
+    ["new EventSource(u)", "EventSource"],
+    ['importScripts("x")', "importScripts"],
+    ["new WebTransport(u)", "WebTransport"],
+    ["new RTCPeerConnection()", "RTCPeerConnection"],
+  ];
+  for (const [form, name] of NETWORK_USES) assert.deepEqual(networkUses(form), [name], form);
+  // The CDP names of M4, and a comment with no call form.
+  for (const form of [
+    '"Network.enable"',
+    '"Network.webSocketCreated"',
+    'type: "WebSocket"',
+    '"Fetch.enable"',
+    '"EventSource"',
+    "Network.eventSourceMessageReceived",
+    "// the page makes a fetch of the list",
+  ]) {
+    assert.deepEqual(networkUses(form), [], form);
+  }
 });
 
 test("no src file writes to the page", () => {
   const files = sourceFiles();
   assert.ok(files.length > PAGE_MODULES.length);
   for (const file of files) assert.deepEqual(pageWrites(read(file)), [], file);
+});
+
+test("no src file uses a network API", () => {
+  const files = sourceFiles();
+  assert.ok(files.length > PAGE_MODULES.length);
+  for (const file of files) assert.deepEqual(networkUses(read(file)), [], file);
 });
 
 test("both pages have no remote script, no inline script, and no on attributes", () => {
@@ -352,6 +406,9 @@ test("the stylesheet uses system colors and the named tokens only", () => {
   assert.match(css, /--lba-on-stop: #ffffff;/);
   assert.match(css, /--lba-warn: light-dark\(#fff4e5, #3d2a0f\);/);
   assert.deepEqual(badColors(css), []);
+  // The stylesheet makes no request (spec 17.6, S18).
+  assert.ok(!css.includes("url("), "url(");
+  assert.ok(!css.includes("@import"), "@import");
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
 });
 

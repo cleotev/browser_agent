@@ -266,6 +266,11 @@ func printDryRow(r *Row, w io.Writer) error {
 			chrome = append(chrome, kv{"ext", c.Ext})
 		}
 		fmt.Fprintf(w, "CHROME %s\n", encodeTree(nil, chrome))
+		// The line prints only for a row with the field, so the lines of each other row
+		// stay as they were (#493).
+		if r.Sandbox != "" {
+			fmt.Fprintf(w, "SANDBOX %s: each client and the host under %s -f %s\n", r.Sandbox, sandboxExec, sandboxProfile("<repo>", r.Sandbox))
+		}
 		if !c.seeded() {
 			fmt.Fprintf(w, "HOME %s: %s\n", homeKey(r), homeActs(r))
 		}

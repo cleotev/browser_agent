@@ -357,7 +357,7 @@ inv22_copy() {
   local dest=$1 tmp base tap
   tmp=$dest/manifest.json.inv22
   /usr/bin/jq --argjson add "$INV22_PERMS" --arg host "$INV22_HOST" \
-    '.permissions = (.permissions + ($add - .permissions)) | .host_permissions = [$host]' \
+    'del(.content_security_policy) | .permissions = (.permissions + ($add - .permissions)) | .host_permissions = [$host]' \
     "$dest/manifest.json" > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/manifest.json"
   base="const BASE = \"http://127.0.0.1:$CC2_PORT\";"

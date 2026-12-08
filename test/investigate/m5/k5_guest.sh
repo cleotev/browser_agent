@@ -205,7 +205,7 @@ line="const TAP = \"http://127.0.0.1:$PORT/gate-tap/\";"
 sed "s|^const TAP = \".*|$line|" "$ROOT/test/gate/tap/gate_tap.js" > "$EXT/dist/gate_tap.js" || die "no tap"
 { printf 'import "./gate_tap.js";\n' && cat -- "$EXT/dist/worker.js"; } > "$EXT/dist/worker.js.tap" && mv -f -- "$EXT/dist/worker.js.tap" "$EXT/dist/worker.js" ||
   die "no worker with the tap in the copy"
-/usr/bin/jq --arg host "http://127.0.0.1:$PORT/*" '.host_permissions = ((.host_permissions // []) + [$host])' "$EXT/manifest.json" > "$EXT/manifest.json.tap" &&
+/usr/bin/jq --arg host "http://127.0.0.1:$PORT/*" 'del(.content_security_policy) | .host_permissions = ((.host_permissions // []) + [$host])' "$EXT/manifest.json" > "$EXT/manifest.json.tap" &&
   mv -f -- "$EXT/manifest.json.tap" "$EXT/manifest.json" || die "the manifest of the copy is not JSON"
 "$BIN/scratch" setup --ext "$EXT" > "$OUT/setup.out" 2> "$OUT/setup.err" || die "scratch setup failed, see setup.err"
 # The lba of the download, with the tag, writes the file below the scratch home.
