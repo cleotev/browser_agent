@@ -1,0 +1,6 @@
+[
+  {"call": "browser_status", "args": {}},
+  {"call": "tab_open", "args": {"url": "http://127.0.0.1:8765/m2/empty.html"}, "timeout": "300s"},
+  {"wait_file": "inv-tick-01", "timeout": "1800s"},
+  {"call": "browser_status", "args": {}}
+]
