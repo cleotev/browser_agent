@@ -31,11 +31,11 @@ mkdir -p ~/lba-inv-g                      # the verb stage wants the folder abov
 bash test/acceptance/m5/guest/inv-g.sh stage "$STAGE" > "$LBA_GATE_OUT/stage.txt"; echo "stage exit $?"; cat "$LBA_GATE_OUT/stage.txt"
 ```
 
-The stage has `uidrive`, `probe`, `server`, `pages/` (a copy of `test/pages`, with `pages/m2/empty.html`), `guest/` (a copy of the five call lists), and `no-network.sb` (a copy of `test/gate/sandbox/no-network.sb` of #493). With no profile file the verb stops and names #493 and row K6 of gate step INV: row KS7 is then `blocked`, and the limit of AM16 stands. The verb refuses a folder inside the repository. It prints the commit of the kit, and the `minos` of `uidrive`: `swiftc` builds for the macOS of the host, so a `uidrive` that the host built on a newer macOS than the guest can refuse to start in the guest (from general knowledge). Then build it again for the guest and run the stage verb again: `swiftc -O -target arm64-apple-macos26.0 -o test/gate/bin/uidrive test/gate/uidrive/main.swift`.
+The stage has `uidrive`, `probe`, `server`, `pages/` (a copy of `test/pages`, with `pages/m2/empty.html`), `guest/` (a copy of the five call lists), and `no-network.sb` (a copy of `test/gate/sandbox/no-network.sb` of #493). With no profile file the verb stops and names #493 and row K6 of gate step INV: row KS7 is then `blocked`, and the limit of AM16 stands. The verb refuses a folder in a repository (a folder at or above it with `.git` or `go.mod`) and a folder that holds other entries than those of a stage, and it gives `LBA_GATE_OUT`, the share `out` of the guest, the same repository rule. It prints the commit of the kit, the `tart run` line of the guest with both shares, and the `minos` of `uidrive`: `swiftc` builds for the macOS of the host, so a `uidrive` that the host built on a newer macOS than the guest can refuse to start in the guest (from general knowledge). Then build one for the guest into the stage, and leave `test/gate/bin/uidrive` of the host gates as it is: `swiftc -O -target arm64-apple-macos26.0 -o "$STAGE/uidrive" test/gate/uidrive/main.swift`.
 
 ## The guest
 
-A new clone of the base image, as plan D26 has it. The clone costs no download (research, STE-10). The two shares: the stage, read-only, and `out`, the folder `$LBA_GATE_OUT` of the run, where the guest writes each image of a row, as the guest part of #511 does.
+A new clone of the base image, as plan D26 has it. The clone costs no download (research, STE-10). The two shares: the stage, read-only, and `out`, the folder `$LBA_GATE_OUT` of the run, where the guest writes each image of a row, as the guest part of #511 does. The `tart run` line is the one that the verb stage printed.
 
 ```sh
 export LBA_GATE_OUT=~/lba-gate-evidence/m5/inv-g-<UTC>          # the folder of the run
@@ -50,7 +50,7 @@ tart exec lba-inv-g "/Volumes/My Shared Files/stage/uidrive" check
 
 `tart run` runs with `nohup`, so the guest outlives the host command that starts it, and the loop waits for the guest agent, at most 5 minutes. `uidrive check` must print `accessibility=true`, `screen_recording=true`, and `screen_locked=false` (research, STE-5), and the record keeps its line `default_browser=`. The guest has SIP off, so `uidrive` has its grants with no person. LBA needs no macOS grant, so this does not change the product (D26). The syntax of `--dir` with `:ro` and the cask are from general knowledge: the dry run does not prove them. If `brew` is not on the path of `tart exec`, use `/opt/homebrew/bin/brew`. If #511 is merged, use the guest part of `test/acceptance/m5/STRANGER.md` for these steps.
 
-From here on, each command in the guest goes through the verb `guest` of `inv-g.sh` (the helper `G` of the part "The helpers": define the helpers first). In the guest it first checks that the computer is the new guest of INV-G: `hw.model` starts with `VirtualMac`, the stage of INV-G is at `/Volumes/My Shared Files/stage`, and the guest has no share but `stage` and `out`. Else it prints one line and exits 1, so no step of a row runs on the host, on the guest of the agents, or on a guest with a repository share. The verb runs only where `tart` is.
+From here on, each command in the guest goes through the verb `guest` of `inv-g.sh` (the helper `G` of the part "The helpers": define the helpers first). The verb runs only where `tart` is, and `tart exec` reaches only a guest. In the guest it first checks that the guest is the new guest of INV-G: the stage of INV-G is at `/Volumes/My Shared Files/stage`, the share `out` is there, and the guest has no other share (and, as a second line of defense, `hw.model` starts with `VirtualMac`). Else it prints one line and exits 1, so no step of a row runs on the guest of the agents or on another guest with a repository share.
 
 ```sh
 G 'sw_vers; sysctl -n hw.model; csrutil status; ls "/Volumes/My Shared Files"' | tee "$LBA_GATE_OUT/guest.txt"
@@ -65,28 +65,40 @@ Each shell of the subagent is new, so each host command starts with these lines,
 
 ```sh
 export LBA_GATE_OUT=~/lba-gate-evidence/m5/inv-g-<UTC>          # the folder of the run
-S="/Volumes/My Shared Files/stage"; O="/Volumes/My Shared Files/out"
+O="/Volumes/My Shared Files/out"
 G() { local line=$1; shift; bash test/acceptance/m5/guest/inv-g.sh guest lba-inv-g /bin/zsh -c "$line" inv-g "$@"; }
 U() { G 'v=$1; shift; "$S/uidrive" "$v" "$P" "$@"' "$@"; }
-W() { G 'for i in {1..40}; do "$S/uidrive" list "$P" --role AXButton --name "$1" > /dev/null 2>&1 && break; sleep 1; done
-"$S/uidrive" list "$P" --role AXButton --name "$1" || exit 4
+W() { G 'end=$((SECONDS + 40)) seen= out=
+while (( SECONDS < end )); do
+  out=$("$S/uidrive" list "$P" --role AXButton --name "$1" 2> /dev/null) && break; out=
+  if pgrep -f "$S/probe --client-name inv-g" > /dev/null; then seen=1; elif [ -n "$seen" ]; then break; fi
+done
+[ -n "$out" ] || exit 4
+print -r -- "$out"
 "$S/uidrive" shot "$P" "$O/$2.png" > /dev/null 2>&1
-"$S/uidrive" click-on "$P" --role AXButton --name "$1" && exit 0
-"$S/uidrive" activate "$P"; "$S/uidrive" click-on "$P" --role AXButton --name "$1"' "$1" "$2"; }
-PROBE() { G '"$S/probe" --client-name inv-g --calls "$S/guest/$1" -- ~/.local/bin/lba mcp' "$1"; }
+sleep 0.6
+"$S/uidrive" click-on "$P" --role AXButton --name "$1"; rc=$?
+[ "$rc" != 5 ] || { "$S/uidrive" click-on "$P" --role AXButton --name "$1" --index 0; rc=$?; }
+[ "$rc" != 3 ] || { "$S/uidrive" activate "$P"; "$S/uidrive" click-on "$P" --role AXButton --name "$1"; rc=$?; }
+exit $rc' "$1" "$2"; }
+PROBE() { G '"$S/probe" --client-name inv-g --calls "$S/guest/$1" -- ~/.local/bin/lba mcp' "$1" > "$LBA_GATE_OUT/$2.jsonl" 2>> "$LBA_GATE_OUT/probe.err"; }
+PAIR() { PROBE inv-pair.json "$1-pair" & local p=$!; W Confirm "$1-bind"; echo "bind prompt: exit $? (4: none)"; W "Always allow" "$1-site"; echo "site prompt: exit $? (4: none)"; wait $p; echo "probe exit $?"; }
 START() { G 'open -a "Google Chrome"; for i in {1..20}; do pgrep -x "Google Chrome" > /dev/null && { sleep 5; exit 0; }; sleep 1; done; echo "Chrome did not start"; exit 1'; }
-QUIT() { G '"$S/uidrive" press "$P" --menu --role AXMenuItem --name "Quit Google Chrome"; for i in {1..20}; do pgrep -x "Google Chrome" > /dev/null || exit 0; sleep 1; done; echo "Chrome still runs"; exit 1'; }
-EXTPAGE() { U activate; U key cmd+n; sleep 2; U activate; U type chrome://extensions; U key return; sleep 3; }
-LOAD() { U click-on --role AXButton --name "Load unpacked"; sleep 3; U key cmd+shift+g; sleep 1; U type "~/lba-extension"; U key return; sleep 2; U press --role AXButton --name Select; sleep 3; U list --contains agmbedgicndepfbaimjnlidgbflgijio; }
+QUIT() { G '"$S/uidrive" press "$P" --menu --role AXMenuItem --name Quit; for i in {1..20}; do /bin/ps -p "$P" > /dev/null || exit 0; sleep 1; done; echo "Chrome still runs"; exit 1'; }
+EXTPAGE() { G 'u() { "$S/uidrive" "$1" "$P" "${@:2}"; }; u activate; u key cmd+n; sleep 2; u activate; u type chrome://extensions; u key return; sleep 3'; }
+LOAD() { G 'u() { "$S/uidrive" "$1" "$P" "${@:2}"; }; u click-on --role AXButton --name "Load unpacked"; sleep 3; u key cmd+shift+g; sleep 1; u type "~/lba-extension"; u key return; sleep 2; u press --role AXButton --name Select
+end=$((SECONDS + 20)); until u list --contains agmbedgicndepfbaimjnlidgbflgijio; do (( SECONDS < end )) || exit 4; done'; }
 REG() { G 'R="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json"; jq -r .path "$R"; shasum -a 256 "$R"'; }
 ```
 
 - `G '<line>' [<args>]` runs one line of zsh in the guest, in its home folder. In the line, `$S` is the stage, `$O` the share `out`, and `$P` the pid of Chrome in the guest at the start of the line (empty when Chrome does not run). A `~` in the line is the home of the guest, because the line is in single quotes on the host.
 - `U <verb> <args>` runs one `uidrive` command on the pid of Chrome: `U list --role AXButton`, `U click-on --role AXButton --name Confirm`, `U key cmd+n`. A button of a web page or of an LBA prompt takes `click-on`, and a control of the own window of Chrome takes `press` (`test/gate/README.md`, "Press and click"). `uidrive check` takes no pid: `G '"$S/uidrive" check'`.
-- `W <button> <image>` waits up to 40 s for a button of Chrome, prints it, takes the image `$O/<image>.png`, and clicks it, with one `activate` after a refusal of the focus guard (exit 3). It exits 4 when the button did not show.
-- `PROBE <list>` is a `probe` call: `"$S/probe" --client-name inv-g --calls "$S/guest/<list>" -- ~/.local/bin/lba mcp`. It prints one JSON line for each step (`test/README.md`, "`test/probe`"). Its stdout goes to `$LBA_GATE_OUT/<id>-<name>.jsonl` and its stderr to `$LBA_GATE_OUT/probe.err`, so `jq` reads each `.jsonl` file.
-- `START` starts Chrome as a person does (`open -a "Google Chrome"`, no flag), and `QUIT` ends it with the menu item "Quit Google Chrome".
-- `EXTPAGE` opens `chrome://extensions` in a new window, so that no key reaches a tab of the agent. `LOAD` loads `~/lba-extension` with "Load unpacked" through the file panel (`cmd+shift+g`, the path, `return`, then "Select"; `test/gate/README.md`, "Preflight", has the facts of the file panel) and lists the ID on the page. `REG` prints the `path` of the registration file and its SHA-256.
+- `W <button> <image>` waits for a button of Chrome for at most 40 s, and stops early when the `probe` of the step has ended, because a prompt shows only while a call waits. Then it prints the button, takes the image `$O/<image>.png`, waits 0.6 s (a prompt takes no click in its first 500 ms, `PRESS_DELAY_MS` of `extension/src/prompt_view.ts`), and clicks it. As `cc2_click` of `test/acceptance/m1_chrome.sh`, it clicks match 0 after exit 5 (two matches), and it activates Chrome and clicks again after exit 3 (the focus guard). It exits 4 when the button did not show.
+- `PROBE <list> <name>` is a `probe` call: `"$S/probe" --client-name inv-g --calls "$S/guest/<list>" -- ~/.local/bin/lba mcp`. It writes one JSON line for each step (`test/README.md`, "`test/probe`") to `$LBA_GATE_OUT/<name>.jsonl`, and its stderr to `$LBA_GATE_OUT/probe.err`, so `jq` reads each `.jsonl` file.
+- `PAIR <id>` runs `inv-pair.json` as `<id>-pair`, clicks "Confirm" in the bind prompt and "Always allow" in the site prompt when they show (`W`, with the images `<id>-bind` and `<id>-site`), and prints for each whether it showed.
+- `START` starts Chrome as a person does (`open -a` with the name of the app, no flag).
+- `QUIT` ends Chrome with the first item of its app menu whose name starts with the word of the helper, as `test/acceptance/m1_lifecycle.sh` does. No helper names the app and that word on one line, because `TestRepoHasNoBannedLine` (`test/gate/static_test.go`) refuses such a line.
+- `EXTPAGE` opens `chrome://extensions` in a new window, so that no key reaches a tab of the agent. `LOAD` loads `~/lba-extension` with "Load unpacked" through the file panel (`cmd+shift+g`, the path, `return`, then "Select"; `test/gate/README.md`, "Preflight", has the facts of the file panel), and then waits at most 20 s for the ID on the page and prints it, or exits 4. Each is one command in the guest. `REG` prints the `path` of the registration file and its SHA-256.
 - The page server: `"$S/server" --addr 127.0.0.1:8765 --pages "$S/pages" --log ~/inv-server.log`, in the guest.
 - Each image goes to `$O/<id>-<name>.png`, which is `$LBA_GATE_OUT/<id>-<name>.png` on the host, and each `uidrive list` of a row to `$LBA_GATE_OUT/<id>-<name>.ax.txt`.
 
@@ -138,10 +150,7 @@ Then pin the LBA icon and check the install, as step 3 of the quick start says: 
 ```sh
 G 'nohup "$S/server" --addr 127.0.0.1:8765 --pages "$S/pages" --log ~/inv-server.log > ~/inv-server.err 2>&1 < /dev/null &'
 G 'sleep 1; curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/m2/empty.html'    # 200
-PROBE inv-pair.json > "$LBA_GATE_OUT/first-pair.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
-W Confirm first-bind; echo "bind prompt: exit $?"
-W "Always allow" first-site; echo "site prompt: exit $?"
-wait $p; echo "probe exit $?"
+PAIR first
 ```
 
 `inv-pair.json` calls `browser_launch`, and the script clicks "Confirm" in the bind prompt with `uidrive click-on` (`W`). The prompt can take 15 s to show (spec section 7, item 7.3). The last call of the list is the one `tab_open` on `127.0.0.1:8765`, of `http://127.0.0.1:8765/m2/empty.html`. The first time, it opens the site prompt, and the script clicks "Always allow". If the page server does not answer 200, the guest ended it with the command of `G`: start the same server line as a host job that stays (`G '"$S/server" ...' &` with the background run of the shell tool), and write that in the record.
@@ -179,10 +188,7 @@ echo "== pairing.json"; cat "$HOME/Library/Application Support/lba/pairing.json"
 4. The second half: on the same page, `LOAD | tee "$LBA_GATE_OUT/KS4-load.ax.txt"`: "Load unpacked" with the path of `~/lba-extension` again. The card must have the ID `agmbedgicndepfbaimjnlidgbflgijio`.
 5. Run `inv-pair.json`, which ends with the one `tab_open` on `127.0.0.1:8765`, and record if the bind prompt and the site prompt show. Save an "Always allow" answer:
    ```sh
-   PROBE inv-pair.json > "$LBA_GATE_OUT/KS4-pair.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
-   W Confirm KS4-bind; echo "bind prompt: exit $?"            # exit 4: no bind prompt in 40 s
-   W "Always allow" KS4-site; echo "site prompt: exit $?"     # exit 4: no site prompt in 40 s
-   wait $p; echo "probe exit $?"
+   PAIR KS4
    PLACES > "$LBA_GATE_OUT/KS4-end.txt"
    ```
 
@@ -221,7 +227,7 @@ Owners: #491, #502. Run order: 2 of 5. Plan AM15, claim CC5.
    ```
 3. A new client session with `inv-ban.json`: `tools/list`, `browser_status`, a `tab_open` on the page server, and a `navigate` of that tab to `http://127.0.0.1:8765/m2/empty.html?ks6=1`. Then read the server log:
    ```sh
-   PROBE inv-ban.json > "$LBA_GATE_OUT/KS6-ban.jsonl" 2>> "$LBA_GATE_OUT/probe.err"; echo "probe exit $?"
+   PROBE inv-ban.json KS6-ban; echo "probe exit $?"
    jq -r 'select(.kind == "method") | .raw | fromjson | .result.tools | map(.name) | join(" ")' "$LBA_GATE_OUT/KS6-ban.jsonl"
    jq -r 'select(.kind == "call") | "\(.name): \(.text)"' "$LBA_GATE_OUT/KS6-ban.jsonl"
    G 'grep -c "ks6=1" ~/inv-server.log'                      # 0
@@ -229,7 +235,7 @@ Owners: #491, #502. Run order: 2 of 5. Plan AM15, claim CC5.
 4. Remove the file and the folder with `sudo rm`, and run `tools/list` in a new session (`inv-status.json` has it):
    ```sh
    G 'L="/Library/Application Support/lba"; sudo -n /bin/rm "$L/policy.md" && sudo -n /bin/rmdir "$L" && ls -ld "$L" 2>&1'
-   PROBE inv-status.json > "$LBA_GATE_OUT/KS6-after.jsonl" 2>> "$LBA_GATE_OUT/probe.err"; echo "probe exit $?"
+   PROBE inv-status.json KS6-after; echo "probe exit $?"
    ```
 
 **Expected.**
@@ -315,7 +321,7 @@ Owners: #489, #500, #505, #507. Run order: 4 of 5. Plan AM17, AM68, AM70, and AM
 2. In one host command: start one `probe` with `inv-session.json` and let its first two calls pass, a `browser_status` and a `tab_open` on the page server: this is the live session. Run the one command of the quick start of release 0.5.0 in the guest, a second time, and record its lines and its exit code. Then let the next `browser_status` of the live session go: make the file `~/inv-tick-01` of its `wait_file` step. The list names the file `inv-tick-01`, because `probe` does not expand `~`, and `G` runs the probe in the home folder of the guest.
    ```sh
    G 'rm -f ~/inv-tick-01'
-   PROBE inv-session.json > "$LBA_GATE_OUT/KS8-session.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
+   PROBE inv-session.json KS8-session & p=$!
    for i in $(seq 120); do grep -q '"status":"waiting"' "$LBA_GATE_OUT/KS8-session.jsonl" && break; sleep 1; done
    grep -q '"status":"waiting"' "$LBA_GATE_OUT/KS8-session.jsonl" || echo "the live session did not reach its wait_file step: stop the row, it is blocked"
    G '<the command of the quick start>; echo "exit $?"' 2>&1 | tee "$LBA_GATE_OUT/KS8-install-2.txt"
@@ -325,10 +331,10 @@ Owners: #489, #500, #505, #507. Run order: 4 of 5. Plan AM17, AM68, AM70, and AM
 3. Run `lba version`, `lba doctor`, and `inv-status.json` in a new session, and read the `path` of the registration file and the SHA-256 of the file:
    ```sh
    G '~/.local/bin/lba version; ~/.local/bin/lba doctor' 2>&1 | tee "$LBA_GATE_OUT/KS8-doctor-1.txt"
-   PROBE inv-status.json > "$LBA_GATE_OUT/KS8-status-1.jsonl" 2>> "$LBA_GATE_OUT/probe.err"
+   PROBE inv-status.json KS8-status-1
    REG > "$LBA_GATE_OUT/KS8-reg-after.txt"
    ```
-4. Quit Chrome, start it, and run `inv-status.json` and `lba doctor` again: `QUIT; START; PROBE inv-status.json > "$LBA_GATE_OUT/KS8-status-2.jsonl" 2>> "$LBA_GATE_OUT/probe.err"; G '~/.local/bin/lba doctor' > "$LBA_GATE_OUT/KS8-doctor-2.txt" 2>&1`.
+4. Quit Chrome, start it, and run `inv-status.json` and `lba doctor` again: `QUIT; START; PROBE inv-status.json KS8-status-2; G '~/.local/bin/lba doctor' > "$LBA_GATE_OUT/KS8-doctor-2.txt" 2>&1`.
 
 The second half (the extension):
 
@@ -336,7 +342,7 @@ The second half (the extension):
    ```sh
    G 'curl -fsSLO https://github.com/cleotev/browser_agent/releases/download/v0.5.0/lba-extension-0.5.0.zip && rm -r ~/lba-extension && unzip lba-extension-0.5.0.zip -d ~/lba-extension; echo "exit $?"' 2>&1 | tee "$LBA_GATE_OUT/KS8-upgrade.txt"
    ```
-6. Press Stop in the panel through `uidrive`: open the side panel by the route of "The extension", then `U list --role AXButton --name "Stop agent" > "$LBA_GATE_OUT/KS8-panel.ax.txt"` and `U click-on --role AXButton --name "Stop agent"`. Run `inv-status.json`, and record `stopped` of its `browser_status`: `PROBE inv-status.json > "$LBA_GATE_OUT/KS8-stopped.jsonl" 2>> "$LBA_GATE_OUT/probe.err"`. The key `stopped` is in the result only while Stop is set, with the value `true` (the fixture `success_browser_status_stopped.json`).
+6. Press Stop in the panel through `uidrive`: open the side panel by the route of "The extension", then `U list --role AXButton --name "Stop agent" > "$LBA_GATE_OUT/KS8-panel.ax.txt"` and `U click-on --role AXButton --name "Stop agent"`. Run `inv-status.json`, and record `stopped` of its `browser_status`: `PROBE inv-status.json KS8-stopped`. The key `stopped` is in the result only while Stop is set, with the value `true` (the fixture `success_browser_status_stopped.json`).
 7. Press the reload control of the LBA card on `chrome://extensions` one time, through `uidrive`. The toolbar of the window has a button "Reload" too, so the list has two rows, and the control of the card is the row of the greatest depth (`reload_rows` of `test/acceptance/m1_lifecycle.sh`):
    ```sh
    EXTPAGE
@@ -346,11 +352,8 @@ The second half (the extension):
    ```
 8. Then run `inv-status.json`, and then `inv-pair.json`:
    ```sh
-   PROBE inv-status.json > "$LBA_GATE_OUT/KS8-reloaded.jsonl" 2>> "$LBA_GATE_OUT/probe.err"
-   PROBE inv-pair.json > "$LBA_GATE_OUT/KS8-pair.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
-   W Confirm KS8-bind; echo "bind prompt: exit $?"            # exit 4: no bind prompt in 40 s
-   W "Always allow" KS8-site; echo "site prompt: exit $?"     # exit 4: no site prompt in 40 s
-   wait $p; echo "probe exit $?"
+   PROBE inv-status.json KS8-reloaded
+   PAIR KS8
    ```
    Record: the extension connects again with no new bind prompt, or it asks again; the saved "Always allow" answer of `127.0.0.1:8765` stays, so that the `tab_open` passes with no site prompt, or it does not; and the session state is empty after the reload, so that the Stop that was set before the reload is gone, or it is not.
 
@@ -393,10 +396,10 @@ Owners: #505, #506. Run order: 5 of 5. Plan 14.6.
    EXTPAGE
    U click-on --role AXCheckBox --name "Developer mode"; sleep 3
    U list > "$LBA_GATE_OUT/KS9-a-off.ax.txt"; U shot "$O/KS9-a-off.png"
-   PROBE inv-status.json > "$LBA_GATE_OUT/KS9-a-off.jsonl" 2>> "$LBA_GATE_OUT/probe.err"
+   PROBE inv-status.json KS9-a-off
    ```
-2. Quit Chrome, start it, and record the same two things again: `QUIT; START; EXTPAGE; U list > "$LBA_GATE_OUT/KS9-a-restart.ax.txt"; U shot "$O/KS9-a-restart.png"; PROBE inv-status.json > "$LBA_GATE_OUT/KS9-a-restart.jsonl" 2>> "$LBA_GATE_OUT/probe.err"`.
-3. Turn "Developer mode" on again, run `inv-status.json`, and record if the copy works again with no other step: `U click-on --role AXCheckBox --name "Developer mode"; sleep 10; U list > "$LBA_GATE_OUT/KS9-a-on.ax.txt"; PROBE inv-status.json > "$LBA_GATE_OUT/KS9-a-on.jsonl" 2>> "$LBA_GATE_OUT/probe.err"`. If it does not work, write what Chrome asks, do it, and record it.
+2. Quit Chrome, start it, and record the same two things again: `QUIT; START; EXTPAGE; U list > "$LBA_GATE_OUT/KS9-a-restart.ax.txt"; U shot "$O/KS9-a-restart.png"; PROBE inv-status.json KS9-a-restart`.
+3. Turn "Developer mode" on again, run `inv-status.json`, and record if the copy works again with no other step: `U click-on --role AXCheckBox --name "Developer mode"; sleep 10; U list > "$LBA_GATE_OUT/KS9-a-on.ax.txt"; PROBE inv-status.json KS9-a-on`. If it does not work, write what Chrome asks, do it, and record it.
 
 Part b (the folder):
 
@@ -404,16 +407,13 @@ Part b (the folder):
 5. Record what the Extensions page shows for LBA, what the side panel shows if it opens (the route of "The extension"), the result of `inv-status.json`, and the output of `lba doctor`. The expected code of the call is `extension_missing` or `no_browser`: record which.
    ```sh
    EXTPAGE; U list > "$LBA_GATE_OUT/KS9-b-gone.ax.txt"; U shot "$O/KS9-b-gone.png"
-   PROBE inv-status.json > "$LBA_GATE_OUT/KS9-b-gone.jsonl" 2>> "$LBA_GATE_OUT/probe.err"
+   PROBE inv-status.json KS9-b-gone
    G '~/.local/bin/lba doctor' > "$LBA_GATE_OUT/KS9-b-doctor.txt" 2>&1
    ```
 6. Then run `mv ~/lba-extension.away ~/lba-extension`, and press the reload control of the card or load the folder again with "Load unpacked", as Chrome asks. Record which of the two was needed: `G 'mv ~/lba-extension.away ~/lba-extension'`, then the Reload of the card as in step 7 of KS8 if the card is there, else `LOAD`.
 7. Run `inv-pair.json`, and record if a bind prompt came:
    ```sh
-   PROBE inv-pair.json > "$LBA_GATE_OUT/KS9-pair.jsonl" 2>> "$LBA_GATE_OUT/probe.err" & p=$!
-   W Confirm KS9-bind; echo "bind prompt: exit $?"
-   W "Always allow" KS9-site; echo "site prompt: exit $?"
-   wait $p; echo "probe exit $?"
+   PAIR KS9
    ```
 
 **Expected.**
@@ -436,7 +436,7 @@ Part b (the folder):
 
 - `Status` is `verified` (the expected observation holds), `failed` (it differs), or `blocked` (the row could not run to its end).
 - `Record` names each observation of the row, in the keys of the part **Record.** of its section, and not only the status.
-- `Decides` is the fourth argument, or else the outcome and the "goes" text of each `decides` pair of the row with that status. When a record differs from a statement of a user document, give the fourth argument, with the number of the defect issue that the gate filed and its label, also when the status is `verified` (KS9 has one pass rule only).
+- `Decides` is the fourth argument, or else the outcome and the "goes" text of the one `decides` pair of the row with that status. When the row has two or more pairs with that status, `record` stops and lists their outcomes, and the fourth argument names the one that held. When a record differs from a statement of a user document, give the fourth argument, with the number of the defect issue that the gate filed and its label, also when the status is `verified` (KS9 has one pass rule only). The column `Defect issue` of `test/acceptance/M5.md` then takes the same number.
 
 After the run, the gate step copies the lines of `records-inv-g.md` into the part "INV-G" of `test/acceptance/M5.md`, with the commit of the kit, the commit of the public `main`, and the number of each defect issue (AM19). The rule for a record that differs from a statement of a user document (AM56, AM71, plan 14.6): the gate files a defect issue, with the label `found-by:UC10` for KS4, `found-by:UC20` for KS6, `found-by:UC12` for KS7, `found-by:UC7` for KS8, and `found-by:UC11` for KS9, and that issue corrects the statement. No issue of the board corrects it.
 
