@@ -104,13 +104,19 @@ WORK=$(mktemp -d "$BASE/lba-k5.XXXXXX") || die "no new folder"
 
 # === The windows of macOS ===
 
-# agents prints the pids that can own a dialog of macOS: the front pid, and the agents
-# that show the dialogs of Gatekeeper and of the system.
-agents() {
-  "$BIN/uidrive" front 2> /dev/null
+# system_agents prints the pids of the agents that show the dialogs of Gatekeeper and of
+# the system. Only a window of one of them gets a press in step 5.
+system_agents() {
   /usr/bin/pgrep -x CoreServicesUIAgent
   /usr/bin/pgrep -x UserNotificationCenter
   /usr/bin/pgrep -x SecurityAgent
+}
+
+# agents prints the pids whose new windows the row records: the front pid, and the
+# system agents. The front pid can be any app of the person, so it is a record only.
+agents() {
+  "$BIN/uidrive" front 2> /dev/null
+  system_agents
 }
 
 # snap writes "<pid> <window id>" for each window on the screen of each agent.
@@ -135,7 +141,10 @@ dialogs() {
     "$BIN/uidrive" shot "$pid" "$OUT/$tag-$pid-$id.png" "$id" > /dev/null 2>&1 || true
     text=$(grep -E 'role=AX(StaticText|Button|TextArea) ' "$OUT/$tag-$pid.ax" | sed 's/ frame=.*//; s/^\[[0-9]*\] //; s/ depth=[0-9]*//' | cut -c1-300 | tr '\n' '/' | sed 's|/$||; s|/| / |g')
     found="$found window $id of $(/bin/ps -o comm= -p "$pid" | sed 's|.*/||') (pid $pid): ${text:-no text read}, image $tag-$pid-$id.png."
-    case " $DIALOGS " in *" $pid "*) ;; *) DIALOGS="$DIALOGS $pid" ;; esac
+    # No press goes to an app that only was in front.
+    if system_agents | grep -qx -- "$pid"; then
+      case " $DIALOGS " in *" $pid "*) ;; *) DIALOGS="$DIALOGS $pid" ;; esac
+    fi
   done < "$after"
   printf '%s' "${found:-no new window}"
 }
@@ -194,7 +203,8 @@ rm -rf -- "$EXT"
 rsync -a --exclude=/node_modules "$ROOT/extension/" "$EXT/" || die "no copy of the extension"
 line="const TAP = \"http://127.0.0.1:$PORT/gate-tap/\";"
 sed "s|^const TAP = \".*|$line|" "$ROOT/test/gate/tap/gate_tap.js" > "$EXT/dist/gate_tap.js" || die "no tap"
-{ printf 'import "./gate_tap.js";\n' && cat -- "$EXT/dist/worker.js"; } > "$EXT/dist/worker.js.tap" && mv -f -- "$EXT/dist/worker.js.tap" "$EXT/dist/worker.js"
+{ printf 'import "./gate_tap.js";\n' && cat -- "$EXT/dist/worker.js"; } > "$EXT/dist/worker.js.tap" && mv -f -- "$EXT/dist/worker.js.tap" "$EXT/dist/worker.js" ||
+  die "no worker with the tap in the copy"
 /usr/bin/jq --arg host "http://127.0.0.1:$PORT/*" '.host_permissions = ((.host_permissions // []) + [$host])' "$EXT/manifest.json" > "$EXT/manifest.json.tap" &&
   mv -f -- "$EXT/manifest.json.tap" "$EXT/manifest.json" || die "the manifest of the copy is not JSON"
 "$BIN/scratch" setup --ext "$EXT" > "$OUT/setup.out" 2> "$OUT/setup.err" || die "scratch setup failed, see setup.err"
@@ -235,7 +245,7 @@ for pid in $DIALOGS; do
     fi
   done
 done
-emit closed "${closed:-no dialog had a button Done, Cancel, or OK to press}"
+emit closed "${closed:-no dialog of a system agent had a button Done, Cancel, or OK to press}"
 rm -f -- "$COPY"
 rc=0
 "$BIN/scratch" stop --pass > "$OUT/stop.out" 2>&1 || rc=$?

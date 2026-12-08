@@ -136,12 +136,19 @@ grants() {
     "select count(*) from access where service = '$FDA' and auth_value = 2 and client like '%' || '$1' || '%'" 2> /dev/null || printf 'an unknown count of'
 }
 
-# prompt_agents prints the pids that can own a prompt of macOS.
-prompt_agents() {
-  ui front 2> /dev/null
+# system_agents prints the pids of the agents that show the prompts of macOS. Only a
+# window of one of them gets a press.
+system_agents() {
   /usr/bin/pgrep -x UserNotificationCenter
   /usr/bin/pgrep -x CoreServicesUIAgent
   /usr/bin/pgrep -x SecurityAgent
+}
+
+# prompt_agents prints the pids whose new windows the row records: the front pid, and
+# the system agents. The front pid can be any app of the person, so it is a record only.
+prompt_agents() {
+  ui front 2> /dev/null
+  system_agents
 }
 
 snap() {
@@ -164,7 +171,9 @@ prompts() {
     text=$(grep -E 'role=AX(StaticText|Button) ' "$OUT/$tag-$pid.ax" | sed 's/ frame=.*//; s/^\[[0-9]*\] //; s/ depth=[0-9]*//' | cut -c1-300 | tr '\n' '/' | sed 's|/$||; s|/| / |g')
     found="$found window $id of $(/bin/ps -o comm= -p "$pid" | sed 's|.*/||'): ${text:-no text read}, image $tag-$pid-$id.png."
     # "Don't Allow" gives no grant. The name starts with Don, whatever the apostrophe.
-    ui press "$pid" --role AXButton --name Don > /dev/null 2>&1 && found="$found Pressed the button that starts with Don."
+    if system_agents | grep -qx -- "$pid"; then
+      ui press "$pid" --role AXButton --name Don > /dev/null 2>&1 && found="$found Pressed the button that starts with Don."
+    fi
   done < "$OUT/$tag-windows.txt"
   printf '%s' "${found:-no prompt}"
 }
@@ -270,9 +279,10 @@ ui shot "$spid" "$OUT/settings-after.png" > /dev/null 2>&1 || true
 # macOS can ask to end Terminal now. "Later" keeps the window for the next read.
 ui press "$spid" --role AXButton --name Later > "$OUT/settings-later.txt" 2>&1 || true
 emit grant "Full Disk Access rows after the clicks: $(tcc_rows "/Library/Application Support/com.apple.TCC/TCC.db") / the question of macOS after the switch: $(grep -c -i 'reopen' "$OUT/settings-after.ax" 2> /dev/null || printf 0) lines with Reopen"
-case $(tcc_rows "/Library/Application Support/com.apple.TCC/TCC.db") in
-  *com.apple.Terminal*auth_value\ 2*) ;;
-  *) bad "part 4: the clicks gave Terminal no Full Disk Access row with a grant" ;;
+# The count is of the rows of Terminal alone. A pattern on the text of all rows would
+# also take the grant of a client that comes after Terminal in the list.
+case $(grants com.apple.Terminal) in
+  '' | 0 | *[!0-9]*) bad "part 4: the clicks gave Terminal no Full Disk Access row with a grant" ;;
 esac
 
 in_terminal terminal_grant_same

@@ -21,7 +21,7 @@ A real run needs `M1_BIN` with `scratch`, `uidrive`, `lba` with the tag `lbatest
 | `M1_BIN` | The folder of the gate tools, as in `test/acceptance/m1_chrome.sh`. |
 | `INV5_ONLY` | The ids of the rows to run, split by spaces. Each other row gets a failed row that says it did not run. Empty runs all. |
 | `INV5_GUEST` | The name of the tart guest of K5 and K14, by default `tahoe-base`. Only a run on a computer that is no guest reads it. |
-| `INV5_GUEST_REPO` | The path of the repository inside that guest, by default `/Volumes/My Shared Files/cleo/browser_agent`. |
+| `INV5_GUEST_REPO` | The path of the repository inside that guest, by default `/Volumes/My Shared Files/cleo/browser_agent`. K5 through `tart exec` reads it. The clone of K14 does not: `run.sh` gives the clone the folder above this repository as the share `cleo`, so the path there is `/Volumes/My Shared Files/cleo/<the name of the repository folder>`. |
 | `INV5_K14_CLONE` | `1` says that this computer is a clone of the guest image that goes after the run, so K14 runs each of its parts in place. |
 
 ## The files
@@ -153,7 +153,7 @@ Questions 2 and 3, HB-G2, HB-G3 (research). Decisions D2, AM3, AM34. Owners #489
 2. `./lba` with no argument. The usage text and exit 2 show that it ran.
 3. A copy gets `xattr -w com.apple.quarantine "0081;<hex time>;curl;"`. The copy runs from the shell with a limit of 20 seconds (the limit gives exit 142). Each new window of the front pid and of the dialog agents of macOS is a record: its texts, its buttons, and one image.
 4. In a scratch home, a registration file whose `path` is the copy, a scratch Chrome with a tap copy, and the text of `host_error`. Each new window again.
-5. A dialog of macOS gets a press on Done, Cancel, or OK, and no other button: none that opens or allows the program. Then the copy goes, and `scratch stop --pass` stops the Chrome.
+5. A dialog of a system agent of macOS (`CoreServicesUIAgent`, `UserNotificationCenter`, `SecurityAgent`) gets a press on Done, Cancel, or OK, and no other button: none that opens or allows the program. A new window of the app in front is a record only, and it gets no press. Then the copy goes, and `scratch stop --pass` stops the Chrome.
 
 **Pass.** Steps 1 and 2: no attribute, and the program runs, on macOS 26. Steps 3 and 4 are a record with no pass rule.
 
@@ -185,7 +185,7 @@ A wrapper `lba-sb` (`exec /usr/bin/sandbox-exec -f <profile> <bin>/lba "$@"`), a
 
 **Fallback (AM16).** If no profile lets a session run, or the profile does not end the control, #493 adds no row field `sandbox` and no row. The two source tests then prove UC12 alone, the limit is recorded in spec 17.6 and in the privacy statement (#507), and CC7 and row KS7 of INV-G have no harness. The defect tells #493, and the person rules on CC7.
 
-Record: `K6` | D17, CC7, AM16 | profile=<the text of the profile that the row ran>; session=<the reply of each call of the session under the profile>; pids=<the daemon and the host: the same pid and alive after the last call, or not, and the command of each>; control=<the exit code of nc under the profile and with no profile>; sandbox_log=<the count of the lines of log show that name nc>
+Record: `K6` | D17, CC7, AM16 | profile=<the text of the profile that the row ran>; session=<the reply of each call of the session under the profile>; pids=<the pid of the daemon and of the host before the first call and after the last, whether each is alive, and the command of each>; control=<the exit code of nc under the profile and with no profile>; sandbox_log=<the count of the lines of log show that name nc>
 
 ## `K7`: connect-src none in the manifest
 
@@ -239,7 +239,7 @@ Question 65, TMS-8, TMS-9, TMS-G7 (research). Decisions D19, AM6. Owners #494, #
 - Part a, through `lba` in host mode: a live `lba mcp` with a secrets file of one test value (`## example.com`, `Password`), and no Chrome. The fake extension starts the host itself, with an origin that is not the allowed origin: `fakeext --script <file> --record <file> -- <bin>/lba chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/`. Its script gives the `browser_id` of `pairing.json`, and it answers the calls from the fixtures (the script names the fixture of `secret_site`, whose site is `example.com`). Through `probe`: `browser_status`, `tab_open`, and `act` with `type_secret`. From the record file of the fake peer: the keys of the daemon hello, each request, and whether a request held the test value.
 - Part c, with no daemon: the registration file names `k9_host.sh`, which sends one host hello, one daemon hello, and one `tab_open` request for a loopback page, and writes each frame that it reads. The scratch Chrome starts. The record has each frame, whether the site prompt showed (an AX read), and the count of the requests of the page in the server log.
 
-**Pass.** `verified` means that each path is open as the research read it. The record states for each part what the peer reached and which protection of the extension still held.
+**Pass.** `verified` means that each path is open as the research read it. A part that is not open is a failed check of the row: part b when the daemon sends no line back, part a when `browser_status` returns no browser or no request holds the test value, and part c when the fake host reads no frame. The record states for each part what the peer reached and which protection of the extension still held.
 
 **Fallback.** None. A part that the run shows closed is a record that says so. Part a gives #494 its before state: after #494, `lba` refuses that origin, and parts b and c stay as they are. Each open path is a limit for the threat model (#509). A path that a small change closes becomes a new issue (AM6).
 
@@ -287,7 +287,7 @@ Plan AM14. Decision S9. Owner #487.
 
 **Steps.** A scratch home with the unpacked extension in `Default` and `Profile 1`, after one start and one stop of the scratch Chrome. For each profile: the names in `Extensions/`, which of `Secure Preferences` and `Preferences` has `extensions.settings.<ID>` (with `jq`), the keys of that entry, its `path`, `location`, and `state`, and the `version` of `<path>/manifest.json`. Then the row removes the extension from `Profile 1` on `chrome://extensions` through `uidrive` (the address in a new window, the button Remove of the page, and the button Remove of the question of Chrome), stops Chrome, and records the same again. For the Chrome version: `file` and the first 8 bytes of `Info.plist`, `plutil -extract CFBundleShortVersionString raw`, and the version that the gate reads from the application (`PlistBuddy` in `m1_prereqs`). The row reads only the scratch home and the application folder. It never reads the real profile.
 
-**Pass.** The unpacked extension shows in one of the two preference files of each profile, with a `path` whose manifest has the version. After the removal, `Profile 1` has no such entry, or the entry has a state that the record names. `Info.plist` is XML, and its value equals the version of the gate. The form of a store install is a record only: the row writes each name of `Extensions/` that a scratch profile has.
+**Pass.** The unpacked extension shows in one of the two preference files of each profile, with a `path` whose manifest has the version. After the removal, `Profile 1` has no such entry, or the entry has a state that the record names: an entry that still has a `path` and no `state` is a failed check, because a removal that did not happen leaves the same. `Info.plist` is XML, and its value equals the version of the gate. The form of a store install is a record only: the row writes each name of `Extensions/` that a scratch profile has.
 
 **Fallback.** `lba doctor` follows the record: #487 reads the file and the key that the row found, and it prints the version text `unknown` where the record has none. If `Info.plist` is not XML, row 3 of `lba doctor` prints a `note` with no version. The defect tells #487.
 

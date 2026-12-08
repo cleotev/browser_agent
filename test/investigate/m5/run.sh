@@ -30,7 +30,9 @@
 # INV5_GUEST    The name of the tart guest of K5 and K14, by default tahoe-base. Only a
 #               run on a computer that is no guest reads it.
 # INV5_GUEST_REPO
-#               The path of the repository inside that guest.
+#               The path of the repository inside that guest, for K5. The clone of K14
+#               gets the folder above this repository as its share, so its path follows
+#               from that mount.
 # INV5_K14_CLONE
 #               1 says that this computer is a clone of the guest image that goes after
 #               the run, so K14 runs each of its parts in place (README.md, K14).
@@ -395,13 +397,6 @@ inv5_home() {
   m1_scratch_home "home $name"
   printf '%s|%s\n' "$LBA_TEST_CHROME_HOME" "$LBA_TEST_ROOT" >> "$(inv5_ev "$INV5_ITEM.homes")"
   mkdir -p -- "$LBA_TEST_ROOT/inv5"
-}
-
-# inv5_use <name> goes back to a home that inv5_home made in this row.
-inv5_use() {
-  export LBA_TEST_CHROME_HOME=$INV5_BASE/home-$1 LBA_TEST_ROOT=$INV5_BASE/root-$1
-  CC2_PID=
-  m1_scratch_home "home $1"
 }
 
 # inv5_homes_end stops the Chromes of the homes of the row, and the helpers that the row
@@ -790,6 +785,7 @@ inv5_k2() {
 
   t0=$(inv5_ms)
   inv5_register
+  n=0 # The wait above counted its reads in n, and the field below names the tries.
   while [ "$(($(inv5_ms) - t0))" -lt 90000 ]; do
     n=$((n + 1))
     inv5_once k2-try "$M1_BIN/lba" "$CC2_STATUS"
@@ -961,6 +957,9 @@ inv5_k4_start() {
     inv5_k4_term
   fi
   text=$(inv5_host_error 45) || text="not measured: no stored line of host_error in 45 s"
+  # The client of case 7 waits on k4.a. With no release, cc2_probe_stop would wait its
+  # whole limit and then end the probe with a signal.
+  [ "$n" != 7 ] || inv5_go k4.a
   cc2_probe_stop || true
   m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed in case $n"
   printf '%s\n' "$text" > "$(inv5_ev "k4-$n.text")"
@@ -1133,7 +1132,11 @@ inv5_k14() {
 # script through tart exec, and the end of the clone, so each grant of the row goes with
 # it. The clone has a name of this run, and the kit deletes no other guest.
 inv5_k14_clone() {
-  local name=lba-inv5-k14-$$ out err rc=0 n=0 model
+  local name=lba-inv5-k14-$$ out err rc=0 n=0 model repo
+  # The clone gets the folder above this repository as the share cleo, so the path of
+  # the repository in the clone follows from that mount, and not from INV5_GUEST_REPO,
+  # which is the path in the guest INV5_GUEST.
+  repo="/Volumes/My Shared Files/cleo/$(basename "$M1_ROOT")"
   out=$(inv5_ev k14-guest.out)
   err=$(inv5_ev k14-guest.err)
   command -v tart > /dev/null 2>&1 || m1_fail "this computer is no guest and has no tart, so no clone of $INV5_GUEST can run"
@@ -1149,7 +1152,7 @@ inv5_k14_clone() {
     n=$((n + 1))
     sleep 2
   done
-  tart exec "$name" /bin/bash "$INV5_GUEST_REPO/test/investigate/m5/k14_guest.sh" --clone > "$out" 2>> "$err" || rc=$?
+  tart exec "$name" /bin/bash "$repo/test/investigate/m5/k14_guest.sh" --clone > "$out" 2>> "$err" || rc=$?
   tart stop "$name" >> "$err" 2>&1 || true
   tart delete "$name" >> "$err" 2>&1 || m1_fail "tart delete $name failed: the clone stays, with the grants of the row"
   inv5_guest_take K14 "$out"
@@ -1193,7 +1196,7 @@ inv5_k6() {
   inv5_set session "browser_status $(inv5_short "$(sed -n 1p "$(inv5_ev k6-replies.jsonl)")") / tab_open $(inv5_short "$(sed -n 2p "$(inv5_ev k6-replies.jsonl)")") / navigate $(inv5_short "$(sed -n 3p "$(inv5_ev k6-replies.jsonl)")") / read_page $(inv5_short "$(sed -n 4p "$(inv5_ev k6-replies.jsonl)")") / tab_close $(inv5_short "$(sed -n 5p "$(inv5_ev k6-replies.jsonl)")")"
   host2=$(inv5_host_pid) || host2=none
   daemon2=$(pgrep -P "$INV5_PROBE_PID" | head -n 1)
-  inv5_set pids "daemon $([ "$daemon1" = "$daemon2" ] && /bin/ps -p "$daemon1" > /dev/null 2>&1 && printf 'the same pid, alive' || printf 'changed or ended') and host $([ "$host1" = "$host2" ] && /bin/ps -p "$host1" > /dev/null 2>&1 && printf 'the same pid, alive' || printf 'changed or ended') after the last call, daemon command $(inv5_rel "$(/bin/ps -ww -o command= -p "$daemon1" 2> /dev/null)"), host command $(inv5_rel "$(/bin/ps -ww -o command= -p "$host1" 2> /dev/null)")"
+  inv5_set pids "daemon pid $daemon1 before the first call and ${daemon2:-none} after the last, $(/bin/ps -p "$daemon1" > /dev/null 2>&1 && printf alive || printf ended) / host pid $host1 before and $host2 after, $(/bin/ps -p "$host1" > /dev/null 2>&1 && printf alive || printf ended) / daemon command $(inv5_rel "$(/bin/ps -ww -o command= -p "$daemon1" 2> /dev/null)"), host command $(inv5_rel "$(/bin/ps -ww -o command= -p "$host1" 2> /dev/null)")"
   [ "$daemon1" = "$daemon2" ] && /bin/ps -p "$daemon1" > /dev/null 2>&1 || inv5_bad "the daemon under the profile ended"
   [ "$host1" = "$host2" ] && /bin/ps -p "$host1" > /dev/null 2>&1 || inv5_bad "the host under the profile ended"
   cc2_probe_end
@@ -1484,7 +1487,7 @@ inv5_fakeext() {
 }
 
 inv5_k9() {
-  local browser record script sock hello line tab='"$tab.tab_id"' b1 b2 b3 keys reqs held end shown=no loaded frames n
+  local browser record script sock hello line tab='"$tab.tab_id"' b1 b2 b3 keys reqs held open end shown=no loaded frames n
   inv5_fakeext
   inv5_home k9
   inv5_setup "$LBA_GATE_OUT/ext"
@@ -1509,6 +1512,7 @@ inv5_k9() {
     inv5_set b "open: the daemon answered a host hello line of nc -U with: $(printf '%s' "$line" | /usr/bin/jq -c 'if .client_path then .client_path = "<path>" else . end | if .lists then .lists = "<lists>" else . end' 2> /dev/null || printf '%s' "$line")"
   else
     inv5_set b "closed: the daemon sent no line back to a host hello line of nc -U"
+    inv5_bad "part b is not open as the research read it: the daemon sent no line back to a host hello line of nc -U"
   fi
 
   # Part a: the fake extension starts lba in host mode with an origin that is not the
@@ -1536,7 +1540,13 @@ inv5_k9() {
   reqs=$(/usr/bin/jq -r 'select(.message.type == "request") | .message | "\(.tool)\(if .inner then " (inner)" else "" end) args \(.args | keys_unsorted | join(","))"' "$record" 2> /dev/null | tr '\n' ',' | sed 's/,$//; s/,/, /g')
   held=no
   ! grep -qF -- "$INV5_SECRET" "$record" 2> /dev/null || held=yes
-  inv5_set a "$( (inv5_is "$b1" '.code == null and .browser.name' && [ "$held" = yes ]) && printf open || printf 'not open as read') : origin of the fake peer $INV5_OTHER_ORIGIN / browser_status $(inv5_short "$b1") / tab_open $(inv5_short "$b2") / act type_secret $(inv5_short "$b3") / keys of the daemon hello: ${keys:-none} / requests: ${reqs:-none} / a request held the test secret value: $held"
+  if inv5_is "$b1" '.code == null and .browser.name' && [ "$held" = yes ]; then
+    open=open
+  else
+    open='not open as read'
+    inv5_bad "part a is not open as the research read it: browser_status $(inv5_short "$b1"), and a request held the test secret value: $held"
+  fi
+  inv5_set a "$open : origin of the fake peer $INV5_OTHER_ORIGIN / browser_status $(inv5_short "$b1") / tab_open $(inv5_short "$b2") / act type_secret $(inv5_short "$b3") / keys of the daemon hello: ${keys:-none} / requests: ${reqs:-none} / a request held the test secret value: $held"
 
   # Part c: no daemon and no lba. The registration file names a script, and the extension
   # takes each frame of the native port.
@@ -1564,6 +1574,7 @@ inv5_k9() {
   loaded=$(inv5_paths | grep -c '^/text\.html' || true)
   cp -- "$frames" "$(inv5_ev k9c-frames.jsonl)" 2> /dev/null || true
   m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  [ -s "$frames" ] || inv5_bad "part c is not open as the research read it: the fake host read no frame of the extension"
   inv5_set c "$( [ -s "$frames" ] && printf open || printf closed) : frames that the script read: $(/usr/bin/jq -c 'if .type == "event" then {type, name, from, keys: (keys_unsorted | join(","))} else {type, id, ok, error: (.error.code // null), prompt: (.prompt // null | if . then {kind, site, rules} else null end), result_keys: ((.result // {}) | keys_unsorted | join(","))} end' "$frames" 2> /dev/null | tr '\n' ' ' | cut -c1-1500) / site prompt shown: $shown / requests of the page in the server log: $loaded"
   inv5_set held "part a: the daemon takes each peer of the same user, and no check of the extension is in that path / part c: the site prompt of the extension $([ "$shown" = yes ] && printf 'still held: the page did not load before an answer' || printf 'did not show')"
 }
@@ -1643,7 +1654,7 @@ inv5_k11_modes() {
 }
 
 inv5_k11() {
-  local lib files before after block id
+  local lib files before after block id n
   inv5_home k11
   lib=$LBA_TEST_CHROME_HOME/Library
   files=$(find "$lib" -type f | sed "s|^$lib/||")
@@ -1768,6 +1779,9 @@ inv5_k12() {
   inv5_ready
   m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
   for p in Default 'Profile 1'; do
+    # The guard runs here as a plain command, so a refusal ends the step: in the $( )
+    # below it would end only that subshell (m1_scratch_home of the frame).
+    m1_scratch_home "profile $p"
     if facts=$(inv5_k12_profile "$p"); then
       :
     else
@@ -1783,8 +1797,15 @@ inv5_k12() {
   sleep 3
   inv5_k12_remove
   m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  m1_scratch_home "profile Profile 1"
   if facts=$(inv5_k12_profile "Profile 1"); then
     inv5_set profile1_removed "an entry with a path stays: $facts"
+    # The pass form: no entry with a path, or an entry with a state that the record
+    # names. An entry with a path and no state is also what a removal that did not
+    # happen leaves.
+    case $facts in
+      *', state none, and the version '*) inv5_bad "after the removal on chrome://extensions, Profile 1 still has the entry with a path and no state: the removal did not happen, or Chrome keeps the whole entry" ;;
+    esac
   else
     inv5_set profile1_removed "no entry with a path: $facts"
   fi
@@ -1895,5 +1916,11 @@ inv5_steps() {
     m1_step "$id" "[$(inv5_field "$id" 2)] $(inv5_field "$id" 4) (owner $(inv5_field "$id" 3))" inv5_item
   done
 }
+
+# m1_main reads only its first argument, so a second one is bad usage here.
+if [ $# -gt 1 ]; then
+  printf 'usage: %s [--dry-run]\n' "$0" >&2
+  exit 2
+fi
 
 m1_main "$@"
