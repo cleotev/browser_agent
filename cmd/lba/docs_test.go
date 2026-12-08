@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -19,9 +20,12 @@ var (
 	codeSpan = regexp.MustCompile("`([^`\n]+)`")
 	// A line reference after a path: ":12", ":12-30", or ":12, :40".
 	lineRef    = regexp.MustCompile(`:[0-9][0-9,: -]*$`)
+	lineOnly   = regexp.MustCompile(`^:[0-9][0-9,: -]*$`)
+	lineNumber = regexp.MustCompile(`[0-9]+`)
 	fileSuffix = regexp.MustCompile(`\.[A-Za-z0-9]+$`)
-	// A file of the repository root is cited by its name alone, as README.md.
-	rootDoc  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*\.md$`)
+	// A file of the repository root is cited by its name alone, as README.md or
+	// SPEC_SUMMARY.html.
+	rootDoc  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*\.[A-Za-z]+$`)
 	testName = regexp.MustCompile(`^Test[A-Z][A-Za-z0-9_]*$`)
 	testFunc = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]+)\(`)
 	// A gate row: `<rows file>.json`, the row `<ID>`, or the rows `<ID>`, `<ID>`, and `<ID>`.
@@ -31,18 +35,31 @@ var (
 // repoPath returns the path of a code span that names a file of the repository: a path
 // from the repository root with a file suffix, with or without a line reference. A path
 // below the home folder, a placeholder, a URL, and a bare file name of the computer (as
-// audit.jsonl) are no repository path.
-func repoPath(span string, topDirs map[string]bool) (string, bool) {
+// audit.jsonl) are no repository path. A path with a folder is always a repository
+// path, so a misspelled first folder fails as a missing file and is not passed unread.
+func repoPath(span string) (string, bool) {
 	p := strings.TrimSpace(lineRef.ReplaceAllString(span, ""))
 	if p == "" || strings.ContainsAny(p, " \t<>*?{}()[]|=$~\"'") || strings.Contains(p, "://") ||
 		strings.HasPrefix(p, "/") || strings.HasPrefix(p, ".") || !fileSuffix.MatchString(p) {
 		return "", false
 	}
-	first, _, nested := strings.Cut(p, "/")
-	if !nested {
+	if !strings.Contains(p, "/") {
 		return p, rootDoc.MatchString(p)
 	}
-	return p, topDirs[first]
+	return p, true
+}
+
+// lineCount returns the count of lines of the repository file p, or -1 if it cannot be read.
+func lineCount(p string) int {
+	body, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(p)))
+	if err != nil {
+		return -1
+	}
+	n := strings.Count(string(body), "\n")
+	if len(body) > 0 && body[len(body)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 // citeProblems returns one line for each citation of doc that names nothing: a file
@@ -51,16 +68,6 @@ func repoPath(span string, topDirs map[string]bool) (string, bool) {
 // not have. It also returns the counts of the cited paths, tests, and rows.
 func citeProblems(t *testing.T, doc string) (problems []string, paths, tests, rows int) {
 	t.Helper()
-	entries, err := os.ReadDir(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	topDirs := map[string]bool{}
-	for _, e := range entries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			topDirs[e.Name()] = true
-		}
-	}
 	var private []string
 	for line := range strings.Lines(readRepoFile(t, "release/private.txt")) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
@@ -84,6 +91,31 @@ func citeProblems(t *testing.T, doc string) (problems []string, paths, tests, ro
 		}
 	}
 
+	// Each line number of a citation is a line of its file: `path:12-30`, and a span
+	// `:40` right after a span of that path.
+	last := ""
+	for _, m := range codeSpan.FindAllStringSubmatch(doc, -1) {
+		span := m[1]
+		ref := ""
+		if lineOnly.MatchString(span) {
+			ref = span
+		} else if p, ok := repoPath(span); ok {
+			last = p
+			ref = lineRef.FindString(span)
+		} else {
+			last = ""
+		}
+		if ref == "" || last == "" {
+			continue
+		}
+		lines := lineCount(last)
+		for _, s := range lineNumber.FindAllString(ref, -1) {
+			if n, err := strconv.Atoi(s); lines >= 0 && (err != nil || n == 0 || n > lines) {
+				problems = append(problems, last+" has no line "+s+": it has "+strconv.Itoa(lines)+" lines")
+			}
+		}
+	}
+
 	seen := map[string]bool{}
 	for _, m := range codeSpan.FindAllStringSubmatch(doc, -1) {
 		span := m[1]
@@ -98,7 +130,7 @@ func citeProblems(t *testing.T, doc string) (problems []string, paths, tests, ro
 			}
 			continue
 		}
-		p, ok := repoPath(span, topDirs)
+		p, ok := repoPath(span)
 		if !ok {
 			continue
 		}
@@ -153,9 +185,11 @@ func TestSecurityCitesRealTestsAndRows(t *testing.T) {
 
 	t.Run("a false citation fails", func(t *testing.T) {
 		doc := "`cmd/lba/no_such_file.go:12`, `TestNoSuchTestOfLBA`, `test/acceptance/m5/rows/a15.json`, the row `A15-no-such-row`, " +
-			"and `docs/M5_PROJECT_PLAN.md`."
+			"`docs/M5_PROJECT_PLAN.md`, `SPEC_SUMMARY.html`, `interal/daemon/loop.go`, `cmd/lba/main.go:12`, `:99999`, " +
+			"and `cmd/lba/docs_test.go:88888`."
 		problems, _, _, _ := citeProblems(t, doc)
-		for _, want := range []string{"no_such_file.go", "TestNoSuchTestOfLBA", "A15-no-such-row", "M5_PROJECT_PLAN"} {
+		for _, want := range []string{"no_such_file.go", "TestNoSuchTestOfLBA", "A15-no-such-row", "M5_PROJECT_PLAN",
+			"SPEC_SUMMARY", "interal/daemon", "main.go has no line 99999", "docs_test.go has no line 88888"} {
 			found := false
 			for _, p := range problems {
 				found = found || strings.Contains(p, want)
