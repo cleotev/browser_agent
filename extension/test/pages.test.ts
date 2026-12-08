@@ -41,6 +41,7 @@ const PAGE_IMPORTS = [
   "./prompt_fit.js",
   "./prompt_size.js",
   "./store.js",
+  "./proto.js", // #485: the V states compare with PROTOCOL_VERSION.
 ];
 const STORE_VALUES = [
   "PANEL_KEYS",

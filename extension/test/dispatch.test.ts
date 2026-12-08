@@ -7,6 +7,7 @@ import {
   CLIENT,
   clientGone,
   daemonHello,
+  EXTENSION_VERSION,
   FIRST_WINDOW,
   flush,
   innerStatus,
@@ -38,11 +39,18 @@ function unknownTab(tab: unknown) {
   };
 }
 
-function mismatch(daemon: number, side: string) {
+// The two fixes of the extension, word for word (spec 17.6, Error codes; AM68).
+const EXTENSION_OLDER_FIX =
+  "Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome.";
+const DAEMON_OLDER_FIX = "Ask the user to run the LBA install command again, then to start the MCP client again.";
+
+// The S5 refusal of a daemon at protocol `daemon` with the release `release` of its hello, ""
+// with none (E9). The extension is the first side (AM9).
+function mismatch(daemon: number, release: string) {
   return {
     code: "protocol_mismatch",
-    message: `daemon protocol ${daemon}, extension protocol ${PROTOCOL_VERSION}`,
-    fix: `Rebuild ${side}, then restart the client.`,
+    message: `version mismatch: the extension ${EXTENSION_VERSION} (protocol ${PROTOCOL_VERSION}), the daemon ${release || "unknown"} (protocol ${daemon})`,
+    fix: daemon > PROTOCOL_VERSION ? EXTENSION_OLDER_FIX : DAEMON_OLDER_FIX,
     source: "builtin",
   };
 }
@@ -271,22 +279,28 @@ test("request with a higher v returns protocol_mismatch with both versions", asy
   const { calls, env } = await bootRecording(t, "x");
   env.port.deliver(request("r", "x", {}, { v: OTHER }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  const { error } = responseTo(env.port, "r");
+  assert.deepEqual(error, mismatch(OTHER, ""));
+  // With no hello of the client the daemon has no release (E9), and the extension is older.
+  assert.ok(error.message.includes(`the daemon unknown (protocol ${OTHER})`), error.message);
+  assert.equal(error.fix, EXTENSION_OLDER_FIX);
   assert.equal(calls.length, 0);
 });
 
-test("request with a lower v names lba in the fix", async (t) => {
+test("request with a lower v names the install command in the fix", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(request("r", "x", {}, { v: PROTOCOL_VERSION - 1 }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(PROTOCOL_VERSION - 1, "lba"));
+  const { error } = responseTo(env.port, "r");
+  assert.deepEqual(error, mismatch(PROTOCOL_VERSION - 1, ""));
+  assert.equal(error.fix, DAEMON_OLDER_FIX);
 });
 
 test("a request with a non-number v counts as version 0", async (t) => {
   const env = await bootWorker(t);
   env.port.deliver(request("r", "x", {}, { v: "1" }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(0, "lba"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(0, ""));
 });
 
 test("hello with another protocol_version and matching v refuses requests", async (t) => {
@@ -294,7 +308,8 @@ test("hello with another protocol_version and matching v refuses requests", asyn
   env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(request("r", "x"));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  // The release of the fixture hello.
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "0.5.0"));
   assert.equal(calls.length, 0);
 
   env.port.deliver(request("other-client", "x", {}, { client: "777" }));
@@ -309,7 +324,7 @@ test("a hello of a later build with an unknown field and a changed field refuses
   env.port.deliver(daemonHello({ protocol_version: OTHER, lba_version: "0.6.0", future: true, lists: 7 }));
   env.port.deliver(request("r", "x"));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "0.6.0"));
   assert.equal(calls.length, 0);
   assert.deepEqual(errorsLogged(), []);
   assert.equal(env.mods.dispatch.daemonRelease(CLIENT), "0.6.0");
@@ -327,7 +342,7 @@ test("a request of another v with a string tab_id and a string inner gets protoc
   const { calls, env } = await bootRecording(t, "x");
   env.port.deliver(request("r", "x", { tab_id: "12" }, { v: OTHER, inner: "yes" }));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, ""));
   assert.equal(calls.length, 0);
 });
 
@@ -377,7 +392,7 @@ test("inner browser_status returns protocol_mismatch under a mismatch", async (t
   env.port.deliver(daemonHello({ protocol_version: OTHER }));
   env.port.deliver(innerStatus("r"));
   await flush();
-  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "0.5.0"));
 });
 
 test("a mismatch stays open and each call gets the error", async (t) => {
@@ -385,10 +400,23 @@ test("a mismatch stays open and each call gets the error", async (t) => {
   for (const id of ["a", "b", "c"]) {
     env.port.deliver(request(id, "x", {}, { v: OTHER }));
     await tick(env, 1_000);
-    assert.deepEqual(responseTo(env.port, id).error, mismatch(OTHER, "the extension"));
+    assert.deepEqual(responseTo(env.port, id).error, mismatch(OTHER, ""));
   }
   assert.equal(env.chrome.ports.length, 1);
   assert.equal(env.port.closed, false);
+});
+
+// AM9: the daemon test has the same literal for its side of the pair.
+test("mismatchError gives the S5 text of the pair, with the extension first, the same text as the daemon (AM9)", async (t) => {
+  const env = await bootWorker(t);
+  const manifest = env.chrome.runtime.getManifest();
+  env.chrome.runtime.getManifest = () => ({ ...manifest, version: "0.6.0" });
+  assert.deepEqual(env.mods.dispatch.mismatchError(5, "0.5.0", 6), {
+    code: "protocol_mismatch",
+    message: "version mismatch: the extension 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)",
+    fix: "Ask the user to run the LBA install command again, then to start the MCP client again.",
+    source: "builtin",
+  });
 });
 
 test("a request with no id is dropped", async (t) => {

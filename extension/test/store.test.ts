@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { labelOk, shownChange } from "../dist/store.js";
 import {
   bootWorker,
@@ -15,6 +16,9 @@ import {
 } from "./fake_chrome.ts";
 
 const FIELDS = { client_name: "codex", client_path: "/bin/codex" };
+// The versions of the fixture hello, which a record keeps (#485).
+const HELLO = readFixture("event_hello_daemon.json");
+const VERSIONS = { protocol_version: HELLO.protocol_version, lba_version: HELLO.lba_version };
 const GROUP = 7;
 const PLACE = { windowId: 1, groupId: GROUP };
 
@@ -82,6 +86,7 @@ test("a daemon hello stores the name, path, and label", async (t) => {
       label: "Work",
       profile_directory: "Profile 1",
       paired: true,
+      ...VERSIONS,
     },
   });
 });
@@ -99,7 +104,7 @@ test("a repeat hello updates them", async (t) => {
   );
   await flush();
   assert.deepEqual(env.chrome.storage.session.data.clients, {
-    [CLIENT]: { ...FIELDS, label: "Home", profile_directory: "Profile 2", paired: true },
+    [CLIENT]: { ...FIELDS, label: "Home", profile_directory: "Profile 2", paired: true, ...VERSIONS },
   });
 });
 
@@ -151,11 +156,40 @@ test("onClientUpdate gets previous and record", async (t) => {
   env.port.deliver(daemonHello({ client_name: "codex" }));
   await flush();
 
-  const first = { client_name: "claude-code", client_path: "/path/to/claude", label: null, profile_directory: null, paired: false };
+  const first = {
+    client_name: "claude-code",
+    client_path: "/path/to/claude",
+    label: null,
+    profile_directory: null,
+    paired: false,
+    ...VERSIONS,
+  };
   assert.deepEqual(updates, [
     { client: CLIENT, previous: null, record: first },
     { client: CLIENT, previous: first, record: { ...first, client_name: "codex" } },
   ]);
+});
+
+// The panel reads both to show V1 or V2 (spec 17.6, S5; #485). The frame is not checked, and
+// a value is not kept from the hello before, so a release that is gone shows "unknown" (E9).
+test("a daemon hello stores protocol_version and lba_version, a later hello replaces them, and a value that is absent or of another type leaves the key out", async (t) => {
+  const env = await bootWorker(t);
+  const stored = () => env.chrome.storage.session.data.clients[CLIENT];
+
+  env.port.deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0" }));
+  await flush();
+  assert.deepEqual([stored().protocol_version, stored().lba_version], [PROTOCOL_VERSION + 1, "0.6.0"]);
+
+  const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
+  env.port.deliver(old);
+  await flush();
+  assert.equal(stored().protocol_version, PROTOCOL_VERSION - 1);
+  assert.equal("lba_version" in stored(), false);
+
+  env.port.deliver(daemonHello({ protocol_version: "6", lba_version: 7 }));
+  await flush();
+  assert.equal("protocol_version" in stored(), false);
+  assert.equal("lba_version" in stored(), false);
 });
 
 test("lists is not stored", async (t) => {

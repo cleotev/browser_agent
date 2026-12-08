@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { FAULT_ANCHORS, FAULT_GUIDE_URL } from "../dist/program_view.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { RING_SIZE } from "../dist/ring.js";
-import { MATCH_MAX } from "../dist/view_parts.js";
+import { MATCH_MAX, TEXT_MAX } from "../dist/view_parts.js";
 import {
   ASK_CATEGORIES,
   B2,
@@ -15,6 +16,7 @@ import {
   clientGone,
   daemonHello,
   type Env,
+  EXTENSION_VERSION,
   fakeChrome,
   FIRST_WINDOW,
   flush,
@@ -1484,6 +1486,8 @@ test("FAULT_GUIDE_URL is the fixed address of the fault guide on main, and FAULT
     h1: "chrome-cannot-find-the-lba-program",
     h2: "the-lba-program-does-not-accept-this-extension",
     h3: "the-lba-program-stopped",
+    v1: "the-lba-program-is-older-than-this-extension",
+    v2: "this-extension-is-older-than-the-lba-program",
   });
 });
 
@@ -1491,4 +1495,135 @@ test("a text of Chrome over MATCH_MAX code points is cut in the note, with … a
   const message = "x".repeat(MATCH_MAX + 50);
   const { doc } = await panelWith(t, { host_error: { message, at: 1 } });
   assertProgram(doc, programTexts(H3_COPY, `${"x".repeat(MATCH_MAX)}…`), "the-lba-program-stopped");
+});
+
+// --- The block "LBA program", V1 and V2 (plan section 8, board V; #485)
+
+// The copy of a skew (plan 8.2 with AM68), and the anchor of each state in the fault guide.
+const V1_REASON = "The LBA program is older than this extension.";
+const V1_STEP = "Run the LBA install command again. Then start your MCP client again.";
+const V2_REASON = "This extension is older than the LBA program.";
+const V2_STEP =
+  "Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the Extensions page.";
+const V2_PATH = "chrome://extensions";
+const V2_HELP = 'The reload ends a Stop and each answer "for this session".';
+const V_ANCHORS = {
+  v1: "the-lba-program-is-older-than-this-extension",
+  v2: "this-extension-is-older-than-the-lba-program",
+};
+
+// The texts of the block in order: the title, the reason, the two rows, the step, then for V2
+// the address of the Extensions page, the link, and the note.
+function versionTexts(kind: "v1" | "v2", program: string) {
+  const rows = ["Extension", EXTENSION_VERSION, "Program", program];
+  if (kind === "v1") return ["LBA program", V1_REASON, ...rows, V1_STEP, "Open the fault guide"];
+  return ["LBA program", V2_REASON, ...rows, V2_STEP, V2_PATH, "Open the fault guide", V2_HELP];
+}
+
+// One live client whose last daemon hello had protocol_version, and lba_version when given.
+function skewed(protocol_version: number, lba_version?: string) {
+  const lba = lba_version === undefined ? {} : { lba_version };
+  return { [CLIENT]: { ...client("hermes", "/bin/hermes"), protocol_version, ...lba } };
+}
+
+// The shape of the block: section.block > h2, p.error, dl > two (div > dt, dd), p, the p.path
+// of V2, div.buttons > a, and the p.help of V2. There is no button: a try cannot end a skew.
+function assertVersion(doc: FakeDocument, kind: "v1" | "v2", program: string) {
+  const block = firstStatusBlock(doc);
+  assert.equal(block.tag, "section");
+  assert.equal(block.className, "block");
+  assert.deepEqual(
+    shape(block),
+    kind === "v1"
+      ? ["h2", "p.error", "dl", "p", "div.buttons"]
+      : ["h2", "p.error", "dl", "p", "p.path", "div.buttons", "p.help"],
+  );
+  const rows = block.nodes[2] as FakeElement;
+  assert.deepEqual(shape(rows), ["div", "div"]);
+  for (const row of rows.nodes as FakeElement[]) assert.deepEqual(shape(row), ["dt", "dd"]);
+  assert.deepEqual(textsOf(block), versionTexts(kind, program));
+  const buttons = classed(block, "div", "buttons") as FakeElement;
+  assert.deepEqual(shape(buttons), ["a"]);
+  assert.deepEqual(findAll(block, "button"), []);
+  const [link] = buttons.nodes as FakeElement[];
+  assert.equal(link.getAttribute("href"), `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#${V_ANCHORS[kind]}`);
+  assert.equal(link.getAttribute("target"), "_blank");
+  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+  assert.equal(textsOf(doc.body).includes("Try again"), false);
+}
+
+test("V1 a live client record with protocol_version one lower and lba_version 0.5.0 gives the first block of the status area, in order: LBA program, the reason, Extension, the manifest version, Program, 0.5.0, the step, and the link Open the fault guide, with no button", async (t) => {
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION - 1, "0.5.0") });
+  assertVersion(doc, "v1", "0.5.0");
+  assert.deepEqual(versionTexts("v1", "0.5.0"), [
+    "LBA program",
+    "The LBA program is older than this extension.",
+    "Extension",
+    EXTENSION_VERSION,
+    "Program",
+    "0.5.0",
+    "Run the LBA install command again. Then start your MCP client again.",
+    "Open the fault guide",
+  ]);
+  // The client block of the skewed client stays as it is.
+  assert.deepEqual(textsOf(clientBlocks(doc.body)[0]).slice(0, 2), ["Client", "hermes"]);
+});
+
+test("V2 a higher protocol_version gives the reason, the step, p.path chrome://extensions, the link, and the help line after it", async (t) => {
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION + 1, "0.6.0") });
+  assertVersion(doc, "v2", "0.6.0");
+});
+
+// Spec 17.6, S3: the worker stores the versions of a hello of a later build, also with a field
+// that this build does not know.
+test("S3: a daemon hello with protocol_version one higher, lba_version 0.6.0, and a field this build does not know gives V2 with 0.6.0 in the row Program", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0", future: true }));
+  await flush();
+  assertVersion(await openPanel(env), "v2", "0.6.0");
+});
+
+test("V paths: a hello one higher gives V2, a hello of the protocol of the extension removes the block, a hello one lower with no lba_version gives V1 with unknown, and client_gone removes the block", async (t) => {
+  const env = await bootWorker(t);
+  const doc = await openPanel(env);
+  const deliver = async (frame: object) => {
+    env.port.deliver(frame);
+    await flush();
+  };
+  const absent = () => assert.equal(blockTitled(doc, "LBA program"), undefined);
+
+  await deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0" }));
+  assertVersion(doc, "v2", "0.6.0");
+  await deliver(daemonHello());
+  absent();
+
+  const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
+  await deliver(old);
+  assertVersion(doc, "v1", "unknown");
+  await deliver(clientGone());
+  absent();
+});
+
+test("a record with no lba_version or an empty one shows unknown in the row Program, a gone client with another protocol gives no block, and a live client with the protocol of the extension gives no block", async (t) => {
+  const { chrome, doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION - 1) });
+  const absent = () => assert.equal(blockTitled(doc, "LBA program"), undefined);
+  assertVersion(doc, "v1", "unknown");
+
+  await chrome.storage.session.set({ clients: skewed(PROTOCOL_VERSION - 1, "") });
+  await flush();
+  assertVersion(doc, "v1", "unknown");
+
+  await chrome.storage.session.set({ gone: [CLIENT] });
+  await flush();
+  absent();
+
+  await chrome.storage.session.set({ gone: [], clients: skewed(PROTOCOL_VERSION, "0.5.0") });
+  await flush();
+  absent();
+});
+
+test("a release over TEXT_MAX code points is cut in the row Program, with … after the cut", async (t) => {
+  const release = "9".repeat(TEXT_MAX + 20);
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION + 1, release) });
+  assertVersion(doc, "v2", `${"9".repeat(TEXT_MAX)}…`);
 });
