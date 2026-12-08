@@ -32,7 +32,7 @@ LBA has three built-in category lists: financial services, adult content, and pi
 
 ## Site permissions
 
-A saved answer, "Always allow" or "Allow for this session", holds for each MCP client on this computer, not only for the client that asked.
+A saved answer, "Always allow" or "Allow for this session", holds for each MCP client that works in this Chrome profile, not only for the client that asked.
 
 A site is a registered domain, by the public suffix list that the extension holds. That list is a snapshot of one date:
 
@@ -82,18 +82,18 @@ LBA cannot stop a program that runs as you. Such a program can read the secrets 
 
 ## What Chrome shows that LBA cannot see
 
-Chrome shows some bubbles and dialogs of its own, outside the page, for example "Save password?" after a `type_secret`. LBA does not see them, and the agent cannot answer them. LBA never hides a dialog or a bubble of Chrome, and it never changes a Chrome setting to hide one. LBA does not see a native permission prompt of Chrome either, for example for the camera or the location. The agent can give such a tab to you with `hand_over`.
+Chrome shows some bubbles and dialogs of its own, outside the page, for example "Save password?" after a `type_secret` (from general knowledge of Chrome). LBA does not see them, and the agent cannot answer them. LBA never hides a dialog or a bubble of Chrome, and it never changes a Chrome setting to hide one. LBA does not see a native permission prompt of Chrome either, for example for the camera or the location. The agent can give such a tab to you with `hand_over`.
 
 ## The debugger bar
 
-While LBA controls a tab, Chrome shows its debugger bar. Chrome shows one such bar at a time, and Cancel on the debugger bar can wait behind the bar "Continue where you left off" until you close that bar. LBA cannot see the bars of Chrome, so it gives no sign for a held bar. Stop works without the bar.
+While LBA controls a tab, Chrome shows its debugger bar (from general knowledge of Chrome). Chrome shows one such bar at a time, and Cancel on the debugger bar can wait behind the bar "Continue where you left off" until you close that bar (from the Chromium source, and a test run of LBA on Chrome 156 on 2026-11-07). LBA cannot see the bars of Chrome, so it gives no sign for a held bar. Stop works without the bar.
 
 ## What a site can still see
 
 LBA puts no mark in a page. A site can still see:
 
-- a smaller viewport while the debugger bar shows,
-- a navigation that looks like a cross-site load,
+- a smaller viewport while the debugger bar shows (from general knowledge of Chrome),
+- a navigation that looks like a cross-site load (from the Chromium source),
 - input with a regular pace,
 - the speed of the requests.
 
@@ -101,11 +101,11 @@ LBA has no CAPTCHA solver.
 
 ## The tab groups that Chrome saves
 
-Chrome saves each tab group of the agent as a saved tab group, with its title and its tabs, and shows a button for it on the bookmarks bar. A group that is open when its window closes, when Chrome quits, or when the client ends with its tabs open stays as a saved group, and no extension API removes it. Test runs of LBA on Chrome 156 on 2026-11-07 showed this. After the test runs of LBA in a real profile, on 2026-12-03 that profile still had 15 saved groups of LBA. By the Chromium source, Chrome syncs a saved tab group with your Google account when sync is on for saved tab groups, with its title and the address and the title of each tab. The part "What stays in Chrome" of [UNINSTALL.md](UNINSTALL.md#what-stays-in-chrome) says how to delete one.
+In test runs of LBA on Chrome 156 on 2026-11-07, Chrome saved each tab group of the agent as a saved tab group, with its title and its tabs, and showed a button for it on the bookmarks bar. In the same runs, a group that was open when its window closed, when Chrome quit, or when the client ended with its tabs open stayed as a saved group, and no extension API removed it. After the test runs of LBA in a real profile, on 2026-12-03 that profile still had 15 saved groups of LBA. By the Chromium source, Chrome syncs a saved tab group with your Google account when sync is on for saved tab groups, with its title and the address and the title of each tab. The part "What stays in Chrome" of [UNINSTALL.md](UNINSTALL.md#what-stays-in-chrome) says how to delete one.
 
 ## What ends when the extension updates or Chrome starts again
 
-Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours: a new folder, and a press of the reload control of the extension. The part "Upgrade" of the [README](../../README.md#upgrade) has the steps. That reload ends the states below, and a Chrome restart ends the same states. The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (a test run of LBA of 2026-12-07 on Chrome 158; see "file_upload and the file access switch").
+Chrome does not update a copy of the extension from the release zip (from the Chromium source). So an update is a step of yours: a new folder, and a press of the reload control of the extension. The part "Upgrade" of the [README](../../README.md#upgrade) has the steps. That reload ends the states below, and a Chrome restart ends the same states (from the Chrome documents of `chrome.storage`). The same states end each time that Chrome loads the extension again. Chrome can do this when you change the switch "Allow access to file URLs" of the extension (a test run of LBA of 2026-12-07 on Chrome 158; see "file_upload and the file access switch").
 
 What ends:
 
