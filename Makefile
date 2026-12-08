@@ -17,7 +17,8 @@ EXT_STAMP := extension/node_modules/.stamp
 # The version of a build (spec 17.6, S1; #484). The one line of the file VERSION is the
 # source. The link step puts it, and the commit, into the two variables of the package
 # internal/version, and lba version prints them. A folder with no git tree, or with no
-# commit, gives the commit "none". The gate archives use VERSION_VAR for their versions.
+# commit, gives the commit "none". VERSION_VAR is also the stamp variable of the gate
+# archives of #481.
 VERSION := $(shell cat VERSION 2>/dev/null)
 COMMIT := $(shell git rev-parse -q --verify HEAD 2>/dev/null || echo none)
 VERSION_VAR := github.com/cleotev/browser_agent/internal/version.Release
@@ -109,6 +110,7 @@ vet:
 # .sha256 file of the archive. No recipe removes the folder itself.
 RELEASE_DIR ?= release
 RELEASE_ARCHIVE = lba-$(VERSION)-darwin-arm64.tar.gz
+RELEASE_FILES = "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"
 # The toolchain line of go.mod is a minimum. GOTOOLCHAIN with its name forces that one.
 GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.mod 2>/dev/null)
 # -buildvcs=false keeps the bytes free of the state of .git, so the build from an export
@@ -116,8 +118,9 @@ GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.mod 2>/dev/null)
 RELEASE_BUILD = GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=$(GO_TOOLCHAIN) go build -trimpath -buildvcs=false -ldflags "$(LBA_LDFLAGS)"
 
 # Each failed check prints one line and exits 1, and no built file stays, also when
-# release-archive fails. The checks, in their order: the tree is clean; the tag
-# v<VERSION> is at HEAD; the stamped files hold VERSION; build A in the checkout and
+# release-archive fails. The checks, in their order: go.mod has a toolchain line; the
+# tree is clean; the tag v<VERSION> is at HEAD; the stamped files hold VERSION; build A
+# in the checkout and
 # build B from an export of the tag with an empty build cache give the same bytes;
 # go version -m shows the release flags, the toolchain, and no -tags line, and the
 # program does not hold the name LBA_TEST_ROOT, which only a build with the tag lbatest
@@ -126,8 +129,8 @@ RELEASE_BUILD = GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=$(GO_TOOLCHAIN) go build -t
 # that names $(MAKE).
 release:
 	@$(NEED_VERSION)
-	@fail() { echo "make release: $$1"; rm -f "$(RELEASE_DIR)/lba"; exit 1; }; \
-	rm -f "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"; \
+	@fail() { echo "make release: $$1"; rm -f $(RELEASE_FILES); exit 1; }; \
+	rm -f $(RELEASE_FILES); \
 	[ -n "$(GO_TOOLCHAIN)" ] || fail "go.mod has no toolchain line"; \
 	changed=$$(git status --porcelain) || fail "git status failed"; \
 	[ -z "$$changed" ] || fail "the tree is not clean (git status --porcelain)"; \
@@ -149,7 +152,7 @@ release:
 	printed=$$("$(RELEASE_DIR)/lba" version) || fail "lba version failed"; \
 	[ "$$(echo "$$printed" | sed -n 1p)" = "lba $(VERSION)" ] || fail "lba version does not print lba $(VERSION)"; \
 	[ "$$(echo "$$printed" | sed -n 2p)" = "commit $(COMMIT)" ] || fail "lba version does not print commit $(COMMIT)"
-	@$(MAKE) -s --no-print-directory release-archive || { rm -rf "$(RELEASE_DIR)/pack" "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"; exit 1; }
+	@$(MAKE) -s --no-print-directory release-archive || { rm -rf "$(RELEASE_DIR)/pack" $(RELEASE_FILES); exit 1; }
 	@cat "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"
 
 # The files of spec 17.6, S12. Fixed times, owners, and modes, and no gzip time, so two

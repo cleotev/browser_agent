@@ -93,13 +93,17 @@ func TestUsageNamesEachMode(t *testing.T) {
 // argument. TestVersionStamp has the values of a build with a stamp.
 func TestVersionCommand(t *testing.T) {
 	root := newRoot(t)
-	stdout := wantOK(t, lbaCmd(t, root, "version"))
-	want := fmt.Sprintf("lba %s\ncommit none\nprotocol %d\ngo %s\n",
-		version.Release, proto.ProtocolVersion, strings.TrimPrefix(runtime.Version(), "go"))
-	if stdout != want {
-		t.Errorf("stdout = %q, want %q", stdout, want)
+	if got, want := wantOK(t, lbaCmd(t, root, "version")), versionText(version.Release, "none"); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
 	}
 	wantCmdUsage(t, lbaCmd(t, root, "version", "x"))
+}
+
+// versionText is what lba version prints for a release version and a commit. The
+// program under test is a build of the toolchain that runs this test.
+func versionText(release, commit string) string {
+	return fmt.Sprintf("lba %s\ncommit %s\nprotocol %d\ngo %s\n",
+		release, commit, proto.ProtocolVersion, strings.TrimPrefix(runtime.Version(), "go"))
 }
 
 // lbaBin returns the path of the lbatest binary.

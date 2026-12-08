@@ -2,13 +2,13 @@
 // and the two fixed addresses that the program prints (plan AM38).
 package version
 
-// Release is the release version, MAJOR.MINOR.PATCH. The build sets it with
-// -ldflags -X from the file VERSION. A build with no stamp has this default.
+// Release is the release version, MAJOR.MINOR.PATCH. make build and make release set it
+// with -ldflags -X from the file VERSION. A build with no such flag has this default.
 // The stamp step writes this line from the file VERSION. Do not edit it by hand.
 var Release = "0.5.0"
 
-// Commit is the commit of this build. The build sets it with -ldflags -X. A build
-// with no stamp has "".
+// Commit is the commit of this build. make build and make release set it with
+// -ldflags -X. A build with no such flag has "".
 var Commit = ""
 
 // DocsBase is the address of the folder of the user documents on the branch main of

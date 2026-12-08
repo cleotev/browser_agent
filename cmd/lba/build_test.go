@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cleotev/browser_agent/internal/proto"
 	"github.com/cleotev/browser_agent/internal/version"
 )
 
@@ -81,6 +80,16 @@ func readRepoFile(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// trackedFiles returns the tracked files of the repository, or those below the paths.
+func trackedFiles(t *testing.T, paths ...string) []string {
+	t.Helper()
+	out := runInRoot(t, "git", append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if out == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(out, "\x00"), "\x00")
 }
 
 // runInRoot runs a tool from the repository root with cgo off, as make does.
@@ -398,7 +407,7 @@ func TestPrivateKeyMark(t *testing.T) {
 
 func TestNoPrivateKeyTracked(t *testing.T) {
 	needGitTree(t)
-	names := strings.Split(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z"), "\x00"), "\x00")
+	names := trackedFiles(t)
 	if len(names) < 2 {
 		t.Fatalf("git ls-files found %d files", len(names))
 	}
@@ -1334,7 +1343,7 @@ func TestVersionFiles(t *testing.T) {
 	var manifest, pkg struct{ Version string }
 	var lock struct {
 		Version  string
-		Packages map[string]struct{ Version string }
+		Packages map[string]lockedPackage
 	}
 	for name, v := range map[string]any{"extension/manifest.json": &manifest, packagePath: &pkg, lockPath: &lock} {
 		if err := json.Unmarshal([]byte(readRepoFile(t, name)), v); err != nil {
@@ -1391,37 +1400,19 @@ func makefileVar(t *testing.T, name string) string {
 func TestVersionStamp(t *testing.T) {
 	needTool(t, "go")
 	dir := t.TempDir()
-	lines := func(name string, flags ...string) []string {
+	// printed builds ./cmd/lba with the flags and returns what lba version prints.
+	printed := func(name string, flags ...string) string {
 		bin := filepath.Join(dir, name)
 		runInRoot(t, "go", slices.Concat([]string{"build"}, flags, []string{"-o", bin, "./cmd/lba"})...)
-		cmd := exec.Command(bin, "version")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil || stderr.Len() != 0 {
-			t.Fatalf("%s version: %v, stderr %q", name, err, stderr.String())
-		}
-		got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-		if len(got) != 4 {
-			t.Fatalf("%s version printed %q, want four lines", name, out)
-		}
-		if want := fmt.Sprintf("protocol %d", proto.ProtocolVersion); got[2] != want {
-			t.Errorf("%s: line 3 = %q, want %q", name, got[2], want)
-		}
-		if !regexp.MustCompile(`^go [0-9]+(\.[0-9]+)*$`).MatchString(got[3]) {
-			t.Errorf("%s: line 4 = %q, want go and the digits of the toolchain", name, got[3])
-		}
-		return got
+		return wantOK(t, exec.Command(bin, "version"))
 	}
 
 	stamp := "-X " + makefileVar(t, "VERSION_VAR") + "=9.8.7 -X " + makefileVar(t, "COMMIT_VAR") + "=abc123"
-	got := lines("stamped", "-ldflags", stamp)
-	if got[0] != "lba 9.8.7" || got[1] != "commit abc123" {
-		t.Errorf("with the stamp %q: lines 1 and 2 = %q, want lba 9.8.7 and commit abc123", stamp, got[:2])
+	if got, want := printed("stamped", "-ldflags", stamp), versionText("9.8.7", "abc123"); got != want {
+		t.Errorf("with the stamp %q: lba version printed %q, want %q", stamp, got, want)
 	}
-	got = lines("plain")
-	if want := "lba " + repoVersion(t); got[0] != want || got[1] != "commit none" {
-		t.Errorf("with no stamp: lines 1 and 2 = %q, want %q and commit none", got[:2], want)
+	if got, want := printed("plain"), versionText(repoVersion(t), "none"); got != want {
+		t.Errorf("with no stamp: lba version printed %q, want %q", got, want)
 	}
 }
 
@@ -1533,14 +1524,11 @@ func TestMakeVulncheck(t *testing.T) {
 	if out, err := b.make(t, "vulncheck"); err != nil {
 		t.Fatalf("make vulncheck: %v\n%s", err, out)
 	}
-	log, err := os.ReadFile(b.log)
-	if err != nil {
-		t.Fatal(err)
+	pin := makefileVar(t, "GOVULNCHECK_VERSION")
+	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(pin) {
+		t.Errorf("GOVULNCHECK_VERSION = %q, want an exact version v<digits>.<digits>.<digits>", pin)
 	}
-	form := regexp.MustCompile(`^go CGO_ENABLED=0 run golang\.org/x/vuln/cmd/govulncheck@v[0-9]+\.[0-9]+\.[0-9]+ \./cmd/lba\n$`)
-	if !form.Match(log) {
-		t.Errorf("calls = %q, want one go run of govulncheck at an exact version on ./cmd/lba", log)
-	}
+	b.wantCalls(t, "go CGO_ENABLED=0 run golang.org/x/vuln/cmd/govulncheck@"+pin+" ./cmd/lba")
 }
 
 // privateLines is the private list of the public tree (plan AM37). release/private.txt
@@ -1562,22 +1550,28 @@ var publicDocs = []string{"docs/DEV_SETUP.md", "docs/RELEASE.md", "docs/user/*"}
 
 // listed reports whether a line of the list matches the slash path. A line that ends
 // with / is a folder with each file below it, and a * is each run of characters with
-// no /. This is the match code of the test, which is not the one of the recipe.
+// no /, also in a folder line. This is the match code of the test, which is not the one
+// of the recipe.
 func listed(t *testing.T, list []string, path string) bool {
 	t.Helper()
 	for _, line := range list {
-		if strings.HasSuffix(line, "/") {
-			if strings.HasPrefix(path, line) {
+		// A folder line matches one of the folders above the file.
+		name, folder := strings.CutSuffix(line, "/")
+		target := path
+		if folder {
+			target = pathpkg.Dir(path)
+		}
+		for ; target != "."; target = pathpkg.Dir(target) {
+			ok, err := pathpkg.Match(name, target)
+			if err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+			if ok {
 				return true
 			}
-			continue
-		}
-		ok, err := pathpkg.Match(line, path)
-		if err != nil {
-			t.Fatalf("bad line %q: %v", line, err)
-		}
-		if ok {
-			return true
+			if !folder {
+				break
+			}
 		}
 	}
 	return false
@@ -1682,8 +1676,8 @@ func TestPublicTree(t *testing.T) {
 	}
 
 	// (3) Each tracked path of docs/ is in one of the two lists.
-	for path := range strings.SplitSeq(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z", "docs"), "\x00"), "\x00") {
-		if path != "" && !listed(t, privateLines, path) && !listed(t, publicDocs, path) {
+	for _, path := range trackedFiles(t, "docs") {
+		if !listed(t, privateLines, path) && !listed(t, publicDocs, path) {
 			t.Errorf("%s is in neither list. decide: public or private", path)
 		}
 	}
