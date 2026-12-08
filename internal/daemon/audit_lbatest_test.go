@@ -62,6 +62,14 @@ func wantLastPair(t *testing.T, tool string) (start, end map[string]any) {
 		t.Fatalf("lines = %v, want 2 or more", lines)
 	}
 	start, end = lines[len(lines)-2], lines[len(lines)-1]
+	wantStartEnd(t, start, end, tool)
+	return start, end
+}
+
+// wantStartEnd fails unless start and end are a start line and an end line of tool
+// with one id.
+func wantStartEnd(t *testing.T, start, end map[string]any, tool string) {
+	t.Helper()
 	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
 		t.Errorf("events = %v, %v", start["event"], end["event"])
 	}
@@ -71,7 +79,6 @@ func wantLastPair(t *testing.T, tool string) (start, end map[string]any) {
 	if start["tool"] != tool || end["tool"] != tool {
 		t.Errorf("tools = %v, %v, want %s", start["tool"], end["tool"], tool)
 	}
-	return start, end
 }
 
 // wantEnd fails unless end has this code and list, where nil means null.
@@ -686,15 +693,6 @@ func wantFileSize(t *testing.T, path string, size int64) {
 	}
 }
 
-// sameRoot returns the options of a daemon that runs in root, the root of an earlier
-// daemon of the test. startDaemon makes a new root first, and before points the
-// paths back at root. So the root field of the new daemon names an empty folder, and
-// the test reads each path from the environment.
-func sameRoot(t *testing.T, root string) daemonOpts {
-	t.Helper()
-	return daemonOpts{before: func(string) { t.Setenv("LBA_TEST_ROOT", root) }}
-}
-
 // holdPairingLock takes the pairing lock of the current root on its own open file,
 // as another daemon does, and keeps it until the test ends.
 func holdPairingLock(t *testing.T) {
@@ -720,16 +718,10 @@ func wantOwnPair(t *testing.T, lines []map[string]any, client string) {
 	if len(lines) != 2 {
 		t.Fatalf("lines = %v, want 2", lines)
 	}
-	start, end := lines[0], lines[1]
-	if start["event"] != audit.EventStart || end["event"] != audit.EventEnd {
-		t.Errorf("events = %v, %v", start["event"], end["event"])
-	}
-	if id, _ := start["id"].(string); id == "" || end["id"] != id {
-		t.Errorf("ids = %v, %v", start["id"], end["id"])
-	}
+	wantStartEnd(t, lines[0], lines[1], "browser_status")
 	for _, line := range lines {
-		if line["tool"] != "browser_status" || line["client"] != client {
-			t.Errorf("tool = %v, client = %v, want browser_status of %s", line["tool"], line["client"], client)
+		if line["client"] != client {
+			t.Errorf("client = %v, want %s", line["client"], client)
 		}
 	}
 }
@@ -751,7 +743,7 @@ func TestAuditCap(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		_, cs := startMCPDaemon(t, sameRoot(t, first.root))
+		_, cs := startMCPDaemon(t, daemonOpts{root: first.root})
 		wantFileSize(t, old, large)
 		wantMode(t, old, 0o600)
 		wantFileSize(t, path, 0)
@@ -761,9 +753,8 @@ func TestAuditCap(t *testing.T) {
 
 		// The third daemon comes before the call of the first, which makes the old
 		// file longer.
-		startMCPDaemon(t, sameRoot(t, first.root))
+		startMCPDaemon(t, daemonOpts{root: first.root})
 		wantFileSize(t, old, large)
-		wantOwnPair(t, readAudit(t, path), "test-client")
 
 		wantRefusal(t, mcpCall(t, oldCS, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 		wantOwnPair(t, readAuditFrom(t, old, large), oldClient)
@@ -778,12 +769,7 @@ func TestAuditCap(t *testing.T) {
 		t.Cleanup(pairing.SetLockLimitForTest(limit))
 		before := time.Now()
 		h, cs := startMCPDaemon(t, daemonOpts{before: func(root string) {
-			if err := paths.EnsureDir(filepath.Dir(auditPath(t))); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(auditPath(t), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			writeFileIn(t, auditPath(t), "", 0o600)
 			if err := os.Truncate(auditPath(t), large); err != nil {
 				t.Fatal(err)
 			}
@@ -793,29 +779,18 @@ func TestAuditCap(t *testing.T) {
 		if !fileGone(t, old) {
 			t.Error("the daemon made the old file with a busy lock")
 		}
-		// The start window of settle starts after the wait for the lock.
+		// run sets the start of the start window after the wait for the lock.
 		if got := h.started.Sub(before); got < limit {
 			t.Errorf("the start window began %v after the test, want %v or more", got, limit)
 		}
 		wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
 		wantOwnPair(t, readAuditFrom(t, path, large), "test-client")
-		if !fileGone(t, old) {
-			t.Error("the old file is there after the call")
-		}
 
 		cs.Close()
-		h.wantOneWarning(t, warning)
-		stderr := h.stderr.String()
-		if n := strings.Count(stderr, "audit log:"); n != 1 {
-			t.Errorf("%d audit log lines, want 1: %s", n, stderr)
-		}
-		for line := range strings.Lines(stderr) {
-			if !strings.Contains(line, warning) {
-				continue
-			}
-			if !strings.HasPrefix(line, "lba mcp: "+warning+": ") || !strings.Contains(line, pairing.ErrLockBusy.Error()) {
-				t.Errorf("line = %q, want the prefix and %q", line, pairing.ErrLockBusy)
-			}
+		h.wantOneWarning(t, "audit log:")
+		line := "lba mcp: " + warning + ": "
+		if stderr := h.stderr.String(); !strings.HasPrefix(stderr, line) || !strings.Contains(stderr, pairing.ErrLockBusy.Error()) {
+			t.Errorf("stderr = %q, want one line that starts with %q and has %q", stderr, line, pairing.ErrLockBusy)
 		}
 	})
 

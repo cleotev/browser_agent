@@ -18,8 +18,8 @@ func Over(path string, maxBytes int64) bool {
 
 // Rotate renames path to old when the file at path has more than maxBytes bytes. The
 // rename replaces a file at old, so one old file stays. It reports whether it made
-// the rename. The caller holds the lock of the state folder, and Rotate reads the
-// size again, because another daemon can make the rename first. It sets the mode
+// the rename. The caller holds the pairing lock (pairing.Store.Locked), and Rotate
+// reads the size again, because another daemon can make the rename first. It sets the mode
 // 0600 before the rename, as Open does: no later Open narrows the old file.
 func Rotate(path, old string, maxBytes int64) (bool, error) {
 	info, err := os.Stat(path)

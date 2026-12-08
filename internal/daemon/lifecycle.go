@@ -88,8 +88,8 @@ func notify(ch chan<- struct{}) {
 type Daemon struct {
 	cfg     Config
 	t       timings
-	client  string // The socket name, which is this pid.
-	started time.Time
+	client  string          // The socket name, which is this pid.
+	started time.Time       // The start window of settle counts from it. run sets it again before the accept loop.
 	ctx     context.Context // Ends at exit. Every wait on a host selects on it.
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup // The goroutines that exit waits for. Join with spawn.
@@ -167,6 +167,9 @@ func run(ctx context.Context, cfg Config, t timings, serve func(context.Context,
 	stop := context.AfterFunc(ctx, cleanup)
 	defer stop()
 
+	// The steps above can wait, capAudit up to the limit of the pairing lock. The
+	// start window is for the hosts that connect, so it counts from here.
+	d.started = time.Now()
 	d.wg.Go(d.acceptLoop)
 	result := make(chan error, 1)
 	go func() { result <- serve(d.ctx, d) }()
@@ -230,9 +233,8 @@ func (d *Daemon) ensureConfigDir() {
 // capAudit renames an audit log that is over the cap, before this daemon opens it
 // (spec 17.6, S17). The common start takes no lock: only a file over the cap does. A
 // failure is only a warning, as in openAudit, because the log must not block the link
-// to the browser. Then the daemon writes to the large file, and the next start tries
-// again. The wait for the lock can take the whole start window of settle, and no
-// host link is taken in before run goes on, so the window starts again after it.
+// to the browser: after a failure the daemon writes to the large file, and the next
+// start tries again.
 func (d *Daemon) capAudit() {
 	path, err := paths.AuditPath()
 	if err != nil || !audit.Over(path, audit.MaxBytes) {
@@ -244,7 +246,6 @@ func (d *Daemon) capAudit() {
 			_, err := audit.Rotate(path, old, audit.MaxBytes)
 			return err
 		})
-		d.started = time.Now()
 	}
 	if err != nil {
 		d.logf("audit log: no rename at the cap: %v", err)
