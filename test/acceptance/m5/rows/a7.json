@@ -34,6 +34,7 @@
      {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "30s"},
      {"kind": "ui", "do": "click", "in": "panel", "name": "Try again"},
      {"kind": "wait", "for": "text", "in": "panel", "contains": "The LBA program does not accept this extension.", "timeout": "15s"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "10s"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "Chrome says:"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "lba register"},
      {"kind": "check", "what": "image", "name": "a7-h2", "question": "Does the side panel show the block LBA program with the reason The LBA program does not accept this extension., the step with the command lba register, the button Try again, the link Open the fault guide, and a line that starts with Chrome says:, each in view and with no cut text?"}
@@ -49,6 +50,7 @@
      {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "30s"},
      {"kind": "ui", "do": "click", "in": "panel", "name": "Try again"},
      {"kind": "wait", "for": "text", "in": "panel", "contains": "The LBA program stopped.", "timeout": "15s"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Try again", "timeout": "10s"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "Chrome says:"},
      {"kind": "check", "what": "ax", "in": "panel", "contains": "lba doctor"},
      {"kind": "check", "what": "image", "name": "a7-h3", "question": "Does the side panel show the block LBA program with the reason The LBA program stopped., the step with the command lba doctor, the button Try again, the link Open the fault guide, and a line that starts with Chrome says:, each in view and with no cut text?"}

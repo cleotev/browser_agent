@@ -153,16 +153,22 @@ function isHostRetryMessage(message: unknown): message is HostRetryMessage {
 // "Try again" of the block "LBA program" (plan 7.2, rule E11): one connect now, with no
 // wait for the alarm. The mark `trying` is stored first, so the panel shows H4 while the
 // try runs. A failed try needs no code here: linkLost stores the new text, which ends the
-// mark. One timer handle, so the newest press owns the wait and the timer of an older
-// press cannot end it. A recorded limit: a worker that stops inside the wait leaves
-// `trying` stored until the next fault or the next alarm tick with an open port, 30
-// seconds at most.
+// mark. One timer handle, and a press ends the wait of an older press before its own
+// first await, so the newest press owns the wait and the timer of an older press cannot
+// end it. The timer clears the fault only when the port of its try is still the open
+// port: a port that the alarm opened inside the wait has not stayed open for the wait,
+// and the alarm tick has the rule for it. A recorded limit: a worker that stops inside
+// the wait leaves `trying` stored until the next fault or the first alarm tick that
+// finds the port open, 60 seconds at most: the alarm starts the worker within 30
+// seconds, and the tick after it finds the port.
 export async function retryNow(): Promise<void> {
+  clearTimeout(tryTimer);
   await setHostTrying(true);
   await connect();
-  clearTimeout(tryTimer);
+  const tried = port;
+  clearTimeout(tryTimer); // The timer of a press that ran beside this one.
   tryTimer = setTimeout(() => {
-    const ended = port === null ? setHostTrying(false) : clearHostError();
+    const ended = tried !== null && port === tried ? clearHostError() : setHostTrying(false);
     ended.catch(console.error);
   }, TRY_WAIT_MS);
 }

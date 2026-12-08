@@ -582,3 +582,22 @@ test("a second press owns the wait: the timer of the first press does not end it
   await tick(env, 1);
   assert.equal("host_error" in chrome.storage.session.data, false);
 });
+
+test("the timer of a failed try does not clear the fault for a port that the alarm opened inside the wait", async (t) => {
+  const { env, chrome, options } = await bootUnregistered(t);
+  const { TRY_WAIT_MS } = env.mods.native;
+
+  await chrome.runtime.sendMessage(RETRY);
+  await flush();
+  assert.equal(chrome.connects.length, 3);
+  assert.equal("trying" in chrome.storage.session.data.host_error, false);
+
+  delete options.hostMissing; // The registration is there from here.
+  await tick(env, TRY_WAIT_MS - 1);
+  await fireAlarm(env);
+  assert.equal(chrome.connects.length, 4, "the alarm opens a port 1 ms before the timer of the try");
+  await tick(env, 1);
+  assert.equal(chrome.storage.session.data.host_error.message, NOT_FOUND, "that port has not stayed open for the wait");
+  await fireAlarm(env);
+  assert.equal("host_error" in chrome.storage.session.data, false, "the rule of the alarm tick with an open port");
+});
