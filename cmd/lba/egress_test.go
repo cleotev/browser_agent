@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,9 +24,15 @@ import (
 // 2026-12-07. An empty or a short list is a wrong pattern, and it must not pass.
 const minPackages = 10
 
-// bannedImport reports whether a package of LBA must not import the path.
+// bannedImport reports whether a package of LBA must not import the path. net/smtp and
+// net/rpc dial through a Dial of their own, which the socket scan does not read.
 func bannedImport(path string) bool {
-	return path == "crypto/tls" || path == "net/http" || strings.HasPrefix(path, "net/http/")
+	for _, banned := range []string{"crypto/tls", "net/http", "net/smtp", "net/rpc"} {
+		if path == banned || strings.HasPrefix(path, banned+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestNoNetworkImports reads the imports of each package of LBA, with no tag and with
@@ -63,13 +70,19 @@ func TestNoNetworkImports(t *testing.T) {
 	}
 }
 
-// socketCall finds each call of the net package that opens or accepts a connection.
-// Group 2 is the first argument when it is a string literal.
-var socketCall = regexp.MustCompile(`\bnet\.(Dial\w*|Listen\w*)\(\s*("[^"]*")?`)
+// socketCall finds each name net.Dial* and net.Listen* of the net package, a call or a
+// value. Group 2 is the open parenthesis of a call, and group 3 the first argument when
+// it is a string literal. A name with no call, as in var dial = net.Dial, is a fault:
+// the network of its later call is out of reach of the scan.
+var socketCall = regexp.MustCompile(`\bnet\.(Dial\w*|Listen\w*)\b(\(\s*("[^"]*")?)?`)
+
+// socketTypes are the names of socketCall that are no dial and no listen: the type of
+// a listen, and the two types that otherSocket finds.
+var socketTypes = []string{"Listener", "Dialer", "ListenConfig"}
 
 // otherSocket finds the names that can open a connection with no network name in the
 // call, or that look up a host.
-var otherSocket = regexp.MustCompile(`\bnet\.(Dialer|ListenConfig|Resolver|Lookup\w*|Resolve\w*Addr|FileConn|FileListener|FilePacketConn)\b` +
+var otherSocket = regexp.MustCompile(`\bnet\.(Dialer|ListenConfig|Resolver|DefaultResolver|Lookup\w*|Resolve\w*Addr|FileConn|FileListener|FilePacketConn)\b` +
 	`|\b(syscall|unix)\.(Socket|Socketpair|Connect|Bind)\(`)
 
 // socketFinds is what the two patterns found in one text.
@@ -86,14 +99,21 @@ func scanSockets(text string) socketFinds {
 	line := func(at int) int { return 1 + strings.Count(text[:at], "\n") }
 	for _, m := range socketCall.FindAllStringSubmatchIndex(text, -1) {
 		name := text[m[2]:m[3]]
+		if slices.Contains(socketTypes, name) {
+			continue
+		}
+		if m[4] < 0 {
+			f.faults = append(f.faults, fmt.Sprintf("line %d: net.%s as a value with no call, want a call on \"unix\"", line(m[0]), name))
+			continue
+		}
 		if strings.HasPrefix(name, "Dial") {
 			f.dials++
 		} else {
 			f.listens++
 		}
 		network := "no string literal"
-		if m[4] >= 0 {
-			network = text[m[4]:m[5]]
+		if m[6] >= 0 {
+			network = text[m[6]:m[7]]
 		}
 		if network != `"unix"` {
 			f.faults = append(f.faults, fmt.Sprintf("line %d: net.%s with the network %s, want \"unix\"", line(m[0]), name, network))
@@ -175,6 +195,8 @@ func TestSocketScanCatches(t *testing.T) {
 		`net.ListenUnix("unixgram", a)`,
 		`var d net.Dialer`,
 		`net.LookupHost(h)`,
+		`net.DefaultResolver.LookupHost(ctx, h)`,
+		`var dial = net.Dial`,
 		`unix.Socket(2, 1, 0)`,
 	} {
 		if f := scanSockets(line); len(f.faults) == 0 {
@@ -183,7 +205,7 @@ func TestSocketScanCatches(t *testing.T) {
 	}
 	const dial = `var dialSocket = func(path string) (net.Conn, error) { return net.Dial("unix", path) } // replaced in tests`
 	const listen = `	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})`
-	for _, line := range []string{dial, listen, `var c net.Conn`, `var u *net.UnixConn`, `errors.Is(err, net.ErrClosed)`} {
+	for _, line := range []string{dial, listen, `var c net.Conn`, `var u *net.UnixConn`, `var ln net.Listener`, `errors.Is(err, net.ErrClosed)`} {
 		if f := scanSockets(line); len(f.faults) != 0 {
 			t.Errorf("%s: faults %q, want none", line, f.faults)
 		}
