@@ -18,7 +18,10 @@ import (
 
 const exePath = "/opt/lba/bin/lba"
 
-var devSetupLine = regexp.MustCompile("^Extension ID: `([a-p]{32})`$")
+// idForm is the form of an extension ID: 32 letters a to p.
+const idForm = `[a-p]{32}`
+
+var devSetupLine = regexp.MustCompile("^Extension ID: `(" + idForm + ")`$")
 
 // documentedID returns the ID from the single "Extension ID:" line of DEV_SETUP.
 // extension/test/manifest.test.ts has the same parser.
@@ -428,8 +431,8 @@ func TestExtensionIDMatchesDevSetup(t *testing.T) {
 	}
 }
 
-// idText has the form of an extension ID: 32 letters a to p.
-var idText = regexp.MustCompile(`\b[a-p]{32}\b`)
+// idText is a text in the form of an extension ID.
+var idText = regexp.MustCompile(`\b` + idForm + `\b`)
 
 // idProblems returns one line for each text in the form of an extension ID that is not
 // ExtensionID, or one line when text has none.
@@ -459,11 +462,7 @@ func TestReadmeNamesTheExtensionID(t *testing.T) {
 	}
 
 	t.Run("another ID fails", func(t *testing.T) {
-		last := "a"
-		if ExtensionID[31] == 'a' {
-			last = "b"
-		}
-		other := ExtensionID[:31] + last
+		other := strings.Repeat("a", 32)
 		if got := idProblems("Compare the ID with `" + other + "`."); len(got) != 1 || !strings.Contains(got[0], other) {
 			t.Errorf("the problems are %q, want one with %s", got, other)
 		}
