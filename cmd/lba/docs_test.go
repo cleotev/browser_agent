@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -197,6 +198,80 @@ func TestSecurityCitesRealTestsAndRows(t *testing.T) {
 			if !found {
 				t.Errorf("no problem for %s in %q", want, problems)
 			}
+		}
+	})
+}
+
+// userDocs are the user documents whose commands TestUserDocsNameRealModes reads (#506).
+// The quick start README.md joins the list with #505.
+var userDocs = []string{"docs/user/FAULTS.md", "docs/user/UNINSTALL.md"}
+
+var (
+	// fenceLine opens or closes a fenced code block.
+	fenceLine = regexp.MustCompile("^\\s*(```|~~~)")
+	// lbaCommand is a command of the program: lba, or a path that ends in /lba, then a
+	// space and the next word. A word of a stderr line such as "lba mcp: ..." ends at its colon.
+	lbaCommand = regexp.MustCompile(`^(?:lba|\S*/lba) ([^\s:]+)`)
+)
+
+// docCommand is the word after the program name of one lba command of a document, with
+// the number of its line.
+type docCommand struct {
+	word string
+	line int
+}
+
+// docCommands returns each lba command of doc: each code span, and each line of a fenced
+// code block, that starts with lba or with a path that ends in /lba.
+func docCommands(doc string) []docCommand {
+	var cmds []docCommand
+	fence := false
+	for n, line := range strings.Split(doc, "\n") {
+		if fenceLine.MatchString(line) {
+			fence = !fence
+			continue
+		}
+		var texts []string
+		if fence {
+			texts = []string{strings.TrimSpace(line)}
+		} else {
+			for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
+				texts = append(texts, m[1])
+			}
+		}
+		for _, text := range texts {
+			if m := lbaCommand.FindStringSubmatch(text); m != nil {
+				cmds = append(cmds, docCommand{m[1], n + 1})
+			}
+		}
+	}
+	return cmds
+}
+
+// A user document that names an lba command that is no mode sends a stranger to the usage
+// text. The modes come from the help text (usageModes), so a new or renamed mode needs no
+// change here.
+func TestUserDocsNameRealModes(t *testing.T) {
+	modes := usageModes()
+	for _, doc := range userDocs {
+		cmds := docCommands(readRepoFile(t, doc))
+		t.Logf("%s names %d lba commands", doc, len(cmds))
+		// A pattern that no longer matches the document would pass each command unread.
+		if len(cmds) == 0 {
+			t.Errorf("%s: no lba command found", doc)
+		}
+		for _, c := range cmds {
+			if !slices.Contains(modes, c.word) {
+				t.Errorf("%s:%d: lba %s is no mode of lba", doc, c.line, c.word)
+			}
+		}
+	}
+
+	t.Run("docCommands reads the code spans and the lines of a fence", func(t *testing.T) {
+		doc := "Run `lba regster`.\n\n```sh\n~/.local/bin/lba statuss\n```\n\n`lba mcp: a line` and `lba.host.json`.\n"
+		want := []docCommand{{"regster", 1}, {"statuss", 4}, {"mcp", 7}}
+		if got := docCommands(doc); !slices.Equal(got, want) {
+			t.Errorf("docCommands = %v, want %v", got, want)
 		}
 	})
 }
