@@ -78,14 +78,20 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
-// The help text has one line for each mode (spec 17.6, S7).
-func TestUsageNamesEachMode(t *testing.T) {
-	lines := strings.Split(strings.TrimSuffix(usage, "\n"), "\n")
+// usageModes returns the modes of the help text: the first word of each line after the
+// first line.
+func usageModes(text string) []string {
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	var modes []string
 	for _, line := range lines[1:] {
 		modes = append(modes, strings.Fields(line)[0])
 	}
-	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "doctor", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
+	return modes
+}
+
+// The help text has one line for each mode (spec 17.6, S7).
+func TestUsageNamesEachMode(t *testing.T) {
+	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "doctor", "host"}; !strings.HasPrefix(usage, "usage: lba <mode>\n") || !slices.Equal(usageModes(usage), want) {
 		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
 	}
 }

@@ -181,6 +181,13 @@ test("DEV_SETUP records the ID the key gives", () => {
   assert.equal(documentedId(text), extensionId(manifest().key));
 });
 
+// The support list tells the person the minimum Chrome version before the install (#505).
+test("SUPPORT.md records the minimum Chrome version of the manifest", () => {
+  const text = readFileSync(join(REPO_DIR, "docs", "user", "SUPPORT.md"), "utf8");
+  const lines = [...text.matchAll(/^Minimum Chrome version: `(\d+)`$/gm)].map((match) => match[1]);
+  assert.deepEqual(lines, [manifest().minimum_chrome_version]);
+});
+
 test("package.json has the three pinned dev dependencies only", () => {
   const pkg = packageJson();
   assert.equal(pkg.dependencies, undefined);
