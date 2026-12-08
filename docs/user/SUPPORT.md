@@ -20,7 +20,7 @@ This release was tested with Chrome 158, on macOS 26 and on macOS 27:
 
 The MCP clients of the runs of 2026-12-02 were Claude Code 2.1.333 and Hermes `ae2a81c`.
 
-No run was on a Chrome below 156. So the minimum version 125 comes from the documents of Chrome, and not from a run: Chrome 125 is the first version with the flat debugger sessions of `chrome.debugger`, which LBA uses for the frames of a page.
+Earlier test runs of LBA used Chrome 156 and Chrome 157 too. No run was on a Chrome below 156. So the minimum version 125 comes from the documents of Chrome, and not from a run: Chrome 125 is the first version with the flat debugger sessions of `chrome.debugger`, which LBA uses for the frames of a page.
 
 Chrome updates itself. A version newer than the tested one is not tested.
 
@@ -40,7 +40,7 @@ Go version for a build: `1.27`
 
 - A Mac with an Intel processor.
 - Linux and Windows.
-- Another Chromium browser: Chrome Beta, Chrome Canary, Chromium, Brave, and Edge. LBA registers itself only for Google Chrome, the stable channel, in `/Applications`.
+- Another Chromium browser: Chrome Beta, Chrome Canary, Chromium, Brave, and Edge. `lba register` writes its file only in the folder of Google Chrome, the stable channel, and `browser_launch` starts only `/Applications/Google Chrome.app`.
 
 On a system that is not supported, the install command stops with a message and writes nothing: on a system other than macOS, on a Mac with an Intel processor, on a macOS older than 26, and when Google Chrome is not in `/Applications`. The install command does not check the version of Chrome. `lba doctor` does: its check `chrome` prints a fault for a Chrome older than 125.
 
