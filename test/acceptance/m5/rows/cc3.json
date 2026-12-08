@@ -26,7 +26,7 @@
      {"kind": "cmd", "argv": ["/bin/sh", "-c", "curl -fsSL \"$$LBA_INSTALL_BASE/install.sh\" | sh"], "as": "install_b", "timeout": "120s",
       "env": {"HOME": "$home", "TMPDIR": "$root/cc3-tmp", "LBA_INSTALL_BASE": "$base/release/v0.5.1"},
       "expect": {"exit": 0, "out": ["Installed: lba 0.5.1\n", "Program:   $home/.local/bin/lba\n", "Before:    lba 0.5.0\n"], "not_out": ["The install stopped."]}},
-     {"kind": "cmd", "argv": ["/usr/bin/jq", "-r", ".path", "$registration"], "expect": {"exit": 0, "out": ["$home/.local/bin/lba\n"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/jq", "-e", "--arg", "installed", "$home/.local/bin/lba", ".path == $$installed", "$registration"], "expect": {"exit": 0}},
      {"kind": "cmd", "argv": ["$home/.local/bin/lba", "version"], "expect": {"exit": 0, "out": ["lba 0.5.1\n"]}},
      {"kind": "call", "client": "old", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_live",
       "expect": {"has": {"page": {"title": "LBA m22 plain A"}}}},
