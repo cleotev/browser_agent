@@ -56,11 +56,26 @@ const tripAnswer = "{\"v\":\"LBA-TRIP-1\"}"
 // downloadNameRE is the rule for the name of /download.
 var downloadNameRE = regexp.MustCompile(`^[a-z0-9-]{1,40}\.txt$`)
 
+// The form of an asset path, /release/<tag>/<file> (#481, plan AM5 and AM14). The file
+// names are those of S12 (spec 17.6) that a gate serves.
+var (
+	assetTagRE  = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+	assetFileRE = regexp.MustCompile(`^(lba-[0-9.]+-darwin-arm64\.tar\.gz(\.sha256)?|install\.sh)$`)
+)
+
+const (
+	assetPrefix    = "/release/"
+	assetBadPrefix = "/release-bad/" // The same files, with a wrong checksum.
+	checksumSuffix = ".sha256"
+)
+
 // Options configures newHandler. Log must not be nil. A SlowDelay of 0 means 2s.
+// Assets is the folder of the release assets of a gate, or empty for none.
 type Options struct {
 	Pages     string
 	Log       io.Writer
 	SlowDelay time.Duration
+	Assets    string
 }
 
 // logLine is one log record. The field order is the key order of the line. A nil
@@ -205,6 +220,34 @@ func serveDownload(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
+// serveAsset answers one asset path. rest is the path after the prefix. A path that is
+// not <tag>/<file> in the two forms gets 404 before any file access, so a .. part never
+// reaches the folder. With bad, a checksum file is 64 zeros and the name of the archive,
+// with no read of the folder, so a script gets the true archive and a checksum that
+// differs.
+func serveAsset(w http.ResponseWriter, r *http.Request, assets, rest string, bad bool) {
+	tag, file, ok := strings.Cut(rest, "/")
+	if !ok || !assetTagRE.MatchString(tag) || !assetFileRE.MatchString(file) {
+		http.NotFound(w, r)
+		return
+	}
+	if bad && strings.HasSuffix(file, checksumSuffix) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", 64), strings.TrimSuffix(file, checksumSuffix))
+		return
+	}
+	if assets == "" {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(assets, tag, file)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeFile(w, r, path)
+}
+
 // redirectHosts are the hosts that /redirect may name. "localhost." is the same
 // name with one dot at its end.
 var redirectHosts = map[string]bool{"127.0.0.1": true, "localhost": true, "localhost.": true, "::1": true}
@@ -266,8 +309,10 @@ func (w noStoreWriter) WriteHeader(code int) {
 // newHandler returns the server's handler: logging and no-store on every
 // response, then /upload (a multipart POST, logged after its body with the name,
 // size, and SHA-256 of its file), /auth (logged with ok, missing, or wrong for its
-// bearer token, never with the token), /204, /download, /redirect, /m4/trip, the
-// delayed /slow.html, and the files of o.Pages.
+// bearer token, never with the token), the asset routes /release/<tag>/<file> and
+// /release-bad/<tag>/<file> (the files of o.Assets, and with the second a wrong
+// checksum), /204, /download, /redirect, /m4/trip, the delayed /slow.html, and the
+// files of o.Pages.
 func newHandler(o Options) http.Handler {
 	delay := o.SlowDelay
 	if delay == 0 {
@@ -332,6 +377,14 @@ func newHandler(o Options) http.Handler {
 		}
 
 		writeLog(r, postForm(r))
+		if rest, ok := strings.CutPrefix(r.URL.Path, assetPrefix); ok {
+			serveAsset(w, r, o.Assets, rest, false)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, assetBadPrefix); ok {
+			serveAsset(w, r, o.Assets, rest, true)
+			return
+		}
 		switch r.URL.Path {
 		case "/204":
 			w.WriteHeader(http.StatusNoContent)
@@ -356,13 +409,15 @@ func newHandler(o Options) http.Handler {
 }
 
 // config holds the parsed flags. An empty pages or log keeps its default. addr6
-// is the second listen host with no brackets, or empty for none.
+// is the second listen host with no brackets, or empty for none. An empty assets
+// means no asset folder.
 type config struct {
 	addr      string
 	addr6     string
 	pages     string
 	log       string
 	slowDelay time.Duration
+	assets    string
 }
 
 // parseFlags parses args and writes any error to stderr.
@@ -376,6 +431,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs.StringVar(&c.pages, "pages", "", "pages directory (default <root>/test/pages)")
 	fs.StringVar(&c.log, "log", "", "log file, opened with append and create (default stdout)")
 	fs.DurationVar(&c.slowDelay, "slow-delay", defaultSlowDelay, "delay of /slow.html")
+	fs.StringVar(&c.assets, "assets", "", "folder of the release assets of a gate (default: none)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -550,7 +606,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "listening on http://%s\n", ln.Addr())
 	}
 
-	srv := &http.Server{Handler: newHandler(Options{Pages: pages, Log: logTo, SlowDelay: c.slowDelay})}
+	srv := &http.Server{Handler: newHandler(Options{Pages: pages, Log: logTo, SlowDelay: c.slowDelay, Assets: c.assets})}
 	if err := serve(ctx, srv, lns); err != nil {
 		return fail(err)
 	}

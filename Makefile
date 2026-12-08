@@ -250,6 +250,33 @@ acceptance-m4: gate-awake gate-preflight gate-run-tools
 acceptance-m4-lifecycle: gate-awake gate-run-tools
 	"$(GATE_BIN)/gaterun" run --table test/acceptance/m4/rows --step g2 --bin "$(GATE_BIN)" --record M4.md --evidence m4 $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
+.PHONY: gate-archive investigate-m5 acceptance-m5 acceptance-m5-lifecycle
+
+GATE_VERSIONS ?= 0.5.0 0.5.1
+GATE_NEXT_VERSION ?= 0.6.0
+VERSION_VAR := github.com/cleotev/browser_agent/internal/version.Release
+
+# The gate archives of M5 (#481, plan AM2 and AM5): an lbatest build in the archive form of
+# S12, one for each version, in $(GATE_BIN)/release/v<version>/. Also lba-next, an lbatest
+# build with the next protocol number. These are no release: each has the tag.
+gate-archive:
+	test/gate/archive.sh "$(GATE_BIN)" "$(VERSION_VAR)" "$(GATE_NEXT_VERSION)" $(GATE_VERSIONS)
+
+# The M5 investigation (#482): the rows K1 to K14 of test/investigate/m5. Until #482 the
+# script is a stub with no row. It reads GATE_DRY_RUN as investigate does.
+investigate-m5: gate-awake gate-preflight gate-run-tools gate-archive
+	M1_BIN="$(GATE_BIN)" test/investigate/m5/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G1 of M5 (#481): gaterun runs the g1 rows of test/acceptance/m5/rows. It starts scratch
+# Chromes, so it is not part of test. The preflight comes first after the hold.
+acceptance-m5: gate-awake gate-preflight gate-run-tools gate-archive
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m5/rows --step g1 --bin "$(GATE_BIN)" --record M5.md --evidence m5 $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
+# G2 of M5, after G1: the g2 rows of the same folder. It starts scratch Chromes, so it is
+# not part of test.
+acceptance-m5-lifecycle: gate-awake gate-run-tools gate-archive
+	"$(GATE_BIN)/gaterun" run --table test/acceptance/m5/rows --step g2 --bin "$(GATE_BIN)" --record M5.md --evidence m5 $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
+
 # No Chrome and no swiftc.
 toolsize: investigate-tool gate-lba
 	go build -o "$(GATE_BIN)/probe" ./test/probe
