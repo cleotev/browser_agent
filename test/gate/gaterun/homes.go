@@ -18,7 +18,8 @@ import (
 // This file makes a scratch home ready for rows: prepare, the copy of the extension,
 // setup, register, the pin of the toolbar button, the pairing, and the seed. It keeps
 // the order of cc2_prepare, cc1_pin, and cc1_bind of test/acceptance/m1_chrome.sh. A
-// row of M5 can leave the register out, or take the copy ext-next (homeSpec, #481).
+// row of M5 can leave the register out, or take the copy ext-next (homeSpec, #481), or
+// put each host of its home under a sandbox profile (sandbox.go, #493).
 
 const (
 	confirmWait = 40 * time.Second // The wait for the Confirm button of the pairing.
@@ -44,10 +45,11 @@ type home struct {
 
 // homeSpec is what the setup of a home takes from the row that makes it.
 type homeSpec struct {
-	tap        bool // The tap copy of the extension.
-	next       bool // The copy ext-next, with the next protocol number.
-	noSeed     bool // scratch setup --no-seed, and no Chrome start before the row.
-	noRegister bool // No lba register: the first start has no registration file.
+	tap        bool   // The tap copy of the extension.
+	next       bool   // The copy ext-next, with the next protocol number.
+	noSeed     bool   // scratch setup --no-seed, and no Chrome start before the row.
+	noRegister bool   // No lba register: the first start has no registration file.
+	sandbox    string // The row field sandbox: each host of the home runs under this profile (#493).
 }
 
 // chromeActs are the acts on the scratch Chrome of a home: its start and its stop,
@@ -203,6 +205,13 @@ func (e *engine) setupHome(h *home, s homeSpec, profiles []string) error {
 	if !s.noRegister {
 		if out, err := runTool(e.envOf(h), e.launch.lba, "register"); err != nil {
 			return prereq("lba register failed: %v: %s", err, oneLine(out))
+		}
+		// A home of a row with sandbox (#493): the registration file names a wrapper, so
+		// each host of this home runs under the profile, from the first Chrome start on.
+		if s.sandbox != "" {
+			if err := e.sandboxHost(h, s.sandbox); err != nil {
+				return prereq("the sandbox wrapper of the host: %v", err)
+			}
 		}
 	}
 

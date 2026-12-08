@@ -7,14 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cleotev/browser_agent/test/gate/scratch"
+	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
 var (
@@ -68,8 +71,13 @@ func validate(t *Table) error {
 		}
 		seen[key] = r
 	}
+	// The repository root, found only when a row has the field sandbox.
+	root := sync.OnceValues(repo.Root)
 	for _, r := range t.Rows {
 		if err := validateRow(r); err != nil {
+			return rowError(r, err)
+		}
+		if err := sandboxFile(r, root); err != nil {
 			return rowError(r, err)
 		}
 	}
@@ -129,6 +137,9 @@ func validateRow(r *Row) error {
 		}
 	}
 	if err := validateChrome(r); err != nil {
+		return err
+	}
+	if err := validateSandbox(r); err != nil {
 		return err
 	}
 
@@ -208,6 +219,50 @@ func validateChrome(r *Row) error {
 		return errors.New("chrome: ext: \"next\" needs own_home: true and profile_seed: false")
 	case c.Ext == extNext && c.Tap:
 		return errors.New("chrome: ext: \"next\" excludes tap: true")
+	}
+	return nil
+}
+
+// validateSandbox holds the rules of the row field sandbox that read only the row
+// (#493). The setup of the home writes the wrapper of the host into the registration
+// file, so the home is the home of this row alone and has that file. The tap copy sends
+// requests of its own, so a row with a profile runs on the plain copy.
+func validateSandbox(r *Row) error {
+	c := r.Chrome
+	switch {
+	case r.Sandbox == "":
+		return nil
+	case !sandboxNameForm.MatchString(r.Sandbox):
+		return fmt.Errorf("sandbox: the value %q is not a name of small letters, digits, and -", r.Sandbox)
+	case c.Off:
+		return errors.New("sandbox: needs a Chrome, and the row has chrome: false")
+	case !c.OwnHome:
+		return errors.New("sandbox: needs own_home: true")
+	case c.Tap:
+		return errors.New("sandbox: excludes tap: true")
+	case !c.Registered:
+		return errors.New("sandbox: excludes registered: false")
+	}
+	for _, key := range r.clientKeys() {
+		if r.Clients[key].Program != "" {
+			return fmt.Errorf("sandbox: client %s has a program, and a row with sandbox starts only <bin>/lba", key)
+		}
+	}
+	return nil
+}
+
+// sandboxFile is the rule of the field sandbox that reads the tree: the value names a
+// profile file of test/gate/sandbox. root finds the repository root.
+func sandboxFile(r *Row, root func() (string, error)) error {
+	if r.Sandbox == "" {
+		return nil
+	}
+	dir, err := root()
+	if err != nil {
+		return fmt.Errorf("sandbox: %w", err)
+	}
+	if info, err := os.Stat(sandboxProfile(dir, r.Sandbox)); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("sandbox: no profile file %s/%s.sb", sandboxDir, r.Sandbox)
 	}
 	return nil
 }
@@ -355,6 +410,8 @@ func (v *rowCheck) call(c *CallStep) error {
 		switch {
 		case c.Tool == "":
 			return errors.New("no tool")
+		case c.Tool == "browser_launch" && v.row.Sandbox == sandboxNoNetwork:
+			return errors.New(`a row with sandbox: "no-network" has no browser_launch call`)
 		case c.Args != nil && !isObject(c.Args):
 			return errors.New("args is a JSON object")
 		case c.Expect == nil:

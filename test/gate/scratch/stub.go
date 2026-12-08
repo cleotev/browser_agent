@@ -160,7 +160,7 @@ func writeStubHost(l Layout, id string, logs stubLogs) error {
 	script := filepath.Join(l.Gate(), "host.sh")
 	body := fmt.Sprintf("#!/bin/sh\n"+
 		"echo \"argv=$* parent=$(ps -o command= -p $PPID) root=$%s\" >> %s\n"+
-		"cat >> %s\n", EnvRoot, shellQuote(logs.host), shellQuote(logs.port))
+		"cat >> %s\n", EnvRoot, ShellQuote(logs.host), ShellQuote(logs.port))
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		return fmt.Errorf("scratch: host script: %w", err)
 	}
