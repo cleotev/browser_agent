@@ -1,18 +1,26 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 // These tests run from cmd/lba, so the repository root is two levels up.
@@ -22,7 +30,15 @@ const (
 	skipTsc = "skip: extension/package.json not found, no tsc step"
 	skipNpm = "skip: extension/package.json not found, no npm test"
 
-	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
+	// bedVersion is the text of VERSION in a make bed. A bed is in no git tree, so its
+	// commit is none.
+	bedVersion = "9.8.7"
+
+	goBuildCall = "go CGO_ENABLED=0 build -ldflags -X github.com/cleotev/browser_agent/internal/version.Release=" +
+		bedVersion + " -X github.com/cleotev/browser_agent/internal/version.Commit=none -o lba ./cmd/lba"
+	// setVersionCall is the stamp step of build, in a bed with the extension.
+	setVersionCall = "node extension/scripts/set_version.mjs " + bedVersion
+
 	goTestCall    = "go CGO_ENABLED=0 test -count=1 ./..."
 	goTagTestCall = "go CGO_ENABLED=0 test -count=1 -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
@@ -66,6 +82,16 @@ func readRepoFile(t *testing.T, name string) string {
 	return string(b)
 }
 
+// trackedFiles returns the tracked files of the repository, or those below the paths.
+func trackedFiles(t *testing.T, paths ...string) []string {
+	t.Helper()
+	out := runInRoot(t, "git", append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if out == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+}
+
 // runInRoot runs a tool from the repository root with cgo off, as make does.
 func runInRoot(t *testing.T, name string, args ...string) string {
 	t.Helper()
@@ -82,9 +108,10 @@ func runInRoot(t *testing.T, name string, args ...string) string {
 func TestGoModPins(t *testing.T) {
 	needTool(t, "go")
 	var mod struct {
-		Module  struct{ Path string }
-		Go      string
-		Require []struct{ Path, Version string }
+		Module    struct{ Path string }
+		Go        string
+		Toolchain string
+		Require   []struct{ Path, Version string }
 	}
 	if err := json.Unmarshal([]byte(runInRoot(t, "go", "mod", "edit", "-json")), &mod); err != nil {
 		t.Fatal(err)
@@ -94,6 +121,10 @@ func TestGoModPins(t *testing.T) {
 	}
 	if want := "1.27"; mod.Go != want {
 		t.Errorf("go = %q, want %q", mod.Go, want)
+	}
+	// make release builds with this toolchain by name (spec 17.6, D3).
+	if want := "go1.27."; !strings.HasPrefix(mod.Toolchain, want) {
+		t.Errorf("toolchain = %q, want a line that starts with %s", mod.Toolchain, want)
 	}
 	pinned := map[string]string{}
 	for _, r := range mod.Require {
@@ -118,8 +149,16 @@ func TestSpikeOutOfBuild(t *testing.T) {
 	if strings.Contains(out, "research") {
 		t.Errorf("go list has a research package:\n%s", out)
 	}
-	first, _, _ := strings.Cut(readRepoFile(t, "research/go_middleware_spike.go"), "\n")
-	if first != "//go:build ignore" {
+	// The public tree has no research/ (release/private.txt), so the spike is read only
+	// where it exists.
+	spike, err := os.ReadFile(filepath.Join(repoRoot, "research/go_middleware_spike.go"))
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _, _ := strings.Cut(string(spike), "\n"); first != "//go:build ignore" {
 		t.Errorf("spike first line = %q, want the ignore tag", first)
 	}
 }
@@ -368,7 +407,7 @@ func TestPrivateKeyMark(t *testing.T) {
 
 func TestNoPrivateKeyTracked(t *testing.T) {
 	needGitTree(t)
-	names := strings.Split(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z"), "\x00"), "\x00")
+	names := trackedFiles(t)
 	if len(names) < 2 {
 		t.Fatalf("git ls-files found %d files", len(names))
 	}
@@ -411,6 +450,11 @@ func TestGitignoreRules(t *testing.T) {
 		"test/gate/bin/uidrive":        true,
 		"test/gate/bin/scratch":        true,
 		"test/gate/uidrive/main.swift": false,
+		// The folder release/ holds the built files of make release beside its tracked
+		// text files.
+		"release/lba-0.5.0-darwin-arm64.tar.gz": true,
+		"release/lba":                           true,
+		"release/private.txt":                   false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
 		// an unanchored "lba" rule would pass on cmd/lba/main.go.
@@ -471,6 +515,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	b := &makeBed{dir: t.TempDir(), bin: t.TempDir()}
 	b.log = filepath.Join(b.bin, "calls.log")
 	writeFile(t, filepath.Join(b.dir, "Makefile"), readRepoFile(t, "Makefile"), 0o644)
+	writeFile(t, b.path("VERSION"), bedVersion+"\n", 0o644)
 
 	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, "")
 	// npm ci empties node_modules, as real npm does, so no stamp from before
@@ -483,6 +528,8 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	const localTsc = `local tsc in ${PWD##*/}:`
 	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
 	writeStub(t, filepath.Join(b.bin, "swiftc"), "swiftc", opts.swiftFail, "")
+	// The stamp step of build. The stub writes no file.
+	writeStub(t, filepath.Join(b.bin, "node"), "node", stubFail{}, "")
 	// A test reaches this stub with GATE_BIN=<b.bin> on the make line.
 	writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{}, "")
 	// The display hold of a live gate target. The stub starts no caffeinate, and it leaves
@@ -558,24 +605,33 @@ func writeStub(t *testing.T, path, label string, fail stubFail, after string) {
 	writeFile(t, path, script+after, 0o755)
 }
 
+// makeEnv is the environment with no make variable, so that an outer make test does
+// not leak flags into a make that a test runs.
+func makeEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "MAKEFLAGS" && name != "MFLAGS" && name != "MAKELEVEL" {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // make runs the targets. The stubs come first on PATH, and the rest of PATH stays
 // for make and sh. CGO_ENABLED=1 shows that the Makefile value wins, and the
-// make variables are dropped so that an outer make test does not leak flags in.
+// make variables are dropped so that an outer make test does not leak flags in. git
+// does not look above the bed for a tree, so the commit of each bed is none.
 func (b *makeBed) make(t *testing.T, targets ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("make", targets...)
 	cmd.Dir = b.dir
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name != "MAKEFLAGS" && name != "MFLAGS" && name != "MAKELEVEL" {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	cmd.Env = append(cmd.Env,
+	cmd.Env = append(makeEnv(),
 		"PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CGO_ENABLED=1",
 		"STUB_BIN="+b.bin,
 		"STUB_LOG="+b.log,
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(b.dir),
 	)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -654,7 +710,7 @@ func TestMakeDefaultGoalIsBuild(t *testing.T) {
 		want      []string
 	}{
 		{"no extension", false, []string{goBuildCall}},
-		{"extension", true, []string{goBuildCall, tscCall}},
+		{"extension", true, []string{goBuildCall, setVersionCall, tscCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: tc.extension, nodeModules: tc.extension})
@@ -688,22 +744,22 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 		prepare      func(*testing.T, *makeBed)
 		want         []string
 	}{
-		{"build runs npm ci", "build", false, nil, []string{goBuildCall, npmCiCall, tscCall}},
-		{"build keeps node_modules", "build", true, nil, []string{goBuildCall, tscCall}},
+		{"build runs npm ci", "build", false, nil, []string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
+		{"build keeps node_modules", "build", true, nil, []string{goBuildCall, setVersionCall, tscCall}},
 		{"test runs npm ci", "test", false, nil, []string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"test keeps node_modules", "test", true, nil, []string{goTestCall, goTagTestCall, npmTestCall}},
 		{"build reinstalls after a lockfile change", "build", true, changed(lockPath),
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"test reinstalls after a lockfile change", "test", true, changed(lockPath),
 			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"build reinstalls after a package.json change", "build", true, changed(packagePath),
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"build repairs a cut-off install", "build", true, noStamp,
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"test repairs a cut-off install", "test", true, noStamp,
 			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"build keeps a stamp as old as the lockfile", "build", true, sameTime,
-			[]string{goBuildCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, tscCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: true, nodeModules: tc.nodeModules})
@@ -732,7 +788,7 @@ func TestMakeInstallsOnce(t *testing.T) {
 			t.Fatalf("make build: %v\n%s", err, out)
 		}
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goBuildCall, tscCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, tscCall, goBuildCall, setVersionCall, tscCall)
 }
 
 // Under -j, two targets must share one install, in the order they were named.
@@ -741,7 +797,7 @@ func TestMakeParallelTargetsInstallOnce(t *testing.T) {
 	if out, err := b.make(t, "-j2", "build", "test"); err != nil {
 		t.Fatalf("make: %v\n%s", err, out)
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goTestCall, goTagTestCall, npmTestCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, tscCall, goTestCall, goTagTestCall, npmTestCall)
 }
 
 func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
@@ -749,7 +805,7 @@ func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
 		target  string
 		goCalls []string
 	}{
-		{"build", []string{goBuildCall}},
+		{"build", []string{goBuildCall, setVersionCall}},
 		{"test", []string{goTestCall, goTagTestCall}},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
@@ -780,7 +836,7 @@ func TestMakeRetriesAfterFailedUpdate(t *testing.T) {
 			t.Fatal("the failed update removed the old stamp")
 		}
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, goBuildCall, npmCiCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, goBuildCall, setVersionCall, npmCiCall)
 }
 
 func TestMakeFailsWithoutLockfile(t *testing.T) {
@@ -789,8 +845,8 @@ func TestMakeFailsWithoutLockfile(t *testing.T) {
 		goCalls     []string
 		nodeModules bool
 	}{
-		{"build", []string{goBuildCall}, false},
-		{"build", []string{goBuildCall}, true}, // a stamp must not hide the loss
+		{"build", []string{goBuildCall, setVersionCall}, false},
+		{"build", []string{goBuildCall, setVersionCall}, true}, // a stamp must not hide the loss
 		{"test", []string{goTestCall, goTagTestCall}, false},
 		{"test", []string{goTestCall, goTagTestCall}, true},
 	} {
@@ -839,11 +895,11 @@ func TestMakeTestFailsOnGoFailure(t *testing.T) {
 func TestMakeBuildFailsOnTscFailure(t *testing.T) {
 	t.Run("tsc fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}}
-		wantMakeFails(t, opts, "build", 5, goBuildCall, tscCall)
+		wantMakeFails(t, opts, "build", 5, goBuildCall, setVersionCall, tscCall)
 	})
 	t.Run("npm ci fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 4}}
-		wantMakeFails(t, opts, "build", 4, goBuildCall, npmCiCall)
+		wantMakeFails(t, opts, "build", 4, goBuildCall, setVersionCall, npmCiCall)
 	})
 }
 
@@ -1261,4 +1317,421 @@ func TestExtensionFilesTracked(t *testing.T) {
 	for _, name := range []string{packagePath, lockPath, "extension/manifest.json"} {
 		runInRoot(t, "git", "ls-files", "--error-unmatch", name)
 	}
+}
+
+// versionForm is MAJOR.MINOR.PATCH (spec 17.6, S1).
+var versionForm = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// repoVersion returns the one line of the file VERSION, which must have the form
+// MAJOR.MINOR.PATCH and a newline at its end.
+func repoVersion(t *testing.T) string {
+	t.Helper()
+	text := readRepoFile(t, "VERSION")
+	v, ok := strings.CutSuffix(text, "\n")
+	if !ok || !versionForm.MatchString(v) {
+		t.Fatalf("VERSION = %q, want one line MAJOR.MINOR.PATCH", text)
+	}
+	return v
+}
+
+// VERSION is the one source of the version (spec 17.6, S1). The stamp step of make build
+// writes it into the three extension files and into the default of version.Release, so
+// after a change of VERSION with no make build this test fails. This test program has no
+// stamp, so version.Release is the default here.
+func TestVersionFiles(t *testing.T) {
+	want := repoVersion(t)
+	var manifest, pkg struct{ Version string }
+	var lock struct {
+		Version  string
+		Packages map[string]lockedPackage
+	}
+	for name, v := range map[string]any{"extension/manifest.json": &manifest, packagePath: &pkg, lockPath: &lock} {
+		if err := json.Unmarshal([]byte(readRepoFile(t, name)), v); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for place, got := range map[string]string{
+		"extension/manifest.json":             manifest.Version,
+		packagePath:                           pkg.Version,
+		lockPath:                              lock.Version,
+		lockPath + `, packages[""]`:           lock.Packages[""].Version,
+		"version.Release of internal/version": version.Release,
+	} {
+		if got != want {
+			t.Errorf("%s has the version %q, VERSION has %q: run make build", place, got, want)
+		}
+	}
+
+	// The two fixed addresses of the program (plan AM38).
+	if want := "https://github.com/cleotev/browser_agent/blob/main/docs/user/"; version.DocsBase != want {
+		t.Errorf("version.DocsBase = %q, want %q", version.DocsBase, want)
+	}
+	if want := "https://github.com/cleotev/browser_agent#quick-start"; version.QuickStart != want {
+		t.Errorf("version.QuickStart = %q, want %q", version.QuickStart, want)
+	}
+}
+
+// Each version has its entry in the changelog (docs/RELEASE.md, "Before a release"). No
+// build step writes it, so it is not a part of TestVersionFiles, which make build alone
+// must make pass.
+func TestChangelogHasTheVersion(t *testing.T) {
+	want := repoVersion(t)
+	for line := range strings.Lines(readRepoFile(t, "CHANGELOG.md")) {
+		if rest, ok := strings.CutPrefix(line, "## "+want); ok && (rest == "\n" || strings.HasPrefix(rest, " ")) {
+			return
+		}
+	}
+	t.Errorf("CHANGELOG.md has no line that starts with ## %s", want)
+}
+
+// makefileVar returns the value of a := variable of the Makefile.
+func makefileVar(t *testing.T, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^` + name + ` := (\S+)$`).FindStringSubmatch(readRepoFile(t, "Makefile"))
+	if m == nil {
+		t.Fatalf("the Makefile has no line %s := <value>", name)
+	}
+	return m[1]
+}
+
+// The stamp must reach the program: the test reads the variable names from the
+// Makefile and the values from the output of the built program. The program has no tag,
+// and lba version reads and writes no file, so this run touches nothing of the user.
+func TestVersionStamp(t *testing.T) {
+	needTool(t, "go")
+	dir := t.TempDir()
+	// printed builds ./cmd/lba with the flags and returns what lba version prints.
+	printed := func(name string, flags ...string) string {
+		bin := filepath.Join(dir, name)
+		runInRoot(t, "go", slices.Concat([]string{"build"}, flags, []string{"-o", bin, "./cmd/lba"})...)
+		return wantOK(t, exec.Command(bin, "version"))
+	}
+
+	stamp := "-X " + makefileVar(t, "VERSION_VAR") + "=9.8.7 -X " + makefileVar(t, "COMMIT_VAR") + "=abc123"
+	if got, want := printed("stamped", "-ldflags", stamp), versionText("9.8.7", "abc123"); got != want {
+		t.Errorf("with the stamp %q: lba version printed %q, want %q", stamp, got, want)
+	}
+	if got, want := printed("plain"), versionText(repoVersion(t), "none"); got != want {
+		t.Errorf("with no stamp: lba version printed %q, want %q", got, want)
+	}
+}
+
+// The form of the release archive and of its checksum file (spec 17.6, S12; plan AM55),
+// which install.sh and the gate archives use. The bed has the real tar, shasum, cp,
+// chmod, and touch behind its stubs. Two beds whose files have other times must give the
+// same archive bytes.
+func TestMakeReleaseArchive(t *testing.T) {
+	needTool(t, "tar")
+	needTool(t, "shasum")
+	const archive = "lba-" + bedVersion + "-darwin-arm64.tar.gz"
+	// pack runs the target in a new bed, whose three files have the time when, and
+	// returns the release folder.
+	pack := func(t *testing.T, when time.Time) string {
+		t.Helper()
+		b := newMakeBed(t, bedOptions{})
+		dir := t.TempDir()
+		// The modes are not those of the archive, so the recipe must set them.
+		for path, mode := range map[string]os.FileMode{
+			filepath.Join(dir, "lba"): 0o700, b.path("LICENSE"): 0o600, b.path("NOTICE"): 0o664,
+		} {
+			writeFile(t, path, "the file "+filepath.Base(path)+"\n", mode)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if out, err := b.make(t, "release-archive", "RELEASE_DIR="+dir); err != nil {
+			t.Fatalf("make release-archive: %v\n%s", err, out)
+		}
+		b.wantCalls(t)
+		return dir
+	}
+	dir := pack(t, time.Now().Add(-time.Hour))
+
+	var names []string
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"lba", archive, archive + ".sha256"}; !slices.Equal(names, want) {
+		t.Errorf("the release folder holds %q, want %q", names, want)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zr.ModTime.IsZero() {
+		t.Errorf("the gzip header has the time %v, want none", zr.ModTime)
+	}
+	type member struct {
+		name, owner, group string
+		uid, gid           int
+		mode               int64
+		when               time.Time
+	}
+	var got []member
+	for tr := tar.NewReader(zr); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, member{h.Name, h.Uname, h.Gname, h.Uid, h.Gid, h.Mode, h.ModTime.UTC()})
+	}
+	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	want := []member{
+		{"lba", "root", "wheel", 0, 0, 0o755, fixed},
+		{"LICENSE", "root", "wheel", 0, 0, 0o644, fixed},
+		{"NOTICE", "root", "wheel", 0, 0, 0o644, fixed},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the archive members:\n got %v\nwant %v", got, want)
+	}
+
+	// One line: the 64 hex digits, two spaces, and the name with no folder, as
+	// shasum -a 256 -c reads it.
+	sum, err := os.ReadFile(filepath.Join(dir, archive+".sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x  %s\n", sha256.Sum256(data), archive); string(sum) != want {
+		t.Errorf("the checksum file = %q, want %q", sum, want)
+	}
+
+	other, err := os.ReadFile(filepath.Join(pack(t, time.Now().Add(-48*time.Hour)), archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, other) {
+		t.Error("two beds with other file times gave other archive bytes")
+	}
+}
+
+// make vulncheck runs one exact version of govulncheck, never latest (plan AM43). The
+// stub go runs nothing: the real run sends module names to vuln.go.dev, so no test makes
+// it. TestMakeTestRunsGatePackages pins the calls of make test, which has no such call.
+func TestMakeVulncheck(t *testing.T) {
+	b := newMakeBed(t, bedOptions{})
+	if out, err := b.make(t, "vulncheck"); err != nil {
+		t.Fatalf("make vulncheck: %v\n%s", err, out)
+	}
+	pin := makefileVar(t, "GOVULNCHECK_VERSION")
+	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(pin) {
+		t.Errorf("GOVULNCHECK_VERSION = %q, want an exact version v<digits>.<digits>.<digits>", pin)
+	}
+	b.wantCalls(t, "go CGO_ENABLED=0 run golang.org/x/vuln/cmd/govulncheck@"+pin+" ./cmd/lba")
+}
+
+// privateLines is the private list of the public tree (plan AM37). release/private.txt
+// must have the same lines.
+var privateLines = []string{
+	"research/",
+	"prototypes/",
+	"SPEC_SUMMARY.html",
+	"docs/M*_PROJECT_PLAN.md",
+	"docs/M*_ISSUE_DRAFTS.md",
+	"docs/M*_RESEARCH_NOTES.md",
+	"docs/M*_REVIEW_NOTES.md",
+	"docs/M*_CONTRACT_APPENDIX.md",
+}
+
+// publicDocs is the public list for the folder docs/. A tracked path of docs/ that is in
+// neither list needs a decision before it can go out.
+var publicDocs = []string{"docs/DEV_SETUP.md", "docs/RELEASE.md", "docs/user/*"}
+
+// listed reports whether a line of the list matches the slash path. A line that ends
+// with / is a folder with each file below it, and a * is each run of characters with
+// no /, also in a folder line. This is the match code of the test, which is not the one
+// of the recipe.
+func listed(t *testing.T, list []string, path string) bool {
+	t.Helper()
+	for _, line := range list {
+		// A folder line matches one of the folders above the file.
+		name, folder := strings.CutSuffix(line, "/")
+		target := path
+		if folder {
+			target = pathpkg.Dir(path)
+		}
+		for ; target != "."; target = pathpkg.Dir(target) {
+			ok, err := pathpkg.Match(name, target)
+			if err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+			if ok {
+				return true
+			}
+			if !folder {
+				break
+			}
+		}
+	}
+	return false
+}
+
+// treeFiles returns each file and each link below dir as a slash path, with its bytes
+// (the target of a link). It leaves out the folder .git.
+func treeFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir() && rel == ".git":
+			return filepath.SkipDir
+		case d.IsDir():
+			return nil
+		case d.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			files[filepath.ToSlash(rel)] = []byte(target)
+			return err
+		}
+		body, err := os.ReadFile(path)
+		files[filepath.ToSlash(rel)] = body
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// publicTree runs the real make public-tree of the repository root with vars.
+func publicTree(t *testing.T, vars ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("make", append([]string{"public-tree"}, vars...)...)
+	cmd.Dir = repoRoot
+	cmd.Env = makeEnv()
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// The public tree is what gate step PUB pushes, and a push cannot be undone (plan AM37).
+// The target reads HEAD, so this test sees a change only after its commit. It also passes
+// in the public tree itself: there the recipe finds no private path, and git ls-files
+// docs has only public paths.
+func TestPublicTree(t *testing.T) {
+	needGitTree(t)
+	needTool(t, "make")
+	needTool(t, "tar")
+	dir := t.TempDir()
+	if out, err := publicTree(t, "PUBLIC_DIR="+dir); err != nil {
+		t.Fatalf("make public-tree: %v\n%s", err, out)
+	}
+	tree := treeFiles(t, dir)
+	for _, name := range []string{"Makefile", "go.mod", "VERSION", "LICENSE", "docs/DEV_SETUP.md", "release/private.txt"} {
+		if _, ok := tree[name]; !ok {
+			t.Errorf("the public tree has no %s", name)
+		}
+	}
+
+	// (1) No private path, and the file of the tree has the private list of this test.
+	var lines []string
+	for line := range strings.Lines(string(tree["release/private.txt"])) {
+		if line = strings.TrimSuffix(line, "\n"); line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	for _, line := range privateLines {
+		if !slices.Contains(lines, line) {
+			t.Errorf("release/private.txt has no line %s", line)
+		}
+	}
+	for _, line := range lines {
+		if !slices.Contains(privateLines, line) {
+			t.Errorf("release/private.txt has the line %s, which the private list of this test does not have", line)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		if listed(t, privateLines, path) {
+			t.Errorf("the public tree has the private path %s", path)
+		}
+	}
+
+	// (2) No file with the home path. Gate step REL runs on the computer of the author,
+	// so there this is the home path of the author. The path comes from the system, so
+	// this file holds no account name.
+	if home, err := os.UserHomeDir(); err != nil || len(home) < 2 {
+		t.Errorf("no home path to look for: %q, %v", home, err)
+	} else {
+		for _, path := range slices.Sorted(maps.Keys(tree)) {
+			if bytes.Contains(tree[path], []byte(home)) {
+				t.Errorf("%s holds the home path %s: write ~ in its place", path, home)
+			}
+		}
+	}
+
+	// (3) Each tracked path of docs/ is in one of the two lists.
+	for _, path := range trackedFiles(t, "docs") {
+		if !listed(t, privateLines, path) && !listed(t, publicDocs, path) {
+			t.Errorf("%s is in neither list. decide: public or private", path)
+		}
+	}
+
+	// A document commit (plan AM48): only the four names change, and only when VERSION of
+	// the folder is the one of HEAD.
+	docs := func(path string) bool {
+		return path == "README.md" || path == "SECURITY.md" || path == "CHANGELOG.md" || strings.HasPrefix(path, "docs/user/")
+	}
+	t.Run("DOCS_ONLY", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "VERSION"), string(tree["VERSION"]), 0o644)
+		writeFile(t, filepath.Join(dir, "other/kept.txt"), "kept\n", 0o644)
+		writeFile(t, filepath.Join(dir, "docs/user/OLD.md"), "a document that HEAD does not have\n", 0o644)
+		if out, err := publicTree(t, "PUBLIC_DIR="+dir, "DOCS_ONLY=1"); err != nil {
+			t.Fatalf("make public-tree DOCS_ONLY=1: %v\n%s", err, out)
+		}
+		// What the folder must hold: its two other files as they were, and each
+		// document of HEAD. docs/user/OLD.md must be gone.
+		want := map[string][]byte{"VERSION": tree["VERSION"], "other/kept.txt": []byte("kept\n")}
+		for path, body := range tree {
+			if docs(path) {
+				want[path] = body
+			}
+		}
+		if _, ok := want["CHANGELOG.md"]; !ok {
+			t.Error("HEAD has no CHANGELOG.md")
+		}
+		got := treeFiles(t, dir)
+		for _, path := range slices.Sorted(maps.Keys(got)) {
+			if body, ok := want[path]; !ok {
+				t.Errorf("the folder has %s after the document commit", path)
+			} else if !bytes.Equal(got[path], body) {
+				t.Errorf("%s is not as it must be after the document commit", path)
+			}
+		}
+		for path := range want {
+			if _, ok := got[path]; !ok {
+				t.Errorf("no %s after the document commit", path)
+			}
+		}
+	})
+	t.Run("DOCS_ONLY with another VERSION", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "VERSION"), "0.0.1\n", 0o644)
+		writeFile(t, filepath.Join(dir, "CHANGELOG.md"), "old\n", 0o644)
+		before := treeFiles(t, dir)
+		out, err := publicTree(t, "PUBLIC_DIR="+dir, "DOCS_ONLY=1")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(out, "VERSION of HEAD differs") {
+			t.Errorf("make public-tree DOCS_ONLY=1: %v, want a failure that names VERSION\n%s", err, out)
+		}
+		if after := treeFiles(t, dir); !maps.EqualFunc(before, after, bytes.Equal) {
+			t.Errorf("the failed run changed the folder: %q", slices.Sorted(maps.Keys(after)))
+		}
+	})
 }

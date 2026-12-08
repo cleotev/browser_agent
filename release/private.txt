@@ -1,0 +1,12 @@
+# The private paths of the repository (plan AM37). make public-tree leaves each of them
+# out of the public tree, and TestPublicTree checks the tree. One pattern in each line. A
+# line that ends with / is a folder with each file below it. A * stands for each run of
+# characters with no /. An empty line and a line that starts with # do not count.
+research/
+prototypes/
+SPEC_SUMMARY.html
+docs/M*_PROJECT_PLAN.md
+docs/M*_ISSUE_DRAFTS.md
+docs/M*_RESEARCH_NOTES.md
+docs/M*_REVIEW_NOTES.md
+docs/M*_CONTRACT_APPENDIX.md

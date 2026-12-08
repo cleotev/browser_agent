@@ -244,15 +244,27 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 			l.served = list
 		}
 	}
-	seen := map[string]*fileOut{}
-	for _, b := range blocks {
-		for _, s := range b.Argv {
-			word, err := expand(s, ref)
+	// words fills the references of a word list of argv, version, or stop. A word of
+	// the template that starts with ~/ is below the home of the runner, as log and keep
+	// are, so no template holds a home path. The value of a reference stays as it is.
+	words := func(list []string) ([]string, error) {
+		var out []string
+		for _, s := range list {
+			word, err := expand(homePath(s), ref)
 			if err != nil {
 				return nil, tplErr(err)
 			}
-			l.argv = append(l.argv, word)
+			out = append(out, word)
 		}
+		return out, nil
+	}
+	seen := map[string]*fileOut{}
+	for _, b := range blocks {
+		argv, err := words(b.Argv)
+		if err != nil {
+			return nil, err
+		}
+		l.argv = append(l.argv, argv...)
 		for name, s := range b.Env {
 			// A variable whose whole value is a sampling reference with null is not set.
 			if key, ok := strings.CutPrefix(s, "$sampling_"); ok && slices.Contains(samplingKeys, key) {
@@ -310,19 +322,11 @@ func (t *tables) buildLaunch(p *planned, v values, dry bool) (*launch, error) {
 			return nil, tplErr(fmt.Errorf("the file %s is no valid JSON after the references", f.path))
 		}
 	}
-	for _, s := range tpl.Version {
-		word, err := expand(s, ref)
-		if err != nil {
-			return nil, tplErr(err)
-		}
-		l.version = append(l.version, word)
+	if l.version, err = words(tpl.Version); err != nil {
+		return nil, err
 	}
-	for _, s := range tpl.Stop {
-		word, err := expand(s, ref)
-		if err != nil {
-			return nil, tplErr(err)
-		}
-		l.stop = append(l.stop, word)
+	if l.stop, err = words(tpl.Stop); err != nil {
+		return nil, err
 	}
 	return l, nil
 }

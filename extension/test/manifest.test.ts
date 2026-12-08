@@ -118,8 +118,12 @@ test("manifest.json fields match the contract", () => {
   assert.equal(m.minimum_chrome_version, "125");
 });
 
-test("manifest version equals package version", () => {
-  assert.equal(manifest().version, packageJson().version);
+// The file VERSION is the one source (spec 17.6, S1). The stamp step of make build writes
+// it into both files, so after a change of VERSION this fails until make build runs.
+test("manifest version and package version equal the file VERSION", () => {
+  const version = readFileSync(join(REPO_DIR, "VERSION"), "utf8").trim();
+  assert.equal(manifest().version, version);
+  assert.equal(packageJson().version, version);
 });
 
 test("missingPaths reports a missing file", () => {

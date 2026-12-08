@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,8 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/install"
+	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 	"github.com/cleotev/browser_agent/test/fakeext"
 )
 
@@ -72,6 +76,35 @@ func wantUsage(t *testing.T, args []string) {
 func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
+
+// The help text has one line for each mode (spec 17.6, S7).
+func TestUsageNamesEachMode(t *testing.T) {
+	lines := strings.Split(strings.TrimSuffix(usage, "\n"), "\n")
+	var modes []string
+	for _, line := range lines[1:] {
+		modes = append(modes, strings.Fields(line)[0])
+	}
+	if want := []string{"mcp", "register", "unregister", "version", "host"}; lines[0] != "usage: lba <mode>" || !slices.Equal(modes, want) {
+		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
+	}
+}
+
+// lba version prints four lines on stdout (spec 17.6, S8), and it takes no other
+// argument. TestVersionStamp has the values of a build with a stamp.
+func TestVersionCommand(t *testing.T) {
+	root := newRoot(t)
+	if got, want := wantOK(t, lbaCmd(t, root, "version")), versionText(version.Release, "none"); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	wantCmdUsage(t, lbaCmd(t, root, "version", "x"))
+}
+
+// versionText is what lba version prints for a release version and a commit. The
+// program under test is a build of the toolchain that runs this test.
+func versionText(release, commit string) string {
+	return fmt.Sprintf("lba %s\ncommit %s\nprotocol %d\ngo %s\n",
+		release, commit, proto.ProtocolVersion, strings.TrimPrefix(runtime.Version(), "go"))
+}
 
 // lbaBin returns the path of the lbatest binary.
 func lbaBin(t *testing.T) string {
