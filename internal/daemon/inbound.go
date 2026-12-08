@@ -33,7 +33,7 @@ func (d *Daemon) readLoop(l *link) {
 		skew := isHello && h.Protocol != proto.ProtocolVersion &&
 			(h.From == proto.FromHost || h.From == proto.FromExtension)
 		if skew {
-			d.markMismatch(l, *versionError(h.From, h.Protocol))
+			d.markMismatch(l, *versionError(h.From, h.Protocol, sideRelease(h.From, h.LBA, h.Extension)))
 		}
 		e, err := proto.Decode(raw)
 		switch {
@@ -43,12 +43,29 @@ func (d *Daemon) readLoop(l *link) {
 			d.inbound(l, versionsOnly(h))
 		default:
 			if v, ok := proto.PeekV(raw); ok && v != proto.ProtocolVersion {
-				d.markMismatch(l, *versionError(proto.FromExtension, v))
+				d.markMismatch(l, *versionError(proto.FromExtension, v, d.extVersionOf(l)))
 			} else {
 				d.logf("link %d: bad line: %v", l.seq, err)
 			}
 		}
 	}
+}
+
+// extVersionOf returns the extension release that l knows, "" with none. It takes
+// d.mu apart from markMismatch, which takes it too.
+func (d *Daemon) extVersionOf(l *link) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return l.extVersion
+}
+
+// sideRelease returns the release of a hello from the side from: the host sends
+// lba_version, and the extension sends extension_version (spec 17.6, S2).
+func sideRelease(from, lba, extension string) string {
+	if from == proto.FromExtension {
+		return extension
+	}
+	return lba
 }
 
 // inbound routes one message from a host. It never blocks, so a slow call cannot
@@ -137,10 +154,13 @@ func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	}
 }
 
-// onHostHello marks that the host has spoken, checks its version, and greets it.
+// onHostHello marks that the host has spoken, keeps its release, checks its
+// version, and greets it. Each host hello replaces the release, and a hello with
+// none leaves it empty (E9).
 func (d *Daemon) onHostHello(l *link, e proto.Envelope) {
 	d.mu.Lock()
 	l.hostHello = true
+	l.hostVersion = e.LBAVersion
 	d.mu.Unlock()
 	d.checkVersion(l, e)
 	d.spawn(func() { d.greet(l) })
@@ -177,7 +197,11 @@ func versionsOnly(h proto.HelloVersions) proto.Envelope {
 
 // checkVersion marks l if the hello e has another version.
 func (d *Daemon) checkVersion(l *link, e proto.Envelope) {
-	if m := versionError(e.From, cmp.Or(e.ProtocolVersion, e.V)); m != nil {
+	var ext string
+	if e.ExtensionVersion != nil {
+		ext = *e.ExtensionVersion
+	}
+	if m := versionError(e.From, cmp.Or(e.ProtocolVersion, e.V), sideRelease(e.From, e.LBAVersion, ext)); m != nil {
 		d.markMismatch(l, *m)
 	}
 }

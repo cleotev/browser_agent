@@ -39,8 +39,9 @@ type link struct {
 	os            string
 	chromeVersion string
 	extVersion    string
-	statusDone    bool // browser_status was answered.
-	innerOpen     int  // Inner requests in progress.
+	hostVersion   string // The lba_version of the host hello. "" with none (E9).
+	statusDone    bool   // browser_status was answered.
+	innerOpen     int    // Inner requests in progress.
 	mismatch      *proto.Error
 	unanswered    int // Ticks since the last ping answer.
 	pingN         uint64
@@ -56,6 +57,7 @@ type Browser struct {
 	OS               string
 	ChromeVersion    string
 	ExtensionVersion string
+	HostVersion      string
 	Label            string
 	ProfileDirectory string
 	Paired           bool
@@ -185,6 +187,7 @@ func (l *link) browserLocked() Browser {
 		OS:               l.os,
 		ChromeVersion:    l.chromeVersion,
 		ExtensionVersion: l.extVersion,
+		HostVersion:      l.hostVersion,
 		Asleep:           l.asleepLocked(),
 	}
 }
