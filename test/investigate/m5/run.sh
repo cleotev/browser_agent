@@ -12,7 +12,9 @@
 #
 # This is the section inv5 of the frame in test/acceptance/m1_chrome.sh, on the model of
 # test/investigate/m22/run.sh, so all safety code stays there: the one uidrive caller, the
-# pid rule, soft steps, END, and the lock read. Each row is one m1_step with M1_SOFT on: a
+# pid rule, soft steps, END, and the lock read. The two guest scripts are the exception:
+# they run with no frame, call uidrive themselves, and their guard is the check of
+# hw.model. Each row is one m1_step with M1_SOFT on: a
 # blocked row stops its Chromes, writes a failed row with BLOCKED, and the run goes on.
 #
 # The M5 rows differ from the M2.2 and M4 rows in one point: most of them change files of
@@ -965,7 +967,11 @@ inv5_k4_start() {
   if [ "$n" = 7 ]; then
     inv5_k4_term
   fi
-  text=$(inv5_host_error 45) || text="not measured: no stored line of host_error in 45 s"
+  rm -f -- "$(inv5_ev "k4-$n.none")"
+  if ! text=$(inv5_host_error 45); then
+    text="not measured: no stored line of host_error in 45 s"
+    : > "$(inv5_ev "k4-$n.none")" # The check of the row reads this file, not the text.
+  fi
   # The client of case 7 waits on k4.a. With no release, cc2_probe_stop would wait its
   # whole limit and then end the probe with a signal.
   [ "$n" != 7 ] || inv5_go k4.a
@@ -1050,9 +1056,7 @@ inv5_k4() {
   t1=$(inv5_k4_text 1)
   t5=$(inv5_k4_text 5)
   for n in 1 2 3 4 5 6 7 8; do
-    case $(inv5_k4_text "$n") in
-      'not measured'*) inv5_bad "case $n has no text" ;;
-    esac
+    [ ! -e "$(inv5_ev "k4-$n.none")" ] || inv5_bad "case $n has no text"
   done
   for n in 5 6 7; do
     [ "$(inv5_k4_text "$n")" != "$t1" ] || same="$same 1=$n"
@@ -1063,12 +1067,13 @@ inv5_k4() {
   if [ -n "$same" ]; then
     inv5_set h1_match "not usable: the text of case 1 or of case 5 cannot be told from the others ($same)"
     inv5_set h2_match "not usable, see h1_match"
+    inv5_set states "H3 for each case: the fallback of plan AM51, see h1_match"
     inv5_bad "the text of case 1 or of case 5 equals the text of another case:$same, so only H3 holds (plan AM51)"
   else
     inv5_set h1_match "$t1"
     inv5_set h2_match "$t5"
+    inv5_set states "case 2 $(inv5_k4_state 2), case 3 $(inv5_k4_state 3), case 4 $(inv5_k4_state 4), case 8 $(inv5_k4_state 8), by the rule: the text of h1_match gives H1, the text of h2_match gives H2, each other text gives H3"
   fi
-  inv5_set states "case 2 $(inv5_k4_state 2), case 3 $(inv5_k4_state 3), case 4 $(inv5_k4_state 4), case 8 $(inv5_k4_state 8), by the rule: the text of h1_match gives H1, the text of h2_match gives H2, each other text gives H3"
 }
 
 # === K5 and K14: the guest ===
@@ -1112,6 +1117,8 @@ inv5_guest_run() {
   esac
   inv5_guest_take "$id" "$out"
   [ "$rc" = 0 ] || m1_fail "$script exited with $rc: $(tail -n 1 "$err" 2> /dev/null)"
+  # A script that printed no line gave no measure, whatever its exit code says.
+  grep -q "^$id " "$out" || m1_fail "$script printed no $id line, see ${out##*/}"
 }
 
 inv5_k5() {
@@ -1167,6 +1174,7 @@ inv5_k14_clone() {
   tart stop "$name" >> "$err" 2>&1 || true
   tart delete "$name" >> "$err" 2>&1 || m1_fail "tart delete $name failed: the clone stays, with the grants of the row"
   inv5_guest_take K14 "$out"
+  grep -q '^K14 ' "$out" || m1_fail "k14_guest.sh printed no K14 line in the clone, see ${out##*/}"
   [ "$rc" = 0 ] || m1_fail "k14_guest.sh exited with $rc in the clone (hw.model $model): $(tail -n 1 "$err" 2> /dev/null)"
 }
 
@@ -1711,11 +1719,14 @@ inv5_k11() {
 # === K12 ===
 
 # inv5_k12_profile <profile> prints the facts of the extension in the files of one profile
-# of the home of the step, and returns 1 when no preference file has the entry.
+# of the home of the step, and returns 1 when no preference file has the entry. It also
+# writes one word to the file k12.flags for each fact that a check reads (noversion,
+# nostate), so no check reads the wording of the text.
 inv5_k12_profile() {
-  local profile=$1 dir file found=1 ext entry path version names
+  local profile=$1 dir file found=1 ext entry path version names state
   m1_scratch_file "profile $profile" "$profile"
   dir=$M1_FILE
+  : > "$(inv5_ev k12.flags)"
   if [ -d "$dir/Extensions" ]; then
     names=$(cd "$dir/Extensions" && find . -mindepth 1 -maxdepth 2 | sed 's|^\./||' | sort | tr '\n' ' ')
     ext="Extensions/ has: ${names:-nothing}"
@@ -1742,9 +1753,12 @@ inv5_k12_profile() {
     found=0
     version=none
     [ ! -f "$path/manifest.json" ] || version=$(/usr/bin/jq -r '.version // "none"' "$path/manifest.json")
+    state=$(printf '%s\n' "$entry" | /usr/bin/jq -r '.state // "none"')
+    [ "$version" != none ] || printf 'noversion\n' >> "$(inv5_ev k12.flags)"
+    [ "$state" != none ] || printf 'nostate\n' >> "$(inv5_ev k12.flags)"
     printf ' / %s: has extensions.settings.<ID> with the keys %s, path %s, location %s, state %s, and the version %s in <path>/manifest.json' \
       "$file" "$(printf '%s\n' "$entry" | /usr/bin/jq -r 'keys_unsorted | join(",")')" "$(inv5_rel "$path")" \
-      "$(printf '%s\n' "$entry" | /usr/bin/jq -r '.location // "none"')" "$(printf '%s\n' "$entry" | /usr/bin/jq -r '.state // "none"')" "$version"
+      "$(printf '%s\n' "$entry" | /usr/bin/jq -r '.location // "none"')" "$state" "$version"
   done
   return "$found"
 }
@@ -1799,9 +1813,7 @@ inv5_k12() {
     # below it would end only that subshell (m1_scratch_home of the frame).
     m1_scratch_home "profile $p"
     facts=$(inv5_k12_profile "$p") || inv5_bad "no preference file of $p has the entry of the unpacked extension"
-    case $facts in
-      *'the version none'*) inv5_bad "the path of the entry of $p has no manifest with a version" ;;
-    esac
+    ! grep -qx noversion "$(inv5_ev k12.flags)" || inv5_bad "the path of the entry of $p has no manifest with a version"
     if [ "$p" = Default ]; then inv5_set default "$facts"; else inv5_set profile1 "$facts"; fi
   done
 
@@ -1815,9 +1827,7 @@ inv5_k12() {
     # The pass form: no entry with a path, or an entry with a state that the record
     # names. An entry with a path and no state is also what a removal that did not
     # happen leaves.
-    case $facts in
-      *', state none, and the version '*) inv5_bad "after the removal on chrome://extensions, Profile 1 still has the entry with a path and no state: the removal did not happen, or Chrome keeps the whole entry" ;;
-    esac
+    ! grep -qx nostate "$(inv5_ev k12.flags)" || inv5_bad "after the removal on chrome://extensions, Profile 1 still has the entry with a path and no state: the removal did not happen, or Chrome keeps the whole entry"
   else
     inv5_set profile1_removed "no entry with a path: $facts"
   fi
@@ -1897,6 +1907,10 @@ inv5_k13() {
 inv5_item() {
   local fn rc
   fn=inv5_$(inv5_lower "$INV5_ITEM")
+  # A signal ends this shell before the code after the subshell runs, and a helper that
+  # a row started with & outlives a SIGINT. So the stop of the homes and of the helpers
+  # is also the EXIT trap of this shell while the row runs.
+  trap 'inv5_homes_end 1 || true' EXIT
   set +e
   (
     set -e
@@ -1904,7 +1918,11 @@ inv5_item() {
   )
   rc=$?
   set -e
+  trap - EXIT
   if [ "$rc" != 0 ]; then
+    # A blocked row keeps its failed checks: FAIL and the owner go to its fields, which
+    # m1_row writes after BLOCKED.
+    inv5_row_end || true
     inv5_homes_end "$rc" || true
     exit "$rc"
   fi
