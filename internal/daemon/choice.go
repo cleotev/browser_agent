@@ -210,7 +210,9 @@ func (d *Daemon) refusals() refusals { return d.refusalsOf(d.policyNow()) }
 
 // refusalsOf returns the refusal text for the policy state p. The launch rule is
 // false when the launch setting is off, and when a policy file bans browser_launch
-// (spec 17.6, S15): no text names a tool that a call cannot use.
+// (spec 17.6, S15), so no text of refusals names a browser_launch that a call
+// cannot use. The rule is for browser_launch only (AM57): another daemon text can
+// still name another banned tool, as the canvas hint names screenshot (hintOf).
 func (d *Daemon) refusalsOf(p policyState) refusals {
 	_, banned := p.blocked["browser_launch"]
 	return refusals{launch: d.cfg.Settings.Launch && !banned}
