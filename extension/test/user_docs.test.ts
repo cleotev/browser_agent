@@ -32,12 +32,13 @@ const CONTROLS = [
   "Turn off",
 ];
 
-// The text of each .ts file below src, without the lines that are only a comment: a comment
-// that names a control must not stand in for the string of the control.
+// The text of each .ts file below src, with each line cut at its first //: a comment that
+// names a control must not stand in for the string of the control. The cut also drops the
+// rest of a line whose string holds //, which can only make the test fail, not pass.
 function sources(): string[] {
   const src = join(EXT_DIR, "src");
   const names = readdirSync(src, { recursive: true }) as string[];
-  const code = (text: string): string => text.split("\n").filter((line) => !line.trimStart().startsWith("//")).join("\n");
+  const code = (text: string): string => text.split("\n").map((line) => line.split("//", 1)[0]).join("\n");
   return names.filter((name) => name.endsWith(".ts")).map((name) => code(readFileSync(join(src, name), "utf8")));
 }
 

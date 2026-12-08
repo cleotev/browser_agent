@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The reference of the user documents, from this package.
+// The reference of the user documents, by its path from the root of the repository.
 const referenceFile = "docs/user/REFERENCE.md"
 
 // The forms that the test reads. referenceName is a heading of the parts "Tools" and
@@ -57,8 +57,8 @@ func referenceLines(t *testing.T) []string {
 
 // headingLevel returns the count of the # of a heading line, and 0 for another line.
 func headingLevel(line string) int {
-	marks, rest, found := strings.Cut(line, " ")
-	if !found || marks == "" || strings.Trim(marks, "#") != "" || rest == "" {
+	marks, _, found := strings.Cut(line, " ")
+	if !found || strings.Trim(marks, "#") != "" {
 		return 0
 	}
 	return len(marks)
@@ -95,8 +95,8 @@ func referencePart(t *testing.T, lines []string, heading string) []string {
 
 // referenceHeadings returns the text under each "### `name`" heading of part, by
 // name. A "### " line of another form and a name that comes two times are errors.
-// label names the part in an error.
-func referenceHeadings(t *testing.T, part []string, label string) map[string]string {
+// where names the part in an error.
+func referenceHeadings(t *testing.T, part []string, where string) map[string]string {
 	t.Helper()
 	parts := map[string]string{}
 	for i, line := range part {
@@ -105,11 +105,11 @@ func referenceHeadings(t *testing.T, part []string, label string) map[string]str
 		}
 		m := referenceName.FindStringSubmatch(line)
 		if m == nil {
-			t.Errorf("%s, part %q: the heading %q is not of the form \"### `name`\"", referenceFile, label, line)
+			t.Errorf("%s: the heading %q is not of the form \"### `name`\"", where, line)
 			continue
 		}
 		if _, seen := parts[m[1]]; seen {
-			t.Errorf("%s, part %q: the heading %q comes two times", referenceFile, label, line)
+			t.Errorf("%s: the heading %q comes two times", where, line)
 			continue
 		}
 		rest := part[i+1:]
@@ -162,10 +162,10 @@ func sameNames(t *testing.T, kind, buildSide, docSide string, build, doc []strin
 // and not fixed, so such an issue changes no number here.
 func TestReferenceMatchesTheBuild(t *testing.T) {
 	lines := referenceLines(t)
-	part := func(heading string) string { return referenceFile + `, part "` + heading + `"` }
+	where := func(part string) string { return referenceFile + `, part "` + part + `"` }
 
 	// The tools, and each field of a tool in a code span under the heading of the tool.
-	toolParts := referenceHeadings(t, referencePart(t, lines, "## Tools"), "Tools")
+	toolParts := referenceHeadings(t, referencePart(t, lines, "## Tools"), where("Tools"))
 	var tools []string
 	for _, def := range toolTable {
 		tools = append(tools, def.name)
@@ -179,41 +179,35 @@ func TestReferenceMatchesTheBuild(t *testing.T) {
 			}
 		}
 	}
-	sameNames(t, "tool", "toolTable of internal/daemon/tools.go", part("Tools"), tools, slices.Sorted(maps.Keys(toolParts)))
+	sameNames(t, "tool", "toolTable of internal/daemon/tools.go", where("Tools"), tools, slices.Sorted(maps.Keys(toolParts)))
 
 	// The error codes. Tests of internal/proto and of the extension hold the schema list
 	// equal to the two code lists.
-	var defs map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(repoText(t, "schema/messages.schema.json")), &defs); err != nil {
+	var schema struct {
+		Defs struct {
+			ErrorCode struct{ Enum []string } `json:"error_code"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal([]byte(repoText(t, "schema/messages.schema.json")), &schema); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(defs["$defs"], &defs); err != nil {
-		t.Fatalf("$defs of the schema: %v", err)
-	}
-	var codes struct{ Enum []string }
-	if err := json.Unmarshal(defs["error_code"], &codes); err != nil {
-		t.Fatalf("$defs.error_code of the schema: %v", err)
-	}
-	codeParts := referenceHeadings(t, referencePart(t, lines, "## Error codes"), "Error codes")
-	sameNames(t, "error code", "$defs.error_code of schema/messages.schema.json", part("Error codes"),
-		codes.Enum, slices.Sorted(maps.Keys(codeParts)))
+	codes := schema.Defs.ErrorCode.Enum
+	codeParts := referenceHeadings(t, referencePart(t, lines, "## Error codes"), where("Error codes"))
+	sameNames(t, "error code", "$defs.error_code of schema/messages.schema.json", where("Error codes"),
+		codes, slices.Sorted(maps.Keys(codeParts)))
 
 	// The config keys: only the body of setKey, because Load has a switch over the flag
 	// names. gofmt puts the closing brace of a function in column 0.
 	src := repoText(t, "internal/config/config.go")
+	_, body, _ := strings.Cut(src, "\nfunc setKey(")
+	body, _, _ = strings.Cut(body, "\n}\n")
 	var keys []string
-	if start := strings.Index(src, "\nfunc setKey("); start >= 0 {
-		body := src[start:]
-		if end := strings.Index(body, "\n}\n"); end >= 0 {
-			body = body[:end]
-		}
-		for _, m := range configCase.FindAllStringSubmatch(body, -1) {
-			for _, q := range quotedName.FindAllStringSubmatch(m[1], -1) {
-				keys = append(keys, q[1])
-			}
+	for _, m := range configCase.FindAllStringSubmatch(body, -1) {
+		for _, q := range quotedName.FindAllStringSubmatch(m[1], -1) {
+			keys = append(keys, q[1])
 		}
 	}
-	sameNames(t, "config key", "setKey of internal/config/config.go", part("Config file"),
+	sameNames(t, "config key", "setKey of internal/config/config.go", where("Config file"),
 		keys, referenceCells(referencePart(t, lines, "## Config file")))
 
 	// The flags, with the -- that the reference writes.
@@ -221,8 +215,8 @@ func TestReferenceMatchesTheBuild(t *testing.T) {
 	for _, m := range configFlag.FindAllStringSubmatch(src, -1) {
 		flags = append(flags, "--"+m[1])
 	}
-	sameNames(t, "flag", "the flags of internal/config/config.go", part("Flags of lba mcp"),
+	sameNames(t, "flag", "the flags of internal/config/config.go", where("Flags of lba mcp"),
 		flags, referenceCells(referencePart(t, lines, "### Flags of lba mcp")))
 
-	t.Logf("%d tools, %d config keys, %d flags, %d error codes", len(tools), len(keys), len(flags), len(codes.Enum))
+	t.Logf("%d tools, %d config keys, %d flags, %d error codes", len(tools), len(keys), len(flags), len(codes))
 }

@@ -644,7 +644,7 @@ func guideSample(t *testing.T, text string) string {
 		case strings.HasPrefix(line, fence):
 			inSample = inPart && !inFence && line == fence+"markdown"
 			inFence = !inFence
-		case inFence:
+		case inFence: // A line of another fenced block is passed over.
 		case line == "## The policy file":
 			inPart = true
 		case inPart && strings.HasPrefix(line, "## "):
@@ -660,8 +660,8 @@ func guideSample(t *testing.T, text string) string {
 
 // TestGuideSampleParses gives the policy sample of the user guide to Parse (#508). A
 // person copies that sample, and a sample that the reader leaves out in part fails
-// with no error: the count _skipped is the only sign. So the reader must take each
-// item, and "## Block tools" must ban eval_js.
+// with no error: the count user_policy_skipped of browser_status is the only sign. So
+// the reader must take each item, and "## Block tools" must ban eval_js.
 func TestGuideSampleParses(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "GUIDE.md"))
 	if err != nil {
