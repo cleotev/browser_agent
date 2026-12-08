@@ -59,8 +59,8 @@ func TestBrowserStatusFields(t *testing.T) {
 	if result["lba_version"] != version.Release {
 		t.Errorf("lba_version = %v, want %s", result["lba_version"], version.Release)
 	}
-	if got := result["host_version"]; got != nil {
-		t.Errorf("host_version = %v, want null", got)
+	if got := result["host_version"]; got != version.Release { // The release of the fake host hello.
+		t.Errorf("host_version = %v, want %s", got, version.Release)
 	}
 	if got := policyOf(t, block); got != noPolicy {
 		t.Errorf("policy = %+v, want %+v", got, noPolicy)
