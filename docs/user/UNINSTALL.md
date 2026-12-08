@@ -84,7 +84,7 @@ Also remove the zip file `lba-extension-<version>.zip` from the folder where you
 rm ~/.local/bin/lba
 ```
 
-Do this step after step 2, because step 2 needs the program. If you installed the program with `go install`, remove it with `rm "$(go env GOPATH)/bin/lba"`.
+Do this step after step 2, because step 2 needs the program. If the program is in another place, remove the file that step 2 printed in its line `the program file: <path>`. For example, `go install` puts the program in the folder of `go env GOBIN`, or in the folder `bin` of `go env GOPATH` when `GOBIN` is empty.
 
 If you ran the PATH line that the install command printed, the file `~/.zprofile` has this line, and you can remove the line with a text editor:
 
@@ -94,7 +94,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## 5. Remove your config folder and your secrets file
 
-The config folder `~/.config/lba` holds the files that you made: the config file `config`, your policy file `policy.md`, and your secrets file `accounts.md`. They are your data, so `lba uninstall` never removes them. `accounts.md` holds passwords. If the key `secrets_file` of your config names another file, that file is your secrets file: remove it too. If an MCP client entry set `LBA_HOME`, the config folder is the folder of `LBA_HOME`.
+The config folder `~/.config/lba` holds the files that you made: the config file `config`, your policy file `policy.md`, and your secrets file `accounts.md`. They are your data, so `lba uninstall` never removes them. `accounts.md` holds passwords. If the key `secrets_file` of your config names another file, that file is your secrets file: remove it too. If an MCP client entry set `LBA_HOME`, the config folder is the folder of `LBA_HOME`: remove the files `config`, `policy.md`, and `accounts.md` in it, and remove that folder only when LBA made it and it holds nothing else.
 
 ```sh
 rm -r ~/.config/lba

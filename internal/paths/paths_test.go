@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -500,15 +501,22 @@ func TestPrivacyNamesEachFile(t *testing.T) {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
-		if !strings.Contains(string(data), want[name]) {
+		if !namesPath(string(data), want[name]) {
 			t.Errorf("docs/user/PRIVACY.md does not name %s (%q)", name, want[name])
 		}
 	}
 }
 
+// namesPath reports whether doc names the path part part as a whole: after a slash or a
+// backtick, and before a slash or a backtick. A plain substring match would pass "sock" on
+// the word "socket", "config" on "config folder", and "audit.jsonl" on "audit.jsonl.1".
+func namesPath(doc, part string) bool {
+	return regexp.MustCompile("[/`]" + regexp.QuoteMeta(part) + "[/`]").MatchString(doc)
+}
+
 // TestUninstallGuideNamesEachFile reads the uninstall guide (#506). Each file and folder of
-// LBA below must have its step in docs/user/UNINSTALL.md, so a new path of this package that
-// LBA leaves behind fails here until the guide names it. The registration file is named by
+// LBA must have its step in docs/user/UNINSTALL.md, so a new path of this package fails here
+// until the guide names it, or until skip below lists it. The registration file is named by
 // internal/install, in the folder of RegistrationDir. The organization file is outside the
 // home folder, so the guide names its full path.
 func TestUninstallGuideNamesEachFile(t *testing.T) {
@@ -517,18 +525,34 @@ func TestUninstallGuideNamesEachFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Home, ChromePath, and LocalStatePath are no files of LBA. A socket goes with its
+	// folder, and the guide names the three folders StateDir, ConfigDir, and RegistrationDir
+	// by their full paths, whose last part "lba" or "NativeMessagingHosts" says nothing.
+	skip := map[string]bool{"Home": true, "ChromePath": true, "LocalStatePath": true, "SocketPath": true,
+		"StateDir": true, "ConfigDir": true, "RegistrationDir": true}
 	paths := allPaths(t)
 	want := map[string]string{
 		"the registration file":  filepath.Base(install.File(paths["RegistrationDir"])),
 		"the full OrgPolicyPath": OrgPolicyPath(),
 	}
-	for _, name := range []string{"SocketDir", "PairingPath", "PairingLockPath", "AuditPath", "AuditOldPath",
-		"RecordingsDir", "ConfigPath", "UserPolicyPath", "AccountsPath", "OrgPolicyPath"} {
-		want[name] = filepath.Base(paths[name])
+	for name, path := range paths {
+		if !skip[name] {
+			want[name] = filepath.Base(path)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(want)) {
-		if !strings.Contains(string(data), want[name]) {
+		if !namesPath(string(data), want[name]) {
 			t.Errorf("docs/user/UNINSTALL.md does not name %s (%q)", name, want[name])
 		}
 	}
+
+	t.Run("a word that holds the name is no name", func(t *testing.T) {
+		if namesPath("the socket folder, `audit.jsonl.1`, the config folder", "sock") ||
+			namesPath("`audit.jsonl.1`", "audit.jsonl") || namesPath("the config folder", "config") {
+			t.Error("namesPath passed a longer word")
+		}
+		if !namesPath("`~/Library/Application Support/lba/sock`", "sock") || !namesPath("`config`", "config") {
+			t.Error("namesPath missed a path part")
+		}
+	})
 }

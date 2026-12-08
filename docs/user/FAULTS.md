@@ -63,7 +63,7 @@ Each state has the link "Open the fault guide", which opens its part below.
 
 ### Chrome cannot find the LBA program
 
-The block says "Chrome cannot find the LBA program." The line below it is "Chrome says: Specified native messaging host not found."
+The block says "Chrome cannot find the LBA program." Below the step, the command, and the buttons, the block has the line "Chrome says: Specified native messaging host not found."
 
 Chrome gives this text when it finds no usable native messaging file for LBA (a test run of LBA of 2026-12-07 on Chrome 158):
 
@@ -97,9 +97,9 @@ You do not need to start Chrome again. In a test run of LBA of 2026-12-07 on Chr
 
 ### The LBA program does not accept this extension
 
-The block says "The LBA program does not accept this extension." The line below it is "Chrome says: Access to the specified native messaging host is forbidden."
+The block says "The LBA program does not accept this extension." Below the step, the command, and the buttons, the block has the line "Chrome says: Access to the specified native messaging host is forbidden."
 
-Chrome gives this text when the native messaging file allows another extension ID (a test run of LBA of 2026-12-07 on Chrome 158). The file can come from another version of LBA, or the extension is a copy with another ID. The LBA extension has the ID `agmbedgicndepfbaimjnlidgbflgijio`, which the page `chrome://extensions` shows on its card when "Developer mode" is on.
+Chrome gives this text when the native messaging file allows another extension ID (a test run of LBA of 2026-12-07 on Chrome 158). The file can come from another version of LBA, or the extension is a copy with another ID. The LBA extension has the ID `agmbedgicndepfbaimjnlidgbflgijio`, which the page `chrome://extensions` shows on its card when "Developer mode" is on (from general knowledge of Chrome).
 
 What you do:
 
@@ -158,7 +158,7 @@ What you do:
 
 2. Start your MCP client again.
 
-A second run of the install command puts the new program in the place of the old one, and the next MCP client session runs the new program. The program that Chrome started stays old until you quit Chrome and start it again. In a test run of LBA of 2026-12-07 on Chrome 158, after a new program took the place of the old one, a new client session had the new version, and the program that Chrome started had the new version only after a new start of Chrome. The install command prints the same after an upgrade: "Chrome uses the new program after you quit Chrome and start it again." So if a call then returns `protocol_mismatch` with the fix "Ask the user to quit Chrome and to start it again.", quit Chrome and start it again.
+A second run of the install command puts the new program in the place of the old one, and the next MCP client session runs the new program. The program that Chrome started stays old until you quit Chrome and start it again. In a test run of LBA of 2026-12-07 on Chrome 158, after a new program took the place of the old one, a new client session had the new version and worked through the program that Chrome had started before, and Chrome started that program again, from the new file, only at its next start. The install command prints the same after an upgrade: "Chrome uses the new program after you quit Chrome and start it again." So if a call then returns `protocol_mismatch` with the fix "Ask the user to quit Chrome and to start it again.", quit Chrome and start it again.
 
 To install the program of one given release, for example the release of the version that the block shows as "Extension", run this command. `<version>` is the version of that release, such as `0.5.0`:
 
@@ -204,7 +204,7 @@ The block "This browser" of the side panel has the button "Pick a profile", or "
 
 The pick shows "macOS does not let LBA read the profile list of Chrome." and "Give Full Disk Access to the app that starts your MCP client, for example Terminal:", with the path "System Settings > Privacy & Security > Full Disk Access". The same cause makes a `browser_launch` call with no recorded profile return `launch_failed` with the message "macOS refused the read of the Chrome profile data" and the fix "Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again."
 
-The cause: macOS refused the read of `Local State` to `lba mcp`, the program that your MCP client starts, because the app that starts the client has no Full Disk Access. In a test run of LBA of 2026-12-02 on macOS 27.0.1, macOS refused that read to a client that ran in Terminal with no Full Disk Access. In a test run of LBA of 2026-12-07 on macOS 26.6.2, macOS refused nothing to a shell of Terminal with no Full Disk Access.
+The cause: macOS refused the read of `Local State` to `lba mcp`, the program that your MCP client starts, because the app that starts the client has no Full Disk Access. In a test run of LBA of 2026-12-02 on macOS 27.0.1, macOS refused that read to a client that ran in a terminal app with no Full Disk Access. In a test run of LBA of 2026-12-07 on macOS 26.6.2, macOS refused nothing to a shell of Terminal with no Full Disk Access.
 
 What you do:
 
@@ -235,14 +235,14 @@ Each failure of a call has a `code`, a `message`, a `fix`, and a `source`. The c
 
 ### The extension is not connected: no_browser and extension_missing
 
-`no_browser`, with the message `no browser connected`: no Chrome with the LBA extension is connected. When the client has the tool `browser_launch`, the fix is "Call browser_launch.", and the client starts Chrome. Else the fix is "Ask the user to start Chrome.": start Google Chrome in a profile that has the LBA extension.
+`no_browser`, with the message `no browser connected`: no Chrome with the LBA extension is connected. When the client has the tool `browser_launch`, the fix is "Call browser_launch.", or `Call browser_launch with profile "<folder>".` when a profile folder is set, and the client starts Chrome. Else the fix is "Ask the user to start Chrome.", or `Ask the user to start Chrome with the profile "<folder>".`: start Google Chrome in a profile that has the LBA extension, the profile of that folder when the fix names one.
 
 `extension_missing`, with the message `no extension connected from this profile`: `browser_launch` started Chrome, and no LBA extension connected from that profile in 15 seconds. The fix is "Ask the user to install the LBA extension in this Chrome profile and to run `lba register`."
 
 The causes, and what you do for each:
 
 - Chrome is open in a profile that has no LBA extension. Install the extension in that profile, as the quick start says, or use a profile that has it.
-- The native messaging file is absent or wrong. Run `lba register`, or `~/.local/bin/lba register` with the full path. The side panel shows this fault in the block "LBA program" (see "The side panel shows "LBA program"").
+- The native messaging file is absent or wrong. Run `lba register`, or `~/.local/bin/lba register` with the full path. The side panel shows this fault in the block "LBA program" (see [The side panel shows "LBA program"](#the-side-panel-shows-lba-program)).
 - "Developer mode" is off on the Extensions page. Chrome turns off an extension that you loaded with "Load unpacked" while "Developer mode" is off (from general knowledge of Chrome). Turn "Developer mode" on again on the page `chrome://extensions`.
 - The folder `~/lba-extension` was moved or removed. Chrome cannot load the copy from the release zip without its folder (from general knowledge of Chrome). Put the folder back, or get the zip again and load it, as the quick start says. `lba doctor`, or `~/.local/bin/lba doctor` with the full path, names a folder that is gone in its check `extension`: `<label> (<directory>), the folder of the extension is gone: <path>`.
 
@@ -275,7 +275,7 @@ curl -fsSL https://github.com/cleotev/browser_agent/releases/download/v<version>
 
 ### ambiguous_browser
 
-`ambiguous_browser` comes when more than one Chrome profile with the LBA extension is connected, and the client made no choice. LBA never picks a browser in silence. The message names each browser: a recorded one as `"<label>" in profile "<folder>"`, and the others as `<n> unpaired`.
+`ambiguous_browser` comes when more than one Chrome profile with the LBA extension is connected, and the client made no choice. LBA never picks a browser in silence. The message names each browser: a recorded one as `"<label>" in profile "<folder>"`, and the others as `<n> unpaired`. A `browser_launch` with no profile also returns it, with the message `more than one profile paired: <browsers>`, when more than one profile is recorded.
 
 What you do, one of these:
 
@@ -329,7 +329,7 @@ Or, with the full path:
 ~/.local/bin/lba doctor
 ```
 
-When the install command stops, it prints `install.sh: <reason>` and then `The install stopped. Nothing changed.`. The reason names the fault. LBA needs macOS 26 or later, a Mac with Apple silicon, and Google Chrome in the folder `/Applications`. When the program is in place and its `register` step fails, the install command prints `install.sh: the program is at <path>, but "lba register" failed.` and the command to run when the fault is gone.
+When the install command stops, it prints two lines, `install.sh: <reason>` and `The install stopped. Nothing changed.`, and the reason names the fault. LBA needs macOS 26 or later, a Mac with Apple silicon, and Google Chrome in the folder `/Applications`. When the program is in place and its `register` step fails, the install command prints `install.sh: the program is at <path>, but "lba register" failed.` and the command to run when the fault is gone.
 
 ### The shell does not find lba
 
