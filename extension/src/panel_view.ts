@@ -4,8 +4,11 @@
 import type { BrowserView } from "./browser_view.js";
 import { browserPainter, selectBrowser } from "./browser_view.js";
 import type { CategoryMessage } from "./categories.js";
+import type { HostRetryMessage } from "./native.js";
 import type { PageScriptsMessage } from "./page_scripts.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
+import type { ProgramView } from "./program_view.js";
+import { renderProgram, selectHost } from "./program_view.js";
 import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
 import { alertPainter, alertRecords, oldestOn, promptPainter } from "./prompt_view.js";
@@ -43,7 +46,7 @@ interface ClientView {
 }
 
 interface StatusView {
-  hostError: boolean;
+  program: ProgramView | null; // The block "LBA program" (plan section 8, board H; #486).
   noClient: boolean;
   clients: ClientView[];
   sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
@@ -106,10 +109,10 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
   const hasTrace = (id: string): boolean =>
     tabCount(id) > 0 || ring.some(({ client }) => client === id);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
-  const hostError = inputs.host_error !== undefined && live.length === 0;
+  const program = selectHost(inputs.host_error, live);
   return {
-    hostError,
-    noClient: !hostError && shown.length === 0 && ring.length === 0,
+    program,
+    noClient: program === null && shown.length === 0 && ring.length === 0,
     stop: selectStop(inputs, shortcut),
     alerts: alertRecords(safety, clients, "panel", windowId),
     prompt: oldestOn(prompts, "panel", windowId),
@@ -234,8 +237,6 @@ function noClientNote(doc: Document): HTMLElement[] {
   return [textElement(doc, "h1", "LBA"), textElement(doc, "p", "No client is connected.")];
 }
 
-const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
-
 // A press of Remove asks the worker, and the next paint shows what the store did.
 function sendRemove(site: string): void {
   const message: RemoveSiteMessage = { type: "remove_site", site };
@@ -261,11 +262,18 @@ function sendPageScripts(on: boolean): void {
   chrome.runtime.sendMessage(message).catch(console.error);
 }
 
-// The blocks Sites, Categories, and Page scripts come after the client blocks in every state, also
-// with no client.
+// A press of Try again asks the worker for one connect now (#486), and the next paint shows what
+// the worker stored: the mark of the try, then the new fault or no fault.
+function sendRetry(): void {
+  const message: HostRetryMessage = { type: "host_retry" };
+  chrome.runtime.sendMessage(message).catch(console.error);
+}
+
+// The block "LBA program" is the first, before the client blocks (plan 8.2). The blocks Sites,
+// Categories, and Page scripts come after the client blocks in every state, also with no client.
 function renderStatus(doc: Document, view: StatusView): HTMLElement[] {
   return [
-    ...(view.hostError ? [textElement(doc, "p", HOST_TEXT)] : []),
+    ...(view.program === null ? [] : [renderProgram(doc, view.program, { retry: sendRetry })]),
     ...(view.noClient ? noClientNote(doc) : []),
     ...view.clients.map((client) => clientBlock(doc, client)),
     renderSites(doc, view.sites, { remove: sendRemove }),
@@ -310,11 +318,11 @@ function panelPainter(doc: Document): (view: PanelView) => void {
     calls.length > 0 ? [callTable(doc, calls)] : [],
   );
   const showStop = areaPainter(stopArea, (view: StopView) => renderStopArea(doc, view));
-  return ({ hostError, noClient, clients, sites, categories, pageScripts, alerts, prompt, browser, calls, stop }) => {
+  return ({ program, noClient, clients, sites, categories, pageScripts, alerts, prompt, browser, calls, stop }) => {
     showAlerts(alerts);
     showPrompt(prompt);
     showBrowser(browser);
-    showStatus({ hostError, noClient, clients, sites, categories, pageScripts });
+    showStatus({ program, noClient, clients, sites, categories, pageScripts });
     showLog(calls);
     showStop(stop);
   };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { REPO_DIR } from "./support.ts";
 import {
@@ -492,4 +492,108 @@ test("the fake port collects a frame that breaks the schema", async (t) => {
   port.postMessage({ v: PROTOCOL_VERSION, type: "notify" });
   assert.equal(chrome.badFrames.length, 1);
   chrome.badFrames.length = 0;
+});
+
+// --- "Try again" of the block "LBA program" (#486; plan 7.2, rule E11)
+
+const RETRY = { type: "host_retry" };
+
+// A worker with no registration, after the two tries of the start. `options` stays the
+// options object of the fake, which reads hostMissing at each connectNative call.
+async function bootUnregistered(t: TestContext) {
+  const options: { hostMissing?: string } = { hostMissing: NOT_FOUND };
+  const chrome = fakeChrome(options);
+  const env = await bootWorker(t, { chrome });
+  await tick(env, 1_000);
+  assert.equal(chrome.connects.length, 2, "the two tries of the start");
+  assert.deepEqual(Object.keys(chrome.storage.session.data.host_error).sort(), ["at", "message"]);
+  return { env, chrome, options };
+}
+
+test("a host_retry message connects one more time at once, host_error has trying until the fake reports the fault, then the fault text with no trying, and no connect follows before the next alarm", async (t) => {
+  const { env, chrome } = await bootUnregistered(t);
+  // The stored fault at the moment of each connectNative call from here.
+  const atConnect: any[] = [];
+  const connectNative = chrome.runtime.connectNative;
+  chrome.runtime.connectNative = (name: string) => {
+    atConnect.push(structuredClone(chrome.storage.session.data.host_error));
+    return connectNative(name);
+  };
+
+  await chrome.runtime.sendMessage(RETRY);
+  // No timer moves here. The fake reports the fault after the call, and that write ends the mark.
+  await flush();
+  assert.equal(chrome.connects.length, 3);
+  assert.equal(atConnect.length, 1);
+  assert.equal(atConnect[0].message, NOT_FOUND);
+  assert.equal(atConnect[0].trying, true, "trying is stored before the connect");
+  const stored = chrome.storage.session.data.host_error;
+  assert.equal(stored.message, NOT_FOUND);
+  assert.equal("trying" in stored, false);
+  assert.ok(stored.at >= atConnect[0].at);
+
+  // The timer of the try finds no port and writes nothing, and the try earns no retry.
+  await tick(env, 120_000);
+  assert.equal(chrome.connects.length, 3);
+  assert.deepEqual(chrome.storage.session.data.host_error, stored);
+  await fireAlarm(env);
+  assert.equal(chrome.connects.length, 4);
+});
+
+test("a pressed try whose port stays open keeps host_error with trying before TRY_WAIT_MS and clears it at TRY_WAIT_MS", async (t) => {
+  const { env, chrome, options } = await bootUnregistered(t);
+  const { TRY_WAIT_MS } = env.mods.native;
+  delete options.hostMissing; // The registration is there from here.
+
+  await chrome.runtime.sendMessage(RETRY);
+  await flush();
+  assert.equal(chrome.connects.length, 3);
+  assert.equal(env.port.closed, false);
+  assert.equal(hellos(env.port).length, 1);
+
+  await tick(env, TRY_WAIT_MS - 1);
+  assert.equal(chrome.storage.session.data.host_error.message, NOT_FOUND);
+  assert.equal(chrome.storage.session.data.host_error.trying, true);
+  await tick(env, 1);
+  assert.equal("host_error" in chrome.storage.session.data, false);
+  assert.equal(chrome.connects.length, 3, "no Chrome start and no second port");
+});
+
+test("a second press owns the wait: the timer of the first press does not end it", async (t) => {
+  const { env, chrome, options } = await bootUnregistered(t);
+  const { TRY_WAIT_MS } = env.mods.native;
+  delete options.hostMissing;
+
+  await chrome.runtime.sendMessage(RETRY);
+  await flush();
+  await tick(env, TRY_WAIT_MS - 1);
+  await chrome.runtime.sendMessage(RETRY);
+  await flush();
+  assert.equal(chrome.connects.length, 3, "a press with an open port connects nothing");
+
+  await tick(env, 1); // The time of the first timer.
+  assert.equal(chrome.storage.session.data.host_error.trying, true);
+  await tick(env, TRY_WAIT_MS - 2);
+  assert.equal(chrome.storage.session.data.host_error.trying, true);
+  await tick(env, 1);
+  assert.equal("host_error" in chrome.storage.session.data, false);
+});
+
+test("the timer of a failed try does not clear the fault for a port that the alarm opened inside the wait", async (t) => {
+  const { env, chrome, options } = await bootUnregistered(t);
+  const { TRY_WAIT_MS } = env.mods.native;
+
+  await chrome.runtime.sendMessage(RETRY);
+  await flush();
+  assert.equal(chrome.connects.length, 3);
+  assert.equal("trying" in chrome.storage.session.data.host_error, false);
+
+  delete options.hostMissing; // The registration is there from here.
+  await tick(env, TRY_WAIT_MS - 1);
+  await fireAlarm(env);
+  assert.equal(chrome.connects.length, 4, "the alarm opens a port 1 ms before the timer of the try");
+  await tick(env, 1);
+  assert.equal(chrome.storage.session.data.host_error.message, NOT_FOUND, "that port has not stayed open for the wait");
+  await fireAlarm(env);
+  assert.equal("host_error" in chrome.storage.session.data, false, "the rule of the alarm tick with an open port");
 });

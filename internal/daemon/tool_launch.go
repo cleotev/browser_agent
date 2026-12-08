@@ -454,7 +454,7 @@ func otherDirOpen(label, dir string) proto.Error {
 // extensionMissing returns the refusal of a start with no browser to bind.
 func extensionMissing() proto.Error {
 	return proto.MustError(proto.CodeExtensionMissing, "no extension connected from this profile",
-		"Load the extension in this profile, and run `lba register`.", proto.SourceBuiltin)
+		"Ask the user to install the LBA extension in this Chrome profile and to run `lba register`.", proto.SourceBuiltin)
 }
 
 // bindDeclined returns the refusal of a browser that the user declined.
