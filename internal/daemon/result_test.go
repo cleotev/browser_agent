@@ -24,6 +24,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const schemaDir = "../../schema"
@@ -363,7 +364,7 @@ func TestComposeKeepsHTMLBytes(t *testing.T) {
 
 func TestComposeResultOverride(t *testing.T) {
 	o := okOutcome(t, `{"browser_id":"b"}`)
-	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite))
+	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","lba_version":%q,"host_version":null,"group":[],"permissions":%q}`, proto.ProtocolVersion, version.Release, permissionsSite))
 	block, sum := compose(o, nil, composeArgs{Host: "h"})
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)

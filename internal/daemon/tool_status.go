@@ -10,11 +10,12 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
-// permissionsSite is the only value of the permissions key from M2.2 on: the site
-// permission check of the extension decides each page call (D76, spec 17.4).
-const permissionsSite = "site permissions (M2.2)"
+// permissionsSite is the only value of the permissions key: the site permission
+// check of the extension decides each page call (D76; spec 17.4 and 17.6, S4).
+const permissionsSite = "site permissions"
 
 // groupItem is the agent tabs of a client in one window.
 type groupItem struct {
@@ -28,6 +29,8 @@ type statusFields struct {
 	Paired           bool        `json:"paired"`
 	ProtocolVersion  int         `json:"protocol_version"`
 	ExtensionVersion string      `json:"extension_version"`
+	LBAVersion       string      `json:"lba_version"`
+	HostVersion      *string     `json:"host_version"` // null until #485 fills it from the host hello of the link (spec 17.6, S4).
 	Group            []groupItem `json:"group"`
 	Permissions      string      `json:"permissions"`
 
@@ -87,6 +90,7 @@ func statusOutcome(reply Reply, started *bool, p policyStatus) toolOutcome {
 		Paired:           b.Paired,
 		ProtocolVersion:  proto.ProtocolVersion,
 		ExtensionVersion: cmp.Or(s.ExtensionVersion, b.ExtensionVersion),
+		LBAVersion:       version.Release,
 		Group:            s.Group,
 		Permissions:      permissionsSite,
 

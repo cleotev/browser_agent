@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 func giveUpLine(client string) string {
@@ -241,6 +242,9 @@ func TestHelloFirstOnEverySocket(t *testing.T) {
 			e := d.hello(t)
 			if *e.HostPID != h.cmd.Process.Pid {
 				t.Fatalf("daemon %s: host_pid %d, want %d", d.client, *e.HostPID, h.cmd.Process.Pid)
+			}
+			if e.LBAVersion != version.Release {
+				t.Fatalf("daemon %s: lba_version %q, want %q", d.client, e.LBAVersion, version.Release)
 			}
 		}
 	})

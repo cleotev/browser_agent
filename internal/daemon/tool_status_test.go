@@ -8,6 +8,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const statusInner = `{"browser_id":"secret-id","name":"Google Chrome","os":"macOS",` +
@@ -60,8 +61,10 @@ func TestStatusOutcomeFields(t *testing.T) {
 				"paired":            tt.b.Paired,
 				"protocol_version":  float64(proto.ProtocolVersion),
 				"extension_version": "0.1.0",
+				"lba_version":       version.Release,
+				"host_version":      nil,
 				"group":             tt.group,
-				"permissions":       "site permissions (M2.2)",
+				"permissions":       permissionsSite,
 
 				"user_policy":                 "none",
 				"organization_policy":         "none",

@@ -11,9 +11,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/transport"
 )
 
-// readLoop handles messages until the link ends. A line that does not decode is
-// skipped, because the next line can still be good. It never logs a line, because
-// a line can hold page text.
+// readLoop handles messages until the link ends. A line that does not decode does
+// not end the link, because the next line can still be good. It never logs a line,
+// because a line can hold page text.
+//
+// The forward rule (spec 17.6, S3; AM13, AM40): a later build can add a field or
+// change its type, and its line must still give protocol_mismatch, not a bad line.
+// So the versions of a hello are read before the full decode, and v of another line
+// that does not decode is read after it.
 func (d *Daemon) readLoop(l *link) {
 	defer d.closeLink(l)
 	for {
@@ -24,12 +29,25 @@ func (d *Daemon) readLoop(l *link) {
 			}
 			return
 		}
-		e, err := proto.Decode(raw)
-		if err != nil {
-			d.logf("link %d: bad line: %v", l.seq, err)
-			continue
+		h, isHello := proto.PeekHello(raw)
+		skew := isHello && h.Protocol != proto.ProtocolVersion &&
+			(h.From == proto.FromHost || h.From == proto.FromExtension)
+		if skew {
+			d.markMismatch(l, *versionError(h.From, h.Protocol))
 		}
-		d.inbound(l, e)
+		e, err := proto.Decode(raw)
+		switch {
+		case err == nil:
+			d.inbound(l, e)
+		case skew:
+			d.inbound(l, versionsOnly(h))
+		default:
+			if v, ok := proto.PeekV(raw); ok && v != proto.ProtocolVersion {
+				d.markMismatch(l, *versionError(proto.FromExtension, v))
+			} else {
+				d.logf("link %d: bad line: %v", l.seq, err)
+			}
+		}
 	}
 }
 
@@ -143,6 +161,18 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	d.mu.Unlock()
 	d.checkVersion(l, e)
 	d.spawn(func() { d.greet(l) })
+}
+
+// versionsOnly is the hello of h for the hello handlers, for a hello of another
+// version that did not decode. It holds only what PeekHello read. The browser_id is
+// not read, so the table learns the browser from the inner status.
+func versionsOnly(h proto.HelloVersions) proto.Envelope {
+	e := proto.Envelope{V: h.Protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: h.From, ProtocolVersion: h.Protocol, LBAVersion: h.LBA}
+	if h.Extension != "" {
+		e.ExtensionVersion = &h.Extension
+	}
+	return e
 }
 
 // checkVersion marks l if the hello e has another version.

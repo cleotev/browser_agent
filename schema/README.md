@@ -1,6 +1,6 @@
 # Schemas and fixtures
 
-This folder holds the wire contract of protocol 4: the M1 forms of spec 17.1 with the M2.1 changes of spec 17.3, the M2.2 changes of spec 17.4, and the M4 changes of spec 17.5. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, 17.3, 17.4, and 17.5.
+This folder holds the wire contract of protocol 5: the M1 forms of spec 17.1 with the M2.1 changes of spec 17.3, the M2.2 changes of spec 17.4, the M4 changes of spec 17.5, and the M5 changes of spec 17.6. Go (#2) and TypeScript (#4) read these files in place. This schema pair is the only copy, so the two sides cannot drift. The source is spec sections 17, 17.1, 17.3, 17.4, 17.5, and 17.6.
 
 | File | Content |
 |---|---|
@@ -174,7 +174,7 @@ No envelope carries `results/browser_launch.json`. It is the value that #19 hand
 
 ## Versions
 
-`v` and `protocol_version` are integers of 4 or more. The current value is 4 (spec 17.5). The values 1, 2, and 3 fail (`invalid/v1.json`, `invalid/v2.json`, `invalid/v3.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`).
+`v` and `protocol_version` are integers of 5 or more. The current value is 5 (spec 17.6). The values 1, 2, 3, and 4 fail (`invalid/v1.json`, `invalid/v2.json`, `invalid/v3.json`, `invalid/v4.json`). A later value passes, so that a message of a later build reaches the version compare, and the fakes play a later build with `ProtocolVersion + 1`. Every valid fixture holds the current value (`TestValidFixturesUseProtocolVersion`).
 
 ## M2.1 (protocol 2)
 
@@ -231,6 +231,20 @@ Spec 17.5 is normative for these changes. Sections 17.1, 17.3, and 17.4 stay in 
 - The eight tools have `fields_<tool>` and `result_<tool>` defs. `result_form_fill`, `result_file_upload`, `result_clipboard`, and `result_record_gif` have the form of `result_act`, so `result_record_gif` has a `page` too (AM41). `result_console_read` requires `page.console`, `result_eval_js` requires `page.script`, and `result_network_read` requires exactly one of `page.requests` and `page.headers`. `fields_form_fill` has the keys of `fields_act` and `fields`: one entry `{index, ref, ok, error?}` for each field, with `error` (`code`, `message`) exactly when `ok` is `false` (AM2, AM64). `fields_file_upload` adds `file` (`name`, `size`). `fields_clipboard` has `ok: true`, also on a read (AM64). `fields_console_read` has `dropped`. `fields_network_read` has `listening`, also on the form with `id` (AM41). `fields_record_gif` has `recording: true` for `start`, and `frames` (at most 200 base64 JPEG strings) and `skipped` for `stop`. `fields_downloads_list` and `fields_eval_js` are empty.
 - The MCP block of `record_gif` uses `fields_record_gif_mcp`: `recording: true`, or `frames` (a count), `skipped`, and `path?`. The daemon gives the count and the path of the GIF file, not the images (D27, plan 7.1; `invalid/mcp/success_record_gif_frames_list.json`).
 - `control_cancel` is a new form (#467; spec 17.5, Cancel of a call). Its `args` has only `id`, the id of the request to end, and `id` is required (`valid/control_cancel.json`, `invalid/cancel_no_id.json`). The version stays 4.
+
+## M5 (protocol 5)
+
+Spec 17.6 is normative for these changes. Sections 17.1, 17.3, 17.4, and 17.5 stay in force where 17.6 does not change them.
+
+- Protocol 5 on every link, because the host hello and the daemon hello have a new required field and each hello form is a closed object. A mixed build of M4 and M5 returns `protocol_mismatch`. Every valid fixture has `v: 5`, and `invalid/v4.json` fails only for its version.
+- `event_hello_host` and `event_hello_daemon` have the required string `lba_version`, the release version of the program that sent the hello (S2). `event_hello_extension` keeps `extension_version` and takes no `lba_version` (`invalid/hello_host_no_lba_version.json`, `invalid/hello_daemon_no_lba_version.json`, `invalid/hello_extension_lba_version.json`).
+- The forward rule (S3) is a rule of the two readers, not of the schema. The daemon reads the versions of a hello with `proto.PeekHello` before the full decode, and it reads `v` of each other line that does not decode with `proto.PeekV`. The extension reads `protocol_version` and `lba_version` of a daemon hello before any other field, and `v` of each request before any other field. So a line of a later build gets `protocol_mismatch` and not a parse error. The schema of protocol 5 still refuses a hello field that it does not know (`invalid/hello_host_extra_field.json`).
+- `event_hello_daemon` has the optional key `profiles_error` with the one value `no_access` (S19): macOS refused the read of `Local State`, and `profiles` is then `[]` (`valid/event_hello_daemon_profiles_error.json`, `invalid/hello_daemon_profiles_error_other.json`). No code sets the key before #497.
+- `fields_browser_status` has two new required keys (S4): `lba_version`, a string, and `host_version`, a string or `null`. The daemon sends `null` until #485 fills the key from the host hello, so `valid/mcp/success_browser_status_stopped.json`, which a test compares with the result of the daemon, has `null`, and so has `valid/mcp/success_browser_status_unpaired.json` (`invalid/mcp/browser_status_no_lba_version.json`, `invalid/mcp/browser_status_host_version_number.json`).
+- `fields_browser_status` takes one value of `permissions`: `site permissions`. The value of M2.2 fails (`invalid/mcp/browser_status_old_permissions.json`).
+- `fields_browser_status` has two optional count keys for the banned tools of each policy file (S15): `user_policy_tools` and `organization_policy_tools` (`valid/mcp/success_browser_status_policy.json`, `invalid/mcp/browser_status_tools_negative.json`). No code sends them before #491.
+- `error_code` adds `tool_blocked` and `file_access_off` after `clipboard_denied`. No code returns them before #491 and #496. `valid/mcp/error_tool_blocked.json`, `valid/mcp/error_file_access_off.json`, and `valid/response_error_file_access_off.json` hold their texts.
+- Four more files hold texts of spec 17.6, **Error codes**, that later issues build: `valid/response_error_protocol_mismatch.json` and `valid/mcp/error_protocol_mismatch.json` (the message form of S5, #485), `valid/mcp/error_extension_missing.json` (the fix of S6, #486), and `valid/mcp/error_launch_failed_no_access.json` (the texts of S20, #497).
 
 ## Invalid fixtures
 
@@ -295,6 +309,12 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/request_clipboard_bad_op.json` | `valid/request_clipboard_read.json` | `/args/op` = `"copy"` |
 | `invalid/request_record_gif_bad_op.json` | `valid/request_record_gif_start.json` | `/args/op` = `"pause"` |
 | `invalid/cancel_no_id.json` | `valid/control_cancel.json` | Remove `/args/id` |
+| `invalid/v4.json` | `valid/event_group_lost.json` | `/v` = `4` |
+| `invalid/hello_host_no_lba_version.json` | `valid/event_hello_host.json` | Remove `/lba_version` |
+| `invalid/hello_daemon_no_lba_version.json` | `valid/event_hello_daemon.json` | Remove `/lba_version` |
+| `invalid/hello_extension_lba_version.json` | `valid/event_hello_extension.json` | Add `/lba_version` = `"0.5.0"` |
+| `invalid/hello_host_extra_field.json` | `valid/event_hello_host.json` | Add `/extra` = `true` |
+| `invalid/hello_daemon_profiles_error_other.json` | `valid/event_hello_daemon_profiles_error.json` | `/profiles_error` = `"denied"` |
 | `invalid/results/read_page_ref_number.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `5` |
 | `invalid/results/read_page_ref_selector.json` | `valid/results/read_page.json` | `/page/items/0/ref` = `"button.buy"` |
 | `invalid/results/read_page_hint.json` | `valid/results/read_page.json` | Add `/result/hint` = `"..."` |
@@ -333,3 +353,7 @@ Each invalid fixture has one defect: it is its base file with one change. The ba
 | `invalid/mcp/browser_status_count_negative.json` | `valid/mcp/success_browser_status_policy.json` | `/result/user_policy_skipped` = `-1` |
 | `invalid/mcp/success_record_gif_frames_list.json` | `valid/mcp/success_record_gif_stop.json` | `/result/frames` = `["/9j/4AAQ","/9j/4AAR"]` |
 | `invalid/mcp/success_page_no_tab.json` | `valid/mcp/success_downloads_list.json` | Remove `/page/downloads` |
+| `invalid/mcp/browser_status_old_permissions.json` | `valid/mcp/success_browser_status.json` | `/result/permissions` = `"site permissions (M2.2)"` |
+| `invalid/mcp/browser_status_no_lba_version.json` | `valid/mcp/success_browser_status.json` | Remove `/result/lba_version` |
+| `invalid/mcp/browser_status_host_version_number.json` | `valid/mcp/success_browser_status.json` | `/result/host_version` = `5` |
+| `invalid/mcp/browser_status_tools_negative.json` | `valid/mcp/success_browser_status_policy.json` | `/result/user_policy_tools` = `-1` |

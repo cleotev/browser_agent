@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "not_recording", "message": "No recording is on for this tab.", "fix": "Call record_gif with op start.", "source": "builtin"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "not_recording", "message": "No recording is on for this tab.", "fix": "Call record_gif with op start.", "source": "builtin"}}

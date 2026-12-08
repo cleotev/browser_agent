@@ -206,7 +206,7 @@ const updateHooks: ClientUpdateHook[] = [];
 const observers: CallObserver[] = [];
 
 // A hello version belongs to a link, and the daemon sends hello on every link.
-const helloVersions = new Map<string, number>();
+const helloVersions = new Map<string, { protocol: number; release: string }>();
 const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
 const actionEnds = new Map<number, number>();
@@ -436,7 +436,13 @@ function emit(event: CallEvent): void {
 // that client still can (spec 17.1, Protocol mismatch).
 function daemonVersion(frame: Record<string, unknown>, client: string): number {
   const v = versionOf(frame.v);
-  return v === PROTOCOL_VERSION ? (helloVersions.get(client) ?? v) : v;
+  return v === PROTOCOL_VERSION ? (helloVersions.get(client)?.protocol ?? v) : v;
+}
+
+// The lba_version of the last daemon hello of this client: "" with no hello, or with
+// none or no string in it, as from a build of protocol 4 or less (spec 17.6, S3 and E9).
+export function daemonRelease(client: string): string {
+  return helloVersions.get(client)?.release ?? "";
 }
 
 // One promise chain for each key. A failed step rejects for its caller and does
@@ -871,8 +877,10 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
   void runControl({ id, client, name, args: objectOf(frame.args) }, handler, flight);
 }
 
+// The versions are read first, before any other field of the hello, so a hello of a
+// later build with a new or changed field still gives protocol_mismatch (spec 17.6, S3).
 function handleHello(frame: Record<string, unknown>, client: string): void {
-  helloVersions.set(client, versionOf(frame.protocol_version));
+  helloVersions.set(client, { protocol: versionOf(frame.protocol_version), release: text(frame.lba_version) });
   for (const hook of helloHooks) runHook(hook, { client, lists: frame.lists });
   upsertClient(client, frame as unknown as EventHelloDaemon)
     .then((update) => {

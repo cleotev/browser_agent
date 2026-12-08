@@ -8,6 +8,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/launch"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 // helloFields is the content of a daemon hello.
@@ -131,6 +132,7 @@ func helloEnvelope(f helloFields) proto.Envelope {
 		Name:            proto.EventHello,
 		From:            proto.FromDaemon,
 		ProtocolVersion: proto.ProtocolVersion,
+		LBAVersion:      version.Release,
 		ClientName:      f.name,
 		ClientPath:      &f.path,
 		Lists:           f.lists,

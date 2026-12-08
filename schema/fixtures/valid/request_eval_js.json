@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "eval_js", "args": {"tab_id": 12, "script": "document.title"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "eval_js", "args": {"tab_id": 12, "script": "document.title"}}

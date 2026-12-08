@@ -302,6 +302,35 @@ test("hello with another protocol_version and matching v refuses requests", asyn
   assert.equal(responseTo(env.port, "other-client").ok, true);
 });
 
+// Spec 17.6, S3 (AM13): the versions of a hello are read before any other field, so a
+// hello of a later build with a new field and a changed field still gives the mismatch.
+test("a hello of a later build with an unknown field and a changed field refuses requests and keeps the release", async (t) => {
+  const { calls, env } = await bootRecording(t, "x");
+  env.port.deliver(daemonHello({ protocol_version: OTHER, lba_version: "0.6.0", future: true, lists: 7 }));
+  env.port.deliver(request("r", "x"));
+  await flush();
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  assert.equal(calls.length, 0);
+  assert.deepEqual(errorsLogged(), []);
+  assert.equal(env.mods.dispatch.daemonRelease(CLIENT), "0.6.0");
+
+  // A build of protocol 4 or less sends no lba_version (E9).
+  const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
+  env.port.deliver(old);
+  await flush();
+  assert.equal(env.mods.dispatch.daemonRelease(CLIENT), "");
+  assert.equal(env.mods.dispatch.daemonRelease("777"), "");
+});
+
+// Spec 17.6, S3 (AM40): v of a request is read before each other field.
+test("a request of another v with a string tab_id and a string inner gets protocol_mismatch, not unknown_tab", async (t) => {
+  const { calls, env } = await bootRecording(t, "x");
+  env.port.deliver(request("r", "x", { tab_id: "12" }, { v: OTHER, inner: "yes" }));
+  await flush();
+  assert.deepEqual(responseTo(env.port, "r").error, mismatch(OTHER, "the extension"));
+  assert.equal(calls.length, 0);
+});
+
 test("a repeat hello with the right version clears the mismatch", async (t) => {
   const env = await bootWorker(t, {
     before: ({ dispatch }) => dispatch.registerTool("x", okTool),

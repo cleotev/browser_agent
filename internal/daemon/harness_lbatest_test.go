@@ -28,6 +28,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const (
@@ -488,19 +489,19 @@ func (f *fakeHost) send(t *testing.T, e proto.Envelope) {
 }
 
 // hello sends the host hello with this protocol version.
-func (f *fakeHost) hello(t *testing.T, version int) {
+func (f *fakeHost) hello(t *testing.T, protocol int) {
 	t.Helper()
 	pid := os.Getpid()
-	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
-		From: proto.FromHost, ProtocolVersion: version, HostPID: &pid})
+	f.send(t, proto.Envelope{V: protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromHost, ProtocolVersion: protocol, LBAVersion: version.Release, HostPID: &pid})
 }
 
 // extHello sends the extension hello of browser id with this protocol version.
-func (f *fakeHost) extHello(t *testing.T, id string, version int) {
+func (f *fakeHost) extHello(t *testing.T, id string, protocol int) {
 	t.Helper()
 	ver := "0.1.0"
-	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
-		From: proto.FromExtension, ProtocolVersion: version, BrowserID: id, ExtensionVersion: &ver})
+	f.send(t, proto.Envelope{V: protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromExtension, ProtocolVersion: protocol, BrowserID: id, ExtensionVersion: &ver})
 }
 
 // ok sends an empty good answer to id.
