@@ -170,26 +170,27 @@ test("onClientUpdate gets previous and record", async (t) => {
   ]);
 });
 
-// The panel reads both to show V1 or V2 (spec 17.6, S5; #485). The frame is not checked, and
-// a value is not kept from the hello before, so a release that is gone shows "unknown" (E9).
-test("a daemon hello stores protocol_version and lba_version, a later hello replaces them, and a value that is absent or of another type leaves the key out", async (t) => {
+// The panel reads both to show V1 or V2 (spec 17.6, S5; #485). They are the values of the
+// version check, so a value is not kept from the hello before, and a release that is gone
+// shows "unknown" (E9).
+test("a daemon hello stores the protocol_version and the lba_version of the version check, a later hello replaces them, and a value that is absent or of another type is stored as the check reads it", async (t) => {
   const env = await bootWorker(t);
   const stored = () => env.chrome.storage.session.data.clients[CLIENT];
+  const versions = () => [stored().protocol_version, stored().lba_version];
 
   env.port.deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0" }));
   await flush();
-  assert.deepEqual([stored().protocol_version, stored().lba_version], [PROTOCOL_VERSION + 1, "0.6.0"]);
+  assert.deepEqual(versions(), [PROTOCOL_VERSION + 1, "0.6.0"]);
 
   const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
   env.port.deliver(old);
   await flush();
-  assert.equal(stored().protocol_version, PROTOCOL_VERSION - 1);
-  assert.equal("lba_version" in stored(), false);
+  assert.deepEqual(versions(), [PROTOCOL_VERSION - 1, ""]);
 
+  // The check reads a protocol that is no number as 0, and it refuses each call.
   env.port.deliver(daemonHello({ protocol_version: "6", lba_version: 7 }));
   await flush();
-  assert.equal("protocol_version" in stored(), false);
-  assert.equal("lba_version" in stored(), false);
+  assert.deepEqual(versions(), [0, ""]);
 });
 
 test("lists is not stored", async (t) => {

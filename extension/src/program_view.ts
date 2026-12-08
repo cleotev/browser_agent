@@ -21,12 +21,6 @@ export type ProgramView =
   | { kind: VersionKind; extension: string; program: string };
 type VersionView = Extract<ProgramView, { kind: VersionKind }>;
 
-// A test of kind with === does not narrow away a variant whose kind is itself a union, so the
-// guard names the variant.
-function isVersion(view: ProgramView): view is VersionView {
-  return view.kind === "v1" || view.kind === "v2";
-}
-
 export const FAULT_GUIDE_URL = "https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md";
 
 // The anchor of the part of the fault guide for each state. Each is the GitHub anchor of
@@ -101,9 +95,8 @@ export function selectHost(error: HostError | undefined, live: string[]): Progra
 export function selectVersion(clients: Clients, live: string[], extension: string): ProgramView | null {
   for (const id of live) {
     const { protocol_version: protocol, lba_version: release } = clients[id];
-    if (typeof protocol !== "number" || protocol === PROTOCOL_VERSION) continue;
-    const program = typeof release === "string" && release !== "" ? release : "unknown";
-    return { kind: protocol < PROTOCOL_VERSION ? "v1" : "v2", extension, program };
+    if (protocol === undefined || protocol === PROTOCOL_VERSION) continue;
+    return { kind: protocol < PROTOCOL_VERSION ? "v1" : "v2", extension, program: release || "unknown" };
   }
   return null;
 }
@@ -121,7 +114,11 @@ function guideLink(doc: Document, kind: keyof typeof FAULT_ANCHORS): HTMLElement
 // The parts in the order of the mockup (plan 8.2). A try that runs (H4) has no note of the
 // 30 seconds. V1 and V2 have no button: a try cannot end a skew.
 export function renderProgram(doc: Document, view: ProgramView, on: { retry: () => void }): HTMLElement {
-  if (isVersion(view)) return renderVersion(doc, view);
+  switch (view.kind) {
+    case "v1":
+    case "v2":
+      return renderVersion(doc, view);
+  }
   const { reason, step, command } = FAULT_COPY[view.kind];
   const retry = button(doc, view.trying ? "Trying…" : "Try again", on.retry);
   retry.disabled = view.trying;
@@ -137,15 +134,13 @@ export function renderProgram(doc: Document, view: ProgramView, on: { retry: () 
   );
 }
 
-// The rows are a dl with no class, as in the block "This browser". A release is text of the
-// other side, so each is cut at TEXT_MAX. The note of V2 comes after the link, as the notes of H.
+// The rows are a dl with no class, as in the block "This browser". The release of the program
+// is text of the other side, so it is cut at TEXT_MAX. The note of V2 comes after the link, as
+// the notes of H.
 function renderVersion(doc: Document, view: VersionView): HTMLElement {
   const { reason, step } = VERSION_COPY[view.kind];
   const rows = doc.createElement("dl");
-  rows.append(
-    termRow(doc, "Extension", cutText(view.extension, TEXT_MAX)),
-    termRow(doc, "Program", cutText(view.program, TEXT_MAX)),
-  );
+  rows.append(termRow(doc, "Extension", view.extension), termRow(doc, "Program", cutText(view.program, TEXT_MAX)));
   const v2 = view.kind === "v2";
   return block(
     doc,

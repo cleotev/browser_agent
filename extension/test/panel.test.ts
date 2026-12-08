@@ -1403,6 +1403,13 @@ function firstStatusBlock(doc: FakeDocument) {
   return (scrollArea(doc).nodes[2] as FakeElement).nodes[0] as FakeElement;
 }
 
+// The link of the block opens the fault guide in a new tab at the anchor of the state.
+function assertGuideLink(link: FakeElement, anchor: string) {
+  assert.equal(link.getAttribute("href"), `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#${anchor}`);
+  assert.equal(link.getAttribute("target"), "_blank");
+  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+}
+
 // The shape of the block: section.block > h2, p.error, p, p.path, div.buttons > (button, a),
 // p.help, and the second p.help only when no try runs. The link opens the fault guide in a new
 // tab at the anchor of the fault.
@@ -1416,9 +1423,7 @@ function assertProgram(doc: FakeDocument, texts: string[], anchor: string, tryin
   assert.deepEqual(shape(row), ["button", "a"]);
   const [retry, link] = row.nodes as FakeElement[];
   assert.equal(retry.disabled, trying);
-  assert.equal(link.getAttribute("href"), `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#${anchor}`);
-  assert.equal(link.getAttribute("target"), "_blank");
-  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+  assertGuideLink(link, anchor);
 }
 
 test("H1 the fault text Specified native messaging host not found. with no live client gives the first block of the status area: the title, the reason in a p with the class error, the step, the command in a p with the class path, the button Try again, the link to the fault guide in a new tab, and the two notes in a p with the class help", async (t) => {
@@ -1545,11 +1550,12 @@ function assertVersion(doc: FakeDocument, kind: "v1" | "v2", program: string) {
   const buttons = classed(block, "div", "buttons") as FakeElement;
   assert.deepEqual(shape(buttons), ["a"]);
   assert.deepEqual(findAll(block, "button"), []);
-  const [link] = buttons.nodes as FakeElement[];
-  assert.equal(link.getAttribute("href"), `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#${V_ANCHORS[kind]}`);
-  assert.equal(link.getAttribute("target"), "_blank");
-  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
-  assert.equal(textsOf(doc.body).includes("Try again"), false);
+  assertGuideLink(buttons.nodes[0] as FakeElement, V_ANCHORS[kind]);
+}
+
+// The status area has no block "LBA program".
+function assertNoProgram(doc: FakeDocument) {
+  assert.equal(blockTitled(doc, "LBA program"), undefined);
 }
 
 test("V1 a live client record with protocol_version one lower and lba_version 0.5.0 gives the first block of the status area, in order: LBA program, the reason, Extension, the manifest version, Program, 0.5.0, the step, and the link Open the fault guide, with no button", async (t) => {
@@ -1590,23 +1596,21 @@ test("V paths: a hello one higher gives V2, a hello of the protocol of the exten
     env.port.deliver(frame);
     await flush();
   };
-  const absent = () => assert.equal(blockTitled(doc, "LBA program"), undefined);
 
   await deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0" }));
   assertVersion(doc, "v2", "0.6.0");
   await deliver(daemonHello());
-  absent();
+  assertNoProgram(doc);
 
   const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
   await deliver(old);
   assertVersion(doc, "v1", "unknown");
   await deliver(clientGone());
-  absent();
+  assertNoProgram(doc);
 });
 
 test("a record with no lba_version or an empty one shows unknown in the row Program, a gone client with another protocol gives no block, and a live client with the protocol of the extension gives no block", async (t) => {
   const { chrome, doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION - 1) });
-  const absent = () => assert.equal(blockTitled(doc, "LBA program"), undefined);
   assertVersion(doc, "v1", "unknown");
 
   await chrome.storage.session.set({ clients: skewed(PROTOCOL_VERSION - 1, "") });
@@ -1615,11 +1619,11 @@ test("a record with no lba_version or an empty one shows unknown in the row Prog
 
   await chrome.storage.session.set({ gone: [CLIENT] });
   await flush();
-  absent();
+  assertNoProgram(doc);
 
   await chrome.storage.session.set({ gone: [], clients: skewed(PROTOCOL_VERSION, "0.5.0") });
   await flush();
-  absent();
+  assertNoProgram(doc);
 });
 
 test("a release over TEXT_MAX code points is cut in the row Program, with … after the cut", async (t) => {

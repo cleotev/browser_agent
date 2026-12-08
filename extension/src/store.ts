@@ -585,9 +585,9 @@ function profilesOf(value: unknown): Profile[] | undefined {
 }
 
 // A list in the hello replaces the stored one, also an empty list, and a hello with
-// no list keeps it, as with the label. The two versions are not kept: a hello with none, or
-// with one of another type, leaves its key out, so the panel shows "unknown" and never a
-// stale release (E9). The frame is not checked, so the type is checked here.
+// no list keeps it, as with the label. The two versions are the ones that handleHello read
+// for the version check, and each hello replaces both, so a hello with no release shows
+// "unknown" and never a stale one (E9).
 export function upsertClient(client: string, hello: HelloFields): Promise<ClientUpdate> {
   return enqueue(async () => {
     const { clients = {}, gone = [] } = await readItems(STORAGE_KEYS.clients, STORAGE_KEYS.gone);
@@ -603,8 +603,8 @@ export function upsertClient(client: string, hello: HelloFields): Promise<Client
           : hello.profile_directory,
       paired: hello.paired ?? previous?.paired ?? false,
       ...(profiles === undefined ? {} : { profiles }),
-      ...(typeof hello.protocol_version === "number" ? { protocol_version: hello.protocol_version } : {}),
-      ...(typeof hello.lba_version === "string" ? { lba_version: hello.lba_version } : {}),
+      protocol_version: hello.protocol_version,
+      lba_version: hello.lba_version,
     };
     await chrome.storage.session.set({
       [STORAGE_KEYS.clients]: { ...clients, [client]: record },

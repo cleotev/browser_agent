@@ -226,15 +226,20 @@ func wantFixtureBrowser(t *testing.T, got map[string]any) {
 	}
 }
 
+// pinRelease sets version.Release for the run of t, for a test whose literals hold
+// release. The stamp of a new release writes another default into version.Release,
+// and such a test must not fail for it. No test of this package runs in parallel.
+func pinRelease(t *testing.T, release string) {
+	stamped := version.Release
+	t.Cleanup(func() { version.Release = stamped })
+	version.Release = release
+}
+
 // TestStatusStopped is spec 17.3 (Stop, item 3): an inner stopped reaches
 // result.stopped, and the block passes the schema. With no key, the result has no
 // stopped. The host version of the link reaches result.host_version (spec 17.6, S4).
 func TestStatusStopped(t *testing.T) {
-	// The fixture has the release 0.5.0. The stamp of a new release writes another
-	// default into version.Release, so the test sets the release for its run.
-	stamped := version.Release
-	t.Cleanup(func() { version.Release = stamped })
-	version.Release = "0.5.0"
+	pinRelease(t, "0.5.0") // The release of the fixture.
 	stopped := strings.Replace(statusInner, `"group":`, `"stopped":true,"group":`, 1)
 	b := someBrowser()
 	b.HostVersion = "0.5.0"

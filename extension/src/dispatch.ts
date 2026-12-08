@@ -888,9 +888,13 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
 // The versions are read first, before any other field of the hello, so a hello of a
 // later build with a new or changed field still gives protocol_mismatch (spec 17.6, S3).
 function handleHello(frame: Record<string, unknown>, client: string): void {
-  helloVersions.set(client, { protocol: versionOf(frame.protocol_version), release: text(frame.lba_version) });
+  const versions = { protocol: versionOf(frame.protocol_version), release: text(frame.lba_version) };
+  helloVersions.set(client, versions);
   for (const hook of helloHooks) runHook(hook, { client, lists: frame.lists });
-  upsertClient(client, frame as unknown as EventHelloDaemon)
+  // The record gets the versions of this one read, so the panel shows a skew for each
+  // hello whose calls the check refuses, also one with a malformed protocol_version.
+  const hello = { ...frame, protocol_version: versions.protocol, lba_version: versions.release };
+  upsertClient(client, hello as unknown as EventHelloDaemon)
     .then((update) => {
       for (const hook of updateHooks) runHook(hook, update);
     })

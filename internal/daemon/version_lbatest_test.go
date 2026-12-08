@@ -32,16 +32,20 @@ var peekVLine = fmt.Sprintf(`{"v":%d,"id":"late","type":"response","ok":true,"re
 
 // extensionMismatch is the error that a newer extension answers with.
 func extensionMismatch() proto.Error {
-	return proto.MustError(proto.CodeProtocolMismatch,
-		fmt.Sprintf("version mismatch: the extension 0.6.0 (protocol %d), the daemon %s (protocol %d)", otherVersion, version.Release, proto.ProtocolVersion),
+	return proto.MustError(proto.CodeProtocolMismatch, mismatchText("extension", "0.6.0"),
 		wantFixDaemonOlderThanExtension, proto.SourceBuiltin)
 }
 
-// mismatchText is the message of a call after the named side sent otherVersion with
-// this release.
-func mismatchText(side, release string) string {
+// skewText is the message of a call after the named side sent protocol got with
+// this release, to the daemon of this build.
+func skewText(side, release string, got int) string {
 	return fmt.Sprintf("version mismatch: the %s %s (protocol %d), the daemon %s (protocol %d)",
-		side, release, otherVersion, version.Release, proto.ProtocolVersion)
+		side, release, got, version.Release, proto.ProtocolVersion)
+}
+
+// mismatchText is skewText for a side that sent otherVersion.
+func mismatchText(side, release string) string {
+	return skewText(side, release, otherVersion)
 }
 
 // writeRaw writes line, which must not decode, as the host does for a later build.
@@ -106,18 +110,15 @@ func (h *testDaemon) waitMismatch(t *testing.T, f *fakeHost) {
 // TestVersionMismatchBothNumbers is AC 7 with the texts of S5 (spec 17.6,
 // protocol_mismatch): for each side and each direction, the release and the
 // protocol of both sides, and the fix that names the older side. A side with no
-// release shows unknown (E9). The literals are the same as in dispatch.test.ts, so
-// both sides give one text for one pair (AM9).
+// release shows unknown (E9). The literal of the row "extension newer" is also in
+// dispatch.test.ts, so both sides give one text for one pair (AM9).
 func TestVersionMismatchBothNumbers(t *testing.T) {
-	// The literals are for the daemon 0.5.0 at protocol 5. The stamp of a new release
-	// writes another default into version.Release, so the test sets the release for
-	// its run. A new protocol changes the contract, and then the literals change too.
+	// The literals are for the daemon 0.5.0 at protocol 5. A new protocol changes the
+	// contract, and then the literals change too.
 	if proto.ProtocolVersion != 5 {
 		t.Fatalf("the literals are for the protocol 5, and this build has %d: write them again", proto.ProtocolVersion)
 	}
-	stamped := version.Release
-	t.Cleanup(func() { version.Release = stamped })
-	version.Release = "0.5.0"
+	pinRelease(t, "0.5.0")
 	for _, tt := range []struct {
 		name    string
 		greet   func(t *testing.T, f *fakeHost)
@@ -126,25 +127,25 @@ func TestVersionMismatchBothNumbers(t *testing.T) {
 	}{
 		{"host older", func(t *testing.T, f *fakeHost) { f.helloAs(t, proto.ProtocolVersion-1, "0.4.9") },
 			"version mismatch: the host 0.4.9 (protocol 4), the daemon 0.5.0 (protocol 5)",
-			"Ask the user to quit Chrome and to start it again."},
+			wantFixHostOlder},
 		{"host newer", func(t *testing.T, f *fakeHost) { f.helloAs(t, otherVersion, "0.6.0") },
 			"version mismatch: the host 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)",
-			"Ask the user to start the MCP client again."},
+			wantFixDaemonOlderThanHost},
 		{"host unknown", func(t *testing.T, f *fakeHost) { f.helloAs(t, otherVersion, "") },
 			"version mismatch: the host unknown (protocol 6), the daemon 0.5.0 (protocol 5)",
-			"Ask the user to start the MCP client again."},
+			wantFixDaemonOlderThanHost},
 		{"extension older", func(t *testing.T, f *fakeHost) {
 			f.hello(t, proto.ProtocolVersion)
 			f.extHelloAs(t, "b1", proto.ProtocolVersion-1, "0.4.9")
 		},
 			"version mismatch: the extension 0.4.9 (protocol 4), the daemon 0.5.0 (protocol 5)",
-			"Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome."},
+			wantFixExtensionOlder},
 		{"extension newer", func(t *testing.T, f *fakeHost) {
 			f.hello(t, proto.ProtocolVersion)
 			f.extHelloAs(t, "b1", otherVersion, "0.6.0")
 		},
 			"version mismatch: the extension 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)",
-			"Ask the user to run the LBA install command again, then to start the MCP client again."},
+			wantFixDaemonOlderThanExtension},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, cs := startMCPDaemon(t, daemonOpts{})
@@ -284,11 +285,7 @@ func TestForwardRule(t *testing.T) {
 		h.wantMismatch(t, mismatchText("extension", "0.6.0"))
 		// readLoop puts the mark before the full decode and keeps the release after
 		// it, so the release can come after the mark.
-		waitUntil(t, "the extension version 0.6.0", func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return f.l.extVersion == "0.6.0"
-		})
+		waitUntil(t, "the extension version 0.6.0", func() bool { return h.extVersionOf(f.l) == "0.6.0" })
 		wantNoBadLine(t, h)
 	})
 	t.Run("response", func(t *testing.T) {
@@ -310,11 +307,7 @@ func TestPeekVLineText(t *testing.T) {
 		f.hello(t, proto.ProtocolVersion)
 		f.extHelloAs(t, "b1", proto.ProtocolVersion, "0.6.0")
 		// The fake answers no inner status, so no other release replaces this one.
-		waitUntil(t, "the extension version 0.6.0", func() bool {
-			h.mu.Lock()
-			defer h.mu.Unlock()
-			return f.l.extVersion == "0.6.0"
-		})
+		waitUntil(t, "the extension version 0.6.0", func() bool { return h.extVersionOf(f.l) == "0.6.0" })
 		f.writeRaw(t, peekVLine)
 		h.waitMismatch(t, f)
 		wantSkew(t, cs, mismatchText("extension", "0.6.0"), wantFixDaemonOlderThanExtension)
@@ -341,8 +334,7 @@ func TestFirstMarkStays(t *testing.T) {
 	// The read loop takes the lines in order, so a known browser shows that it read
 	// both lines.
 	h.waitBrowser(t, f)
-	wantSkew(t, cs, fmt.Sprintf("version mismatch: the host 0.4.9 (protocol %d), the daemon %s (protocol %d)",
-		proto.ProtocolVersion-1, version.Release, proto.ProtocolVersion), wantFixHostOlder)
+	wantSkew(t, cs, skewText("host", "0.4.9", proto.ProtocolVersion-1), wantFixHostOlder)
 }
 
 // TestHostVersionInStatus is S4 and E6 of spec 17.6: host_version is the
@@ -372,27 +364,10 @@ func TestHostVersionInStatus(t *testing.T) {
 	}
 }
 
-// TestVersionErrorText is each direction of versionError with no release (E9).
+// TestVersionErrorText is the case of versionError with no refusal: the protocol
+// of this build, whatever the release. The tables above hold each refusal.
 func TestVersionErrorText(t *testing.T) {
 	if e := versionError(proto.FromHost, proto.ProtocolVersion, "0.4.9"); e != nil {
 		t.Errorf("same protocol: %v", e)
-	}
-	for _, tt := range []struct {
-		side string
-		got  int
-		fix  string
-	}{
-		{proto.FromHost, proto.ProtocolVersion - 1, wantFixHostOlder},
-		{proto.FromHost, proto.ProtocolVersion + 1, wantFixDaemonOlderThanHost},
-		{proto.FromExtension, proto.ProtocolVersion - 1, wantFixExtensionOlder},
-		{proto.FromExtension, proto.ProtocolVersion + 1, wantFixDaemonOlderThanExtension},
-	} {
-		want := proto.MustError(proto.CodeProtocolMismatch,
-			fmt.Sprintf("version mismatch: the %s unknown (protocol %d), the daemon %s (protocol %d)",
-				tt.side, tt.got, version.Release, proto.ProtocolVersion),
-			tt.fix, proto.SourceBuiltin)
-		if e := versionError(tt.side, tt.got, ""); e == nil || *e != want {
-			t.Errorf("%s at protocol %d: %+v, want %+v", tt.side, tt.got, e, want)
-		}
 	}
 }

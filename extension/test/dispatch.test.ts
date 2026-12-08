@@ -414,7 +414,7 @@ test("mismatchError gives the S5 text of the pair, with the extension first, the
   assert.deepEqual(env.mods.dispatch.mismatchError(5, "0.5.0", 6), {
     code: "protocol_mismatch",
     message: "version mismatch: the extension 0.6.0 (protocol 6), the daemon 0.5.0 (protocol 5)",
-    fix: "Ask the user to run the LBA install command again, then to start the MCP client again.",
+    fix: DAEMON_OLDER_FIX,
     source: "builtin",
   });
 });
