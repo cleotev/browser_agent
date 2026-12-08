@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -27,8 +26,8 @@ import (
 // samplePID is a pid with five digits, the longest that macOS gives (research TMS-25).
 const samplePID = 99999
 
-// errNoVersion means a file that gives no version: an Info.plist that is not XML or
-// that has no CFBundleShortVersionString.
+// errNoVersion means an Info.plist that gives no version: it cannot be read, it is not
+// XML, or it has no CFBundleShortVersionString.
 var errNoVersion = errors.New("doctor: no version in the file")
 
 // Run checks the install of this user account and prints the lines on w. It returns
@@ -41,15 +40,18 @@ func Run(w io.Writer) int {
 		GOARCH:     runtime.GOARCH,
 		MacOS:      func() (string, error) { return unix.Sysctl("kern.osproductversion") },
 		Executable: os.Executable,
-		ChromeApp:  paths.ChromeAppPath(),
-		ChromeVer:  chromeVersion,
+		ChromeVer:  func() (string, error) { return chromeVersion(paths.ChromeAppPath()) },
 		LocalState: paths.LocalStatePath,
 		Profiles: func() ([]launch.Entry, error) {
 			p, err := launch.ReadProfiles()
 			if err != nil {
 				return nil, err
 			}
-			return p.Entries(), nil
+			entries := p.Entries()
+			for i := range entries {
+				entries[i].Name = p.Label(entries[i].Directory)
+			}
+			return entries, nil
 		},
 		Extension: func(dir string) Install {
 			if dataErr != nil { // Then Profiles fails too, and no profile reaches here.
@@ -64,7 +66,6 @@ func Run(w io.Writer) int {
 		ConfigDir:       paths.ConfigDir,
 		LBAHome:         os.Getenv("LBA_HOME"),
 		Config:          loadConfig,
-		Accounts:        paths.AccountsPath,
 		UserPolicy:      paths.UserPolicyPath,
 		OrgPolicy:       paths.OrgPolicyPath(),
 		Tools:           daemon.Bannable(),
@@ -74,14 +75,8 @@ func Run(w io.Writer) int {
 // socketPathLen returns the length of the socket path of samplePID, with
 // paths.ErrSocketPathLong when it is over the limit.
 func socketPathLen() (int, error) {
-	dir, err := paths.SocketDir()
-	if err != nil {
-		return 0, err
-	}
-	// The name form of paths.SocketPath, which gives no path over the limit.
-	n := len(filepath.Join(dir, strconv.Itoa(samplePID)+".sock"))
-	_, err = paths.SocketPath(samplePID)
-	return n, err
+	p, err := paths.SocketPath(samplePID)
+	return len(p), err
 }
 
 // loadConfig reads the config file as lba mcp does with no flag, and returns its
@@ -94,15 +89,19 @@ func loadConfig() (config.Settings, []string) {
 
 // chromeVersion returns CFBundleShortVersionString of Contents/Info.plist of the
 // application folder app, an XML property list (row K12 of #482). A missing folder
-// gives an error that wraps fs.ErrNotExist. A file that cannot be read, that is not
-// XML, or that has no such key gives an error that does not. It does not start Chrome.
+// gives an error that wraps fs.ErrNotExist, and each other failure errNoVersion. The
+// fake Chrome of a test root has no folder (app ""): errNoVersion. It does not start
+// Chrome.
 func chromeVersion(app string) (string, error) {
+	if app == "" {
+		return "", errNoVersion
+	}
 	if _, err := os.Stat(app); err != nil {
 		return "", err
 	}
 	data, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", errNoVersion, err)
+		return "", errNoVersion
 	}
 	return plistString(data, "CFBundleShortVersionString")
 }
@@ -142,45 +141,44 @@ func plistString(data []byte, key string) (string, error) {
 }
 
 // readExtension finds the LBA extension in the profile folder profile (spec 17.6,
-// "lba doctor", item 6, with the record of row K12 of #482):
+// "lba doctor", item 8.5, with the record of row K12 of #482):
 //  1. A folder Extensions/<ID>/ is a store install. The version is the newest of its
 //     sub-folders <version>_<n>.
-//  2. Else an entry extensions.settings.<ID> with a path in Secure Preferences, then
+//  2. Else an entry extensions.settings.<ID> with a path in Secure Preferences, else
 //     in Preferences, is an install, as by "load unpacked". An entry with no path is
 //     not: a removal leaves {} (K12). An absolute path gives the version of its
 //     manifest.json, and a missing manifest.json gives Gone. A manifest.json that
-//     cannot be read for another reason, or a path that is not absolute, gives
-//     "unknown".
+//     cannot be read for another reason, that is not JSON, or that has no version,
+//     and a path that is not absolute, give "unknown".
 //  3. Else the profile has no extension.
 func readExtension(profile string) Install {
 	store := filepath.Join(profile, "Extensions", install.ExtensionID)
 	if fi, err := os.Stat(store); err == nil && fi.IsDir() {
-		return Install{Found: true, Version: newestVersion(store)}
+		return Install{Version: newestVersion(store)}
 	}
-	for _, name := range []string{"Secure Preferences", "Preferences"} {
-		path := entryPath(filepath.Join(profile, name))
-		switch {
-		case path == "":
-			continue
-		case !filepath.IsAbs(path):
-			return Install{Found: true, Version: unknownVersion}
-		}
-		data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return Install{Found: true, Gone: path}
-		case err != nil: // A folder that macOS keeps from this terminal is not gone.
-			return Install{Found: true, Version: unknownVersion}
-		}
-		var m struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(data, &m) != nil || m.Version == "" {
-			return Install{Found: true, Version: unknownVersion}
-		}
-		return Install{Found: true, Version: m.Version}
+	path := entryPath(filepath.Join(profile, "Secure Preferences"))
+	if path == "" {
+		path = entryPath(filepath.Join(profile, "Preferences"))
 	}
-	return Install{}
+	if path == "" {
+		return Install{}
+	}
+	if !filepath.IsAbs(path) {
+		return Install{Version: unknownVersion}
+	}
+	// Only a missing file is a gone folder: a folder that macOS keeps from this
+	// terminal (EPERM) is still there, and Chrome can load it.
+	data, err := os.ReadFile(filepath.Join(path, "manifest.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return Install{Gone: path}
+	}
+	var m struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(data, &m) != nil || m.Version == "" { // Also after another read error: no data.
+		return Install{Version: unknownVersion}
+	}
+	return Install{Version: m.Version}
 }
 
 // entryPath returns the path of the entry extensions.settings.<ID> of the preference

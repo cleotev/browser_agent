@@ -147,8 +147,8 @@ func LocalStatePath() (string, error) { return child(ChromeDataDir, "Local State
 func RegistrationDir() (string, error) { return child(ChromeDataDir, "NativeMessagingHosts") }
 
 // SocketPath returns the socket of the daemon with this pid. One pid always gives
-// the same path. It returns ErrSocketPathLong if the path is over 103 bytes, and
-// the error of Home.
+// the same path. A path over 103 bytes comes back with ErrSocketPathLong, so lba
+// doctor can print its length. It also returns the error of Home.
 //
 // Short-root rule: a test root must be at most 81 bytes, because
 // /state/sock/99999.sock is 22 bytes. t.TempDir passes for a short test name and
@@ -216,7 +216,7 @@ func socketName(pid int) string { return strconv.Itoa(pid) + socketSuffix }
 func socketPathIn(dir string, pid int) (string, error) {
 	p := filepath.Join(dir, socketName(pid))
 	if len(p) > maxSocketPath {
-		return "", fmt.Errorf("%w: %s is %d bytes, the limit is %d",
+		return p, fmt.Errorf("%w: %s is %d bytes, the limit is %d",
 			ErrSocketPathLong, p, len(p), maxSocketPath)
 	}
 	return p, nil

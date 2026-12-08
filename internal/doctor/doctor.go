@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/cleotev/browser_agent/internal/config"
@@ -37,8 +36,8 @@ const MinChrome = 125
 
 // The fixed texts. A gate row and the fault guide read them (spec 17.6, "lba doctor").
 const (
-	// guide is the file of the fault guide below version.DocsBase (plan AM54).
-	guide = "FAULTS.md"
+	// guideLine ends a run with a fault: the fault guide below version.DocsBase (AM54).
+	guideLine = "The fault guide has more steps: " + version.DocsBase + "FAULTS.md"
 
 	unknownVersion = "unknown"
 
@@ -47,8 +46,8 @@ const (
 	accessFix    = "Give Full Disk Access to this terminal app and to the app that starts your MCP client: " +
 		"System Settings, Privacy & Security, Full Disk Access. Quit each of these apps and open it again. " +
 		"Then start the MCP client again."
-	installFix  = "Install the LBA extension in Chrome. The quick start has the steps: "
-	goneFix     = "Put the folder of the LBA extension back and load it again in Chrome, or install the extension again. The quick start has the steps: "
+	installFix  = "Install the LBA extension in Chrome. The quick start has the steps: " + version.QuickStart
+	goneFix     = "Put the folder of the LBA extension back and load it again in Chrome, or install the extension again. The quick start has the steps: " + version.QuickStart
 	socketFix   = "The path of the home folder is too long for LBA. Use a user account with a shorter home folder path."
 	homeFix     = "Run `lba doctor` as a user with a home folder."
 	lbaHomeFix  = "Set LBA_HOME to an absolute path, or unset it."
@@ -68,13 +67,14 @@ type Facts struct {
 	MacOS        func() (string, error) // "27.0.1", from the sysctl kern.osproductversion
 	Executable   func() (string, error) // os.Executable
 
-	// ChromeApp is paths.ChromeAppPath. ChromeVer gives the CFBundleShortVersionString of
-	// its Info.plist, or an error that wraps fs.ErrNotExist when the folder is missing.
-	ChromeApp string
-	ChromeVer func(app string) (string, error)
+	// ChromeVer gives the CFBundleShortVersionString of Info.plist of paths.ChromeAppPath,
+	// or an error that wraps fs.ErrNotExist when that folder is missing.
+	ChromeVer func() (string, error)
 
-	LocalState func() (string, error)         // paths.LocalStatePath
-	Profiles   func() ([]launch.Entry, error) // launch.ReadProfiles, then Entries
+	// Profiles gives the profiles of Local State, each Name the label of
+	// launch.Profiles.Label: the display name, else the directory.
+	LocalState func() (string, error) // paths.LocalStatePath
+	Profiles   func() ([]launch.Entry, error)
 	Extension  func(profileDir string) Install
 
 	RegistrationDir func() (string, error)
@@ -85,15 +85,14 @@ type Facts struct {
 	ConfigDir  func() (string, error)
 	LBAHome    string                             // the variable LBA_HOME of the shell
 	Config     func() (config.Settings, []string) // the settings and the warnings of the config reader
-	Accounts   func() (string, error)             // paths.AccountsPath
 	UserPolicy func() (string, error)             // paths.UserPolicyPath
 	OrgPolicy  string                             // paths.OrgPolicyPath
 	Tools      map[string]bool                    // the names that "## Block tools" can ban
 }
 
-// Install is what one Chrome profile holds of the LBA extension.
+// Install is what one Chrome profile holds of the LBA extension. The zero value is
+// no install.
 type Install struct {
-	Found   bool
 	Version string // "unknown" when the files of the profile give none
 	Gone    string // The folder of a load-unpacked entry with no manifest.json.
 }
@@ -134,7 +133,7 @@ func Report(f Facts, w io.Writer) int {
 	if r.faults == 0 {
 		return 0
 	}
-	fmt.Fprintf(w, "The fault guide has more steps: %s%s\n", version.DocsBase, guide)
+	fmt.Fprintln(w, guideLine)
 	return 1
 }
 
@@ -173,11 +172,7 @@ func (r *report) platform(f Facts) {
 // chrome is check 3: Google Chrome in the Applications folder, at least MinChrome.
 func (r *report) chrome(f Facts) {
 	const unread = "Google Chrome is installed, and its version cannot be read"
-	if f.ChromeApp == "" {
-		r.note("chrome", unread)
-		return
-	}
-	v, err := f.ChromeVer(f.ChromeApp)
+	v, err := f.ChromeVer()
 	major, ok := majorOf(v)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -216,8 +211,9 @@ func (r *report) registration(f Facts, exe string) {
 		r.fault(name, fmt.Sprintf("the program %s of the file does not exist", reg.Path), registerFix)
 		return
 	}
-	// SameFile, so a symbolic link to this program passes.
-	if self, err := os.Stat(exe); exe != "" && err == nil && !os.SameFile(target, self) {
+	// SameFile, so a symbolic link to this program passes. With no path of this
+	// program (exe ""), the Stat fails and the check is skipped.
+	if self, err := os.Stat(exe); err == nil && !os.SameFile(target, self) {
 		r.fault(name, fmt.Sprintf("the file names %s, and this program is %s", reg.Path, exe), otherProgFix)
 		return
 	}
@@ -262,17 +258,13 @@ func (r *report) extension(f Facts, entries []launch.Entry, listed bool) {
 	}
 	found := false
 	for _, e := range entries {
-		label := e.Name
-		if label == "" {
-			label = e.Directory
-		}
-		who := label + " (" + e.Directory + ")"
+		who := e.Name + " (" + e.Directory + ")"
 		in := f.Extension(e.Directory)
 		switch {
 		case in.Gone != "":
 			found = true
-			r.fault(name, who+", the folder of the extension is gone: "+in.Gone, goneFix+version.QuickStart)
-		case in.Found:
+			r.fault(name, who+", the folder of the extension is gone: "+in.Gone, goneFix)
+		case in.Version != "":
 			found = true
 			r.ok(name, who+", version "+in.Version)
 			if in.Version != unknownVersion && in.Version != version.Release {
@@ -283,7 +275,7 @@ func (r *report) extension(f Facts, entries []launch.Entry, listed bool) {
 		}
 	}
 	if !found {
-		r.fault(name, "no Chrome profile has the LBA extension", installFix+version.QuickStart)
+		r.fault(name, "no Chrome profile has the LBA extension", installFix)
 	}
 }
 
@@ -358,15 +350,8 @@ func (r *report) secrets(f Facts, s config.Settings, configOK bool) {
 		r.note(name, noConfig)
 		return
 	}
-	setting := s.SecretsFile
-	if setting == "" {
-		var err error
-		if setting, err = f.Accounts(); err != nil {
-			r.note(name, noConfig)
-			return
-		}
-	}
-	path, err := secrets.Path(setting)
+	// With no secrets_file, Path gives accounts.md of the config folder.
+	path, err := secrets.Path(s.SecretsFile)
 	if err != nil {
 		r.fault(name, "secrets_file of the config is not an absolute path", settingFix)
 		return
@@ -422,7 +407,9 @@ func quoted(path string) string { return strings.ReplaceAll(path, "'", `'\''`) }
 
 // majorOf returns the number before the first dot of a version.
 func majorOf(v string) (int, bool) {
-	head, _, _ := strings.Cut(v, ".")
-	n, err := strconv.Atoi(head)
-	return n, err == nil && n >= 0
+	parts := versionParts(v)
+	if parts == nil {
+		return 0, false
+	}
+	return parts[0], true
 }

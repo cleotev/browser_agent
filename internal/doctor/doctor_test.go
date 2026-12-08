@@ -27,7 +27,7 @@ import (
 // version.DocsBase fails this test (plan AM54).
 const (
 	quickStart = "https://github.com/cleotev/browser_agent#quick-start"
-	guideLine  = "The fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md"
+	wantGuide  = "The fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md"
 )
 
 // names is the print order of the thirteen checks.
@@ -37,8 +37,11 @@ var names = []string{"program", "platform", "chrome", "registration", "profiles"
 
 // fixture is one install in a temporary folder, with each check ok.
 type fixture struct {
-	dir, exe, reg, state, sock, config, accounts, policy, org string
+	dir, exe, reg, state, sock, config, accounts, policy, org, localState string
 }
+
+// str returns a fact that gives s.
+func str(s string) func() (string, error) { return func() (string, error) { return s, nil } }
 
 // mkdir makes a folder with exactly this mode.
 func mkdir(t *testing.T, path string, mode fs.FileMode) {
@@ -74,6 +77,8 @@ func newFixture(t *testing.T) (*fixture, *Facts) {
 		sock:   filepath.Join(dir, "state", "sock"),
 		config: filepath.Join(dir, "config"),
 		org:    filepath.Join(dir, "org", "policy.md"),
+
+		localState: filepath.Join(dir, "chrome", "Local State"),
 	}
 	fx.accounts = filepath.Join(fx.config, "accounts.md")
 	fx.policy = filepath.Join(fx.config, "policy.md")
@@ -87,25 +92,22 @@ func newFixture(t *testing.T) (*fixture, *Facts) {
 	mkdir(t, fx.config, 0o700)
 	write(t, fx.accounts, "## example.com\n- **Password:** x\n", 0o600)
 	write(t, fx.policy, "## Block\n- example.com\n", 0o600)
-	str := func(s string) func() (string, error) { return func() (string, error) { return s, nil } }
 	f := &Facts{
 		GOOS: "darwin", GOARCH: "arm64",
 		MacOS:      str("26.6.2"),
 		Executable: str(fx.exe),
-		ChromeApp:  "/Applications/Google Chrome.app",
-		ChromeVer:  func(string) (string, error) { return "158.0.8127.108", nil },
-		LocalState: str(filepath.Join(dir, "chrome", "Local State")),
+		ChromeVer:  str("158.0.8127.108"),
+		LocalState: str(fx.localState),
 		Profiles: func() ([]launch.Entry, error) {
 			return []launch.Entry{{Directory: "Default", Name: "Person 1"}}, nil
 		},
-		Extension:       func(string) Install { return Install{Found: true, Version: version.Release} },
+		Extension:       func(string) Install { return Install{Version: version.Release} },
 		RegistrationDir: str(fx.reg),
 		StateDir:        str(fx.state),
 		SocketDir:       str(fx.sock),
 		SocketPath:      func() (int, error) { return 60, nil },
 		ConfigDir:       str(fx.config),
-		Config:          func() (config.Settings, []string) { return config.Settings{}, nil },
-		Accounts:        str(fx.accounts),
+		Config:          func() (config.Settings, []string) { return config.Settings{SecretsFile: fx.accounts}, nil },
 		UserPolicy:      str(fx.policy),
 		OrgPolicy:       fx.org,
 		Tools:           map[string]bool{"navigate": true},
@@ -132,7 +134,7 @@ func wantNames(t *testing.T, lines []string) {
 			}
 			continue
 		}
-		if line == guideLine {
+		if line == wantGuide {
 			continue
 		}
 		status, rest, _ := strings.Cut(line, " ")
@@ -158,7 +160,7 @@ func TestReportAllOK(t *testing.T) {
 		"ok platform: macOS 26.6.2, arm64",
 		"ok chrome: Google Chrome 158.0.8127.108",
 		"ok registration: " + install.File(fx.reg) + ", program " + fx.exe,
-		"ok profiles: 1 profiles in " + filepath.Join(fx.dir, "chrome", "Local State"),
+		"ok profiles: 1 profiles in " + fx.localState,
 		"ok extension: Person 1 (Default), version " + version.Release,
 		"ok state folder: " + fx.state + ", mode 0700",
 		"ok socket folder: " + fx.sock + ", mode 0700",
@@ -177,11 +179,11 @@ func TestReportAllOK(t *testing.T) {
 // TestReport has one case for each fault and each note of the table of the spec part
 // "lba doctor": the exact lines, the exit code, and the guide line after a fault.
 func TestReport(t *testing.T) {
-	permission := func(p string) error {
-		return fmt.Errorf("%w: %w", launch.ErrLocalState, &fs.PathError{Op: "open", Path: p, Err: syscall.EPERM})
-	}
-	missing := func(p string) error {
-		return fmt.Errorf("%w: %w", launch.ErrLocalState, &fs.PathError{Op: "open", Path: p, Err: syscall.ENOENT})
+	// readFails gives the error of launch.ReadProfiles for an open that fails with errno.
+	readFails := func(fx *fixture, errno syscall.Errno) func() ([]launch.Entry, error) {
+		return func() ([]launch.Entry, error) {
+			return nil, fmt.Errorf("%w: %w", launch.ErrLocalState, &fs.PathError{Op: "open", Path: fx.localState, Err: errno})
+		}
 	}
 	twoProfiles := func() ([]launch.Entry, error) {
 		return []launch.Entry{{Directory: "Default", Name: "Person 1"}, {Directory: "Profile 1", Name: "Work"}}, nil
@@ -219,27 +221,25 @@ func TestReport(t *testing.T) {
 			func(*fixture) []string { return []string{"note platform: arm64, and the macOS version cannot be read"} }, 0},
 		// 3, chrome (UC5)
 		{"no Chrome", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.ChromeVer = func(app string) (string, error) { return "", &fs.PathError{Op: "stat", Path: app, Err: fs.ErrNotExist} }
+			f.ChromeVer = func() (string, error) {
+				return "", &fs.PathError{Op: "stat", Path: "/Applications/Google Chrome.app", Err: fs.ErrNotExist}
+			}
 		}, func(*fixture) []string {
 			return []string{"fault chrome: Google Chrome is not in the Applications folder", "  fix: Install Google Chrome in the Applications folder."}
 		}, 1},
 		{"old Chrome", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.ChromeVer = func(string) (string, error) { return "124.0.6367.207", nil }
+			f.ChromeVer = str("124.0.6367.207")
 		}, func(*fixture) []string {
 			return []string{"fault chrome: Google Chrome 124.0.6367.207 is older than 125", "  fix: Update Google Chrome."}
 		}, 1},
 		{"Chrome 125", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.ChromeVer = func(string) (string, error) { return "125.0.1", nil }
+			f.ChromeVer = str("125.0.1")
 		}, func(*fixture) []string { return []string{"ok chrome: Google Chrome 125.0.1"} }, 0},
 		{"no Chrome version", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.ChromeVer = func(string) (string, error) { return "", errNoVersion }
+			f.ChromeVer = func() (string, error) { return "", errNoVersion }
 		}, func(*fixture) []string {
 			return []string{"note chrome: Google Chrome is installed, and its version cannot be read"}
 		}, 0},
-		{"fake Chrome", func(_ *testing.T, _ *fixture, f *Facts) { f.ChromeApp = "" },
-			func(*fixture) []string {
-				return []string{"note chrome: Google Chrome is installed, and its version cannot be read"}
-			}, 0},
 		// 4, registration
 		{"no registration", func(t *testing.T, fx *fixture, _ *Facts) { os.Remove(install.File(fx.reg)) },
 			func(fx *fixture) []string {
@@ -301,20 +301,16 @@ func TestReport(t *testing.T) {
 				return []string{"fault registration: paths: current user has no home folder", "  fix: Run `lba doctor` as a user with a home folder."}
 			}, 1},
 		// 5 and 6, profiles and extension
-		{"refused Local State", func(_ *testing.T, fx *fixture, f *Facts) {
-			f.Profiles = func() ([]launch.Entry, error) { return nil, permission(filepath.Join(fx.dir, "chrome", "Local State")) }
-		}, func(fx *fixture) []string {
+		{"refused Local State", func(_ *testing.T, fx *fixture, f *Facts) { f.Profiles = readFails(fx, syscall.EPERM) }, func(fx *fixture) []string {
 			return []string{
-				"fault profiles: macOS refuses the read of " + filepath.Join(fx.dir, "chrome", "Local State"),
+				"fault profiles: macOS refuses the read of " + fx.localState,
 				"  fix: Give Full Disk Access to this terminal app and to the app that starts your MCP client: System Settings, Privacy & Security, Full Disk Access. Quit each of these apps and open it again. Then start the MCP client again.",
 				"note extension: the profile list cannot be read (see profiles)",
 			}
 		}, 1},
-		{"no Local State", func(_ *testing.T, fx *fixture, f *Facts) {
-			f.Profiles = func() ([]launch.Entry, error) { return nil, missing(filepath.Join(fx.dir, "chrome", "Local State")) }
-		}, func(fx *fixture) []string {
+		{"no Local State", func(_ *testing.T, fx *fixture, f *Facts) { f.Profiles = readFails(fx, syscall.ENOENT) }, func(fx *fixture) []string {
 			return []string{
-				"note profiles: no file at " + filepath.Join(fx.dir, "chrome", "Local State") + ". Chrome makes it at its first start.",
+				"note profiles: no file at " + fx.localState + ". Chrome makes it at its first start.",
 				"note extension: the profile list cannot be read (see profiles)",
 			}
 		}, 0},
@@ -324,13 +320,18 @@ func TestReport(t *testing.T) {
 			}
 		}, func(fx *fixture) []string {
 			return []string{
-				"note profiles: " + filepath.Join(fx.dir, "chrome", "Local State") + " has no profile data",
+				"note profiles: " + fx.localState + " has no profile data",
 				"note extension: the profile list cannot be read (see profiles)",
 			}
 		}, 0},
 		{"a profile with no extension", func(_ *testing.T, _ *fixture, f *Facts) {
 			f.Profiles = twoProfiles
-			f.Extension = func(dir string) Install { return Install{Found: dir == "Default", Version: version.Release} }
+			f.Extension = func(dir string) Install {
+				if dir != "Default" {
+					return Install{}
+				}
+				return Install{Version: version.Release}
+			}
 		}, func(*fixture) []string {
 			return []string{
 				"ok extension: Person 1 (Default), version " + version.Release,
@@ -349,7 +350,7 @@ func TestReport(t *testing.T) {
 			}
 		}, 1},
 		{"the folder is gone", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.Extension = func(string) Install { return Install{Found: true, Gone: "/Users/sam/lba-extension"} }
+			f.Extension = func(string) Install { return Install{Gone: "/Users/sam/lba-extension"} }
 		}, func(*fixture) []string {
 			return []string{
 				"fault extension: Person 1 (Default), the folder of the extension is gone: /Users/sam/lba-extension",
@@ -357,7 +358,7 @@ func TestReport(t *testing.T) {
 			}
 		}, 1},
 		{"another extension version", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.Extension = func(string) Install { return Install{Found: true, Version: "0.4.0"} }
+			f.Extension = func(string) Install { return Install{Version: "0.4.0"} }
 		}, func(*fixture) []string {
 			return []string{
 				"ok extension: Person 1 (Default), version 0.4.0",
@@ -365,14 +366,9 @@ func TestReport(t *testing.T) {
 			}
 		}, 0},
 		{"unknown extension version", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.Extension = func(string) Install { return Install{Found: true, Version: "unknown"} }
+			f.Extension = func(string) Install { return Install{Version: "unknown"} }
 		}, func(fx *fixture) []string {
 			return []string{"ok extension: Person 1 (Default), version unknown", "ok state folder: " + fx.state + ", mode 0700"}
-		}, 0},
-		{"a profile with no name", func(_ *testing.T, _ *fixture, f *Facts) {
-			f.Profiles = func() ([]launch.Entry, error) { return []launch.Entry{{Directory: "Default"}}, nil }
-		}, func(*fixture) []string {
-			return []string{"ok extension: Default (Default), version " + version.Release}
 		}, 0},
 		// 7 and 8, the folders
 		{"state folder 0755", func(t *testing.T, fx *fixture, _ *Facts) { mkdir(t, fx.state, 0o755) },
@@ -417,7 +413,9 @@ func TestReport(t *testing.T) {
 		{"no config folder", func(_ *testing.T, fx *fixture, f *Facts) {
 			none := filepath.Join(fx.dir, "none")
 			f.ConfigDir = func() (string, error) { return none, nil }
-			f.Accounts = func() (string, error) { return filepath.Join(none, "accounts.md"), nil }
+			f.Config = func() (config.Settings, []string) {
+				return config.Settings{SecretsFile: filepath.Join(none, "accounts.md")}, nil
+			}
 			f.UserPolicy = func() (string, error) { return filepath.Join(none, "policy.md"), nil }
 		}, func(fx *fixture) []string {
 			none := filepath.Join(fx.dir, "none")
@@ -537,8 +535,8 @@ func TestReport(t *testing.T) {
 				t.Errorf("a fault line: %v, want %v", hasFault, tt.code == 1)
 			}
 			last := lines[len(lines)-1]
-			if tt.code == 1 && last != guideLine {
-				t.Errorf("last line %q, want %q", last, guideLine)
+			if tt.code == 1 && last != wantGuide {
+				t.Errorf("last line %q, want %q", last, wantGuide)
 			}
 			if tt.code == 0 && strings.Contains(text, "FAULTS.md") {
 				t.Errorf("a run with no fault names the fault guide:\n%s", text)
@@ -603,13 +601,16 @@ func TestChromeVersion(t *testing.T) {
 			t.Errorf("%s: %q, %v, want an error that is not fs.ErrNotExist", name, v, err)
 		}
 	}
+	if v, err := chromeVersion(""); err != errNoVersion {
+		t.Errorf("no folder name (the fake Chrome of a test root): %q, %v, want errNoVersion", v, err)
+	}
 	if _, err := chromeVersion(filepath.Join(t.TempDir(), "Google Chrome.app")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("no folder: %v, want fs.ErrNotExist", err)
 	}
 }
 
 // TestReadExtension reads profile folders in a temporary folder: the three cases of
-// the spec part "lba doctor", item 6, with the record of row K12.
+// the spec part "lba doctor", item 8.5, with the record of row K12.
 func TestReadExtension(t *testing.T) {
 	dir := t.TempDir()
 	ext := filepath.Join(dir, "ext")
@@ -636,19 +637,19 @@ func TestReadExtension(t *testing.T) {
 			"Extensions/" + install.ExtensionID + "/0.4.9_0/": "",
 			"Extensions/" + install.ExtensionID + "/0.5.0_0/": "",
 			"Extensions/" + install.ExtensionID + "/Temp/":    "",
-		}, Install{Found: true, Version: "0.5.0"}},
+		}, Install{Version: "0.5.0"}},
 		{"store folder, no version", map[string]string{"Extensions/" + install.ExtensionID + "/": ""},
-			Install{Found: true, Version: "unknown"}},
+			Install{Version: "unknown"}},
 		{"Secure Preferences", map[string]string{"Secure Preferences": prefs(`{"path":"` + ext + `","location":4}`)},
-			Install{Found: true, Version: "0.5.0"}},
+			Install{Version: "0.5.0"}},
 		{"Preferences", map[string]string{"Secure Preferences": "{}", "Preferences": prefs(`{"path":"` + ext + `"}`)},
-			Install{Found: true, Version: "0.5.0"}},
+			Install{Version: "0.5.0"}},
 		{"folder gone", map[string]string{"Secure Preferences": prefs(`{"path":"` + filepath.Join(dir, "gone") + `"}`)},
-			Install{Found: true, Gone: filepath.Join(dir, "gone")}},
+			Install{Gone: filepath.Join(dir, "gone")}},
 		{"manifest not readable", map[string]string{"Secure Preferences": prefs(`{"path":"` + locked + `"}`)},
-			Install{Found: true, Version: "unknown"}},
+			Install{Version: "unknown"}},
 		{"relative path", map[string]string{"Secure Preferences": prefs(`{"path":"` + install.ExtensionID + `/0.5.0_0"}`)},
-			Install{Found: true, Version: "unknown"}},
+			Install{Version: "unknown"}},
 		{"removed", map[string]string{"Secure Preferences": prefs(`{}`)}, Install{}},
 		{"not JSON", map[string]string{"Secure Preferences": "{"}, Install{}},
 		{"neither", map[string]string{"Preferences": `{"extensions":{"settings":{}}}`}, Install{}},

@@ -50,7 +50,7 @@ func TestRunReadsOnly(t *testing.T) {
 		"note config folder: " + filepath.Join(root, "config") + " does not exist. LBA uses its defaults.\n",
 		"note secrets file: no file at " + filepath.Join(root, "config", "accounts.md") + "\n",
 		"ok organization policy: no file\n",
-		guideLine + "\n",
+		wantGuide + "\n",
 	} {
 		if !strings.Contains(out, line) {
 			t.Errorf("output has no %q:\n%s", line, out)
