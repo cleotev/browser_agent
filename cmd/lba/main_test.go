@@ -294,6 +294,7 @@ func TestOtherOriginIsRefused(t *testing.T) {
 		"chrome-extension://",
 		install.OriginPrefix + "fakeext/", // The origin of test/fakeext before #494.
 		install.OriginPrefix + strings.Repeat("a", 32) + "/",
+		strings.TrimSuffix(install.Origin, "/"), // Chrome gives the slash (row K13).
 	} {
 		t.Run(arg, func(t *testing.T) {
 			cmd, root := hostCmd(t, arg)
