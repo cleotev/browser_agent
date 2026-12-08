@@ -358,7 +358,6 @@ cc2_prepare() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  inv5_tagged "$M1_BIN/lba"
   for v in $INV5_VERSIONS; do
     [ -f "$M1_BIN/release/v$v/lba-$v-darwin-arm64.tar.gz" ] || m1_fail "no gate archive of $v in $M1_BIN/release: run make gate-archive"
   done
@@ -422,6 +421,10 @@ inv5_homes_end() {
   [ -z "$bad" ] || m1_fail "scratch stop --pass failed for:$bad, see scratch.log"
 }
 
+# inv5_stop stops the Chrome of the step, with the lines of scratch in scratch.log. Call
+# it as a plain command, never in $( ), because m1_fail must end the step.
+inv5_stop() { m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed${1:+ $1}"; }
+
 # inv5_bg keeps the pid of a helper of the row, so inv5_homes_end ends it.
 inv5_bg() { printf '%s\n' "$1" >> "$(inv5_ev "$INV5_ITEM.pids")"; }
 
@@ -473,6 +476,10 @@ inv5_rel() {
 # inv5_ms prints the epoch time in milliseconds.
 inv5_ms() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000'; }
 
+# inv5_le is true when the number $1 is $2 or less. A time has a decimal, which the
+# test of bash does not take.
+inv5_le() { /usr/bin/perl -e 'exit($ARGV[0] <= $ARGV[1] ? 0 : 1)' "$1" "$2"; }
+
 # inv5_secs prints the seconds from the time $1 in ms to now, with one decimal.
 inv5_secs() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.1f\n", time() - $ARGV[0] / 1000' "$1"; }
 
@@ -508,8 +515,12 @@ inv5_probe() {
 # inv5_read_page prints a read_page step on one tab. The id is raw JSON.
 inv5_read_page() { printf '{"call":"read_page","args":{"tab_id":%s,"filter":"interactive"},"timeout":"30s"}' "$1"; }
 
-# inv5_wait prints a wait_file step on the file $1 of the output folder.
-inv5_wait() { printf '{"wait_file":"%s/%s","timeout":"300s"}' "$LBA_GATE_OUT" "$1"; }
+# inv5_wait prints a wait_file step on the file $1 of the output folder, and removes that
+# file first, so a release of an earlier run does not count.
+inv5_wait() {
+  rm -f -- "$LBA_GATE_OUT/$1"
+  printf '{"wait_file":"%s/%s","timeout":"300s"}' "$LBA_GATE_OUT" "$1"
+}
 
 # inv5_go releases the wait on the file $1.
 inv5_go() { : > "$LBA_GATE_OUT/$1"; }
@@ -724,7 +735,6 @@ inv5_k1() {
     *) inv5_bad "the command of the host is not the link path" ;;
   esac
 
-  rm -f -- "$LBA_GATE_OUT/k1.a"
   inv5_probe k1-open "$link" "$CC2_STATUS,$(inv5_wait k1.a),$CC2_STATUS"
   block=$(inv5_reply k1-open 1 wait)
   open_v=$(printf '%s\n' "$block" | /usr/bin/jq -r '.result.lba_version // "none"')
@@ -746,7 +756,7 @@ inv5_k1() {
     inv5_bad "the new daemon did not answer with lba_version 0.5.1"
   cc2_probe_end
 
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   cc2_start Default
   inv5_ready "$link"
   host2=$(inv5_host_wait 10) || m1_fail "no one host after the new start of Chrome"
@@ -757,13 +767,13 @@ inv5_k1() {
   [ "$host2" != "$host1" ] || inv5_bad "the host has the same pid after the new start"
   [ -n "$start2" ] && [ "$start2" -ge "$t_mv" ] || inv5_bad "the new host did not start after the rename"
   inv5_is "$block" '.code == null and .browser.name' || inv5_bad "no browser after the new start of Chrome"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === K2 ===
 
 inv5_k2() {
-  local rc=0 text pid t0 secs= block n=0 row gone
+  local rc=0 text pid t0 secs= block n=0 tries=0 row gone
   inv5_home k2
   inv5_setup "$LBA_GATE_OUT/ext-tap"
   "$M1_BIN/lba" unregister >> "$LBA_GATE_OUT/lba.log" 2>&1 || rc=$?
@@ -785,9 +795,8 @@ inv5_k2() {
 
   t0=$(inv5_ms)
   inv5_register
-  n=0 # The wait above counted its reads in n, and the field below names the tries.
   while [ "$(($(inv5_ms) - t0))" -lt 90000 ]; do
-    n=$((n + 1))
+    tries=$((tries + 1))
     inv5_once k2-try "$M1_BIN/lba" "$CC2_STATUS"
     block=$(inv5_reply k2-try 1)
     if inv5_is "$block" '.code == null and .browser.name'; then
@@ -796,10 +805,10 @@ inv5_k2() {
     fi
   done
   if [ -n "$secs" ]; then
-    inv5_set register_to_link_s "$secs (try $n of browser_status, a new daemon for each try)"
-    /usr/bin/perl -e 'exit($ARGV[0] <= 35 ? 0 : 1)' "$secs" || inv5_bad "the link came $secs s after the register, over 35 s"
+    inv5_set register_to_link_s "$secs (try $tries of browser_status, a new daemon for each try)"
+    inv5_le "$secs" 35 || inv5_bad "the link came $secs s after the register, over 35 s"
   else
-    inv5_set register_to_link_s "no link in 90 s ($n tries), last reply $(inv5_short "$block")"
+    inv5_set register_to_link_s "no link in 90 s ($tries tries), last reply $(inv5_short "$block")"
     inv5_bad "no link in 90 s after the register, with no Chrome start"
   fi
   if kill -0 "$pid" 2> /dev/null && [ "$(m1_scratch pid 2> /dev/null)" = "$pid" ]; then
@@ -823,7 +832,7 @@ inv5_k2() {
   done
   inv5_set host_error_gone "$gone"
   inv5_set unregister_exit "$rc"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === K3 ===
@@ -900,7 +909,7 @@ inv5_k3() {
   inv5_k3_call a on
   inv5_k3_want a 1 '.code == "no_browser"' "browser_status wants no_browser"
   inv5_k3_want a 2 '.code == "extension_missing"' "browser_launch wants extension_missing"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # (b) The extension runs with no registration file.
   inv5_home k3b
@@ -911,7 +920,7 @@ inv5_k3() {
   inv5_k3_call b on
   inv5_k3_want b 1 '.code == "no_browser"' "browser_status wants no_browser"
   inv5_k3_want b 2 '.code == "extension_missing"' "browser_launch wants extension_missing"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # (c) No Chrome process. The run with launch off comes first, because the launch of the
   # other run starts Chrome.
@@ -922,7 +931,7 @@ inv5_k3() {
   inv5_k3_call c on
   inv5_k3_want c 1 '.code == "no_browser"' "browser_status wants no_browser"
   inv5_k3_want c 2 '.code == null and .result.started == true' "browser_launch wants started true"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # (d) Two profiles with the extension, both open, and no choice.
   inv5_home k3d
@@ -942,7 +951,7 @@ inv5_k3() {
   inv5_k3_call d on
   inv5_k3_want d 1 '.code == "ambiguous_browser"' "browser_status wants ambiguous_browser"
   inv5_k3_want d 2 '.code == "ambiguous_browser"' "browser_launch wants ambiguous_browser"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === K4 ===
@@ -961,7 +970,7 @@ inv5_k4_start() {
   # whole limit and then end the probe with a signal.
   [ "$n" != 7 ] || inv5_go k4.a
   cc2_probe_stop || true
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed in case $n"
+  inv5_stop "in case $n"
   printf '%s\n' "$text" > "$(inv5_ev "k4-$n.text")"
   inv5_set "c$n" "$text"
 }
@@ -971,7 +980,6 @@ inv5_k4_start() {
 inv5_k4_term() {
   local host
   inv5_ready
-  rm -f -- "$LBA_GATE_OUT/k4.a"
   cc2_probe k4-client "$CC2_STATUS,$(inv5_wait k4.a)"
   inv5_is "$(inv5_reply k4-client 1 wait)" '.code == null and .browser.name' || m1_fail "case 7: the client found no browser"
   host=$(inv5_host_pid) || m1_fail "case 7: no one host among the children of the scratch Chrome, no signal sent"
@@ -979,14 +987,17 @@ inv5_k4_term() {
   kill -TERM "$host" || m1_fail "case 7: the TERM of host $host failed"
 }
 
+# inv5_k4_text prints the text of case $1, which inv5_k4_start kept.
+inv5_k4_text() { cat -- "$(inv5_ev "k4-$1.text")"; }
+
 # inv5_k4_state prints the state of the map of plan 8.1 for the text of case $1: H1 for the
 # text of case 1, H2 for the text of case 5, and H3 for each other text.
 inv5_k4_state() {
   local text
-  text=$(cat -- "$(inv5_ev "k4-$1.text")")
-  if [ "$text" = "$(cat -- "$(inv5_ev k4-1.text)")" ]; then
+  text=$(inv5_k4_text "$1")
+  if [ "$text" = "$(inv5_k4_text 1)" ]; then
     printf 'H1'
-  elif [ "$text" = "$(cat -- "$(inv5_ev k4-5.text)")" ]; then
+  elif [ "$text" = "$(inv5_k4_text 5)" ]; then
     printf 'H2'
   else
     printf 'H3'
@@ -994,7 +1005,7 @@ inv5_k4_state() {
 }
 
 inv5_k4() {
-  local good n other t1 t5 same=
+  local good n t1 t5 same=
   inv5_home k4
   inv5_setup "$LBA_GATE_OUT/ext-tap"
   inv5_register
@@ -1036,18 +1047,18 @@ inv5_k4() {
   inv5_reg_edit '.name = "lba.other"'
   inv5_k4_start 8
 
-  t1=$(cat -- "$(inv5_ev k4-1.text)")
-  t5=$(cat -- "$(inv5_ev k4-5.text)")
+  t1=$(inv5_k4_text 1)
+  t5=$(inv5_k4_text 5)
   for n in 1 2 3 4 5 6 7 8; do
-    case $(cat -- "$(inv5_ev "k4-$n.text")") in
+    case $(inv5_k4_text "$n") in
       'not measured'*) inv5_bad "case $n has no text" ;;
     esac
   done
   for n in 5 6 7; do
-    [ "$(cat -- "$(inv5_ev "k4-$n.text")")" != "$t1" ] || same="$same 1=$n"
+    [ "$(inv5_k4_text "$n")" != "$t1" ] || same="$same 1=$n"
   done
   for n in 2 3 4 6 7 8; do
-    [ "$(cat -- "$(inv5_ev "k4-$n.text")")" != "$t5" ] || same="$same 5=$n"
+    [ "$(inv5_k4_text "$n")" != "$t5" ] || same="$same 5=$n"
   done
   if [ -n "$same" ]; then
     inv5_set h1_match "not usable: the text of case 1 or of case 5 cannot be told from the others ($same)"
@@ -1162,7 +1173,7 @@ inv5_k14_clone() {
 # === K6 ===
 
 inv5_k6() {
-  local dir profile wrap host1 host2 daemon1 daemon2 name=k6-session tab='"$tab.tab_id"' n block rc_sb rc_plain=0 lines
+  local dir profile wrap host1 host2 daemon1 daemon2 d_state h_state name=k6-session tab='"$tab.tab_id"' n block label session= rc_sb rc_plain=0 lines
   inv5_home k6
   dir=$LBA_TEST_ROOT/inv5
   profile=$dir/no-network.sb
@@ -1176,31 +1187,35 @@ inv5_k6() {
   inv5_reg_edit '.path = $p' --arg p "$wrap"
   cc2_start Default
   inv5_ready
-  # The pairing and the site answer go through a daemon with no profile, because
+  # The pairing and the site answer go through a daemon with no sandbox profile, because
   # browser_launch runs a Chrome process, which is not a part of the session of the row.
   # The host of this Chrome is under the profile from its start.
   inv5_pair_site k6-pair
 
-  rm -f -- "$LBA_GATE_OUT/k6.go"
   inv5_probe "$name" "$wrap" "$(inv5_wait k6.go),$CC2_STATUS,$CC1_OPEN,$(cc1_nav "$(cc1_page text.html)"),$(inv5_read_page "$tab"),$(cc1_tab_call tab_close "$tab")" --profile Default
   sleep "$CC2_SETTLE"
   host1=$(inv5_host_pid) || m1_fail "no one host among the children of the scratch Chrome"
   daemon1=$(pgrep -P "$INV5_PROBE_PID" | head -n 1)
   [ -n "$daemon1" ] || m1_fail "no daemon below the probe"
   inv5_go k6.go
-  for n in 2 3 4 5 6; do
+  n=1
+  for label in browser_status tab_open navigate read_page tab_close; do
+    n=$((n + 1))
     block=$(inv5_reply "$name" "$n" wait)
     printf '%s\n' "$block" >> "$(inv5_ev k6-replies.jsonl)"
     inv5_is "$block" '.probe == null and .code == null' || inv5_bad "step $n of the session failed: $(inv5_short "$block")"
+    session="$session / $label $(inv5_short "$block")"
   done
-  inv5_set session "browser_status $(inv5_short "$(sed -n 1p "$(inv5_ev k6-replies.jsonl)")") / tab_open $(inv5_short "$(sed -n 2p "$(inv5_ev k6-replies.jsonl)")") / navigate $(inv5_short "$(sed -n 3p "$(inv5_ev k6-replies.jsonl)")") / read_page $(inv5_short "$(sed -n 4p "$(inv5_ev k6-replies.jsonl)")") / tab_close $(inv5_short "$(sed -n 5p "$(inv5_ev k6-replies.jsonl)")")"
+  inv5_set session "${session# / }"
   host2=$(inv5_host_pid) || host2=none
   daemon2=$(pgrep -P "$INV5_PROBE_PID" | head -n 1)
-  inv5_set pids "daemon pid $daemon1 before the first call and ${daemon2:-none} after the last, $(/bin/ps -p "$daemon1" > /dev/null 2>&1 && printf alive || printf ended) / host pid $host1 before and $host2 after, $(/bin/ps -p "$host1" > /dev/null 2>&1 && printf alive || printf ended) / daemon command $(inv5_rel "$(/bin/ps -ww -o command= -p "$daemon1" 2> /dev/null)"), host command $(inv5_rel "$(/bin/ps -ww -o command= -p "$host1" 2> /dev/null)")"
-  [ "$daemon1" = "$daemon2" ] && /bin/ps -p "$daemon1" > /dev/null 2>&1 || inv5_bad "the daemon under the profile ended"
-  [ "$host1" = "$host2" ] && /bin/ps -p "$host1" > /dev/null 2>&1 || inv5_bad "the host under the profile ended"
+  /bin/ps -p "$daemon1" > /dev/null 2>&1 && d_state=alive || d_state=ended
+  /bin/ps -p "$host1" > /dev/null 2>&1 && h_state=alive || h_state=ended
+  inv5_set pids "daemon pid $daemon1 before the first call and ${daemon2:-none} after the last, $d_state / host pid $host1 before and $host2 after, $h_state / daemon command $(inv5_rel "$(/bin/ps -ww -o command= -p "$daemon1" 2> /dev/null)"), host command $(inv5_rel "$(/bin/ps -ww -o command= -p "$host1" 2> /dev/null)")"
+  [ "$daemon1" = "$daemon2" ] && [ "$d_state" = alive ] || inv5_bad "the daemon under the profile ended"
+  [ "$host1" = "$host2" ] && [ "$h_state" = alive ] || inv5_bad "the host under the profile ended"
   cc2_probe_end
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # The control: the same profile ends a program that does connect.
   # A shell of its own takes the line that bash prints for a killed child.
@@ -1280,12 +1295,14 @@ inv5_k7_run() {
   rc=0
   cc2_ui press --role AXPopUpButton --name "$probe:" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || rc=$?
   [ "$rc" != 5 ] || cc2_ui press --role AXPopUpButton --name "$probe:" --index 0 >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
+  # A miss of the panel is a failed check below. A dark tree still blocks the row, as in
+  # each read of the frame (cc1_dump).
   cc1_panel_wait "evidence/k7-$name" read_page || true
   panel=$(grep -cF -- read_page "$(inv5_ev "k7-$name-panel.ax")" 2> /dev/null || true)
   cc2_ui shot "$(inv5_ev "k7-$name.png")" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
   cc2_probe_end
   fetch=$(inv5_k7_fetch "$name")
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   inv5_set "$name" "the extension loaded with the ID $id / calls (browser_launch, browser_status, tab_open, navigate, read_page, act click, screenshot):$parts / $prompt AX lines of the site prompt window with a button text / ${panel:-0} AX lines of the panel with the tool name read_page / $fetch fetch lines of the worker in the server log"
   [ "$prompt" -ge 4 ] || inv5_bad "copy $name: the site prompt window showed $prompt of its 4 buttons"
   [ "${panel:-0}" -ge 1 ] || inv5_bad "copy $name: the panel did not show a call"
@@ -1320,7 +1337,7 @@ inv5_k7() {
     sleep 3
     rows=$(inv5_tap_rows | grep -c '' || true)
     fetch=$(inv5_k7_fetch csptap)
-    m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+    inv5_stop
     inv5_set tap_with_key "$rows tap lines and $fetch fetch lines of the worker in the server log, so the tap $([ "$rows" = 0 ] && printf 'does not report' || printf 'still reports') with the key"
   else
     inv5_set tap_with_key "the copy with the key and the tap did not load"
@@ -1362,7 +1379,6 @@ inv5_k8() {
   inv5_k8_start
   inv5_reg
   reg=$M1_FILE
-  rm -f -- "$LBA_GATE_OUT/k8.a"
   cc2_probe k8-1 "$CC2_STATUS,$(inv5_wait k8.a),$CC2_STATUS"
   inv5_is "$(inv5_reply k8-1 1 wait)" '.code == null and .browser.name' || m1_fail "part 1: the open daemon found no browser"
   host=$(inv5_host_pid) || m1_fail "part 1: no one host among the children of the scratch Chrome"
@@ -1371,7 +1387,7 @@ inv5_k8() {
   t0=$(inv5_ms)
   rm -r -- "$sock" || m1_fail "part 1: rm -r of the socket folder failed"
   if secs=$(inv5_gone_in "$host" 60 "$t0"); then
-    /usr/bin/perl -e 'exit($ARGV[0] <= 35 ? 0 : 1)' "$secs" || inv5_bad "part 1: the host ended after $secs s, over 35 s"
+    inv5_le "$secs" 35 || inv5_bad "part 1: the host ended after $secs s, over 35 s"
     secs="the host ended after $secs s"
   else
     secs="the host did not end in 60 s"
@@ -1389,7 +1405,7 @@ inv5_k8() {
   fi
   inv5_set part1 "$secs / last stderr line of the host: $(inv5_k8_stderr) / host_error: $text / browser_status on the open daemon: $(inv5_short "$block") / the folder $back after 60 s"
   cc2_probe_stop || true
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # Part 2: the plain removal of an empty folder.
   inv5_k8_start
@@ -1408,7 +1424,7 @@ inv5_k8() {
     secs="the host did not end in 60 s"
   fi
   inv5_set part2 "$secs / host_error: $(inv5_k8_text 3) / last stderr line of the host: $(inv5_k8_stderr)"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # Part 3: the removal of AM22 on an empty folder: a rename, one write, and a removal.
   inv5_k8_start
@@ -1421,7 +1437,7 @@ inv5_k8() {
   : > "$sock.removed/inv5-write"
   rm -r -- "$sock.removed"
   if secs=$(inv5_gone_in "$host" 60 "$t0"); then
-    /usr/bin/perl -e 'exit($ARGV[0] <= 5 ? 0 : 1)' "$secs" || inv5_bad "part 3: the host ended after $secs s, over 5 s"
+    inv5_le "$secs" 5 || inv5_bad "part 3: the host ended after $secs s, over 5 s"
     secs="the host ended after $secs s"
   else
     secs="the host did not end in 60 s"
@@ -1429,7 +1445,7 @@ inv5_k8() {
   fi
   inv5_set part3 "$secs / host_error: $(inv5_k8_text 3) / last stderr line of the host: $(inv5_k8_stderr)"
   inv5_set e1_step3 "$form"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # Part 4: the wrong order: the registration file stays, and only the folder goes.
   inv5_k8_start
@@ -1445,17 +1461,16 @@ inv5_k8() {
     sleep 0.5
   done
   inv5_set part4 "the folder is $back / the first host $(kill -0 "$host" 2> /dev/null && printf 'still runs' || printf 'ended') / hosts now: $(inv5_host_pids | grep -c '' || true) / last stderr line of a host: $(inv5_k8_stderr)"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   # Part 5: the live check of E2, with a new home: a connection with no hello.
   inv5_home k8e
   sock=$LBA_TEST_ROOT/state/sock
   inv5_setup "$LBA_GATE_OUT/ext-tap"
   inv5_k8_start
-  rm -f -- "$LBA_GATE_OUT/k8.e"
   cc2_probe k8-5 "$CC2_STATUS,$(inv5_wait k8.e),$CC2_STATUS"
   inv5_is "$(inv5_reply k8-5 1 wait)" '.code == null and .browser.name' || m1_fail "part 5: the daemon found no browser"
-  daemon=$(find "$sock" -name '*.sock' | head -n 1)
+  daemon=$(cc1_socks | head -n 1)
   [ -S "$daemon" ] || m1_fail "part 5: no socket of the live daemon"
   /usr/bin/nc -U "$daemon" < /dev/null > /dev/null 2>&1 || rc=$?
   sleep 1
@@ -1465,14 +1480,14 @@ inv5_k8() {
   [ "$rc" = 0 ] || inv5_bad "part 5: the connect with no hello exited with $rc"
   inv5_is "$block" '.code == null and .browser.name' || inv5_bad "part 5: the daemon did not answer as before the connect"
   cc2_probe_end
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === K9 ===
 
-# inv5_fakeext sets INV5_FAKEEXT to the fake extension of the repository: the file in
-# M1_BIN when a make target built it there, else a build of this row in the output folder.
-# No make target of the gate builds it, and the target investigate-m5 does not change.
+# inv5_fakeext sets INV5_FAKEEXT to the fake extension of the repository: M1_BIN/fakeext
+# when it is there, else a build of this row in the output folder. No make target of the
+# gate builds it.
 inv5_fakeext() {
   if [ -x "$M1_BIN/fakeext" ]; then
     INV5_FAKEEXT=$M1_BIN/fakeext
@@ -1495,14 +1510,14 @@ inv5_k9() {
   cc2_start Default
   inv5_ready
   inv5_pair k9-pair
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   browser=$(/usr/bin/jq -r '.[0].browser_id // empty' "$LBA_TEST_ROOT/state/pairing.json")
   [ -n "$browser" ] || m1_fail "no browser_id in pairing.json"
 
   # Part b first, on a daemon of its own: one host hello line from a program that is no lba.
   cc2_probe k9-b "$CC2_STATUS" --profile Default
   inv5_reply k9-b 1 wait > /dev/null
-  sock=$(find "$LBA_TEST_ROOT/state/sock" -name '*.sock' | head -n 1)
+  sock=$(cc1_socks | head -n 1)
   [ -S "$sock" ] || m1_fail "part b: no socket of the live daemon"
   hello='{"v":5,"type":"event","name":"hello","from":"host","protocol_version":5,"lba_version":"0.5.0","host_pid":1}'
   # nc ends at the end of its stdin, so the pipe stays open for 3 s after the line.
@@ -1524,7 +1539,7 @@ inv5_k9() {
   # The fake has no answer of its own for the inner request secret_site, so the script
   # names the fixture, whose site is example.com.
   /usr/bin/jq -n --arg id "$browser" '{browser_id: $id, tools: {secret_site: [{fixture: "secret_site"}]}}' > "$script"
-  rm -f -- "$LBA_GATE_OUT/k9.a" "$record"
+  rm -f -- "$record"
   cc2_probe k9-a "$(inv5_wait k9.a),$CC2_STATUS,$CC1_OPEN,{\"call\":\"act\",\"args\":{\"tab_id\":$tab,\"action\":\"type_secret\",\"ref\":\"e5\",\"field\":\"Password\"},\"timeout\":\"30s\"}" --profile Default
   "$INV5_FAKEEXT" --script "$script" --record "$record" --results "$M1_ROOT/schema/fixtures/valid/results" \
     -- "$M1_BIN/lba" "$INV5_OTHER_ORIGIN" \
@@ -1573,7 +1588,7 @@ inv5_k9() {
   cc2_ui shot "$(inv5_ev k9c.png)" >> "$LBA_GATE_OUT/uidrive.log" 2>&1 || true
   loaded=$(inv5_paths | grep -c '^/text\.html' || true)
   cp -- "$frames" "$(inv5_ev k9c-frames.jsonl)" 2> /dev/null || true
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   [ -s "$frames" ] || inv5_bad "part c is not open as the research read it: the fake host read no frame of the extension"
   inv5_set c "$( [ -s "$frames" ] && printf open || printf closed) : frames that the script read: $(/usr/bin/jq -c 'if .type == "event" then {type, name, from, keys: (keys_unsorted | join(","))} else {type, id, ok, error: (.error.code // null), prompt: (.prompt // null | if . then {kind, site, rules} else null end), result_keys: ((.result // {}) | keys_unsorted | join(","))} end' "$frames" 2> /dev/null | tr '\n' ' ' | cut -c1-1500) / site prompt shown: $shown / requests of the page in the server log: $loaded"
   inv5_set held "part a: the daemon takes each peer of the same user, and no check of the extension is in that path / part c: the site prompt of the extension $([ "$shown" = yes ] && printf 'still held: the page did not load before an answer' || printf 'did not show')"
@@ -1590,7 +1605,7 @@ inv5_k10() {
   cc2_start Default
   inv5_ready
   inv5_pair_site k10-seed
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   m1_scratch_file "store of home 1" "$rel/$id"
   from=$M1_FILE
   if [ ! -d "$from" ]; then
@@ -1629,7 +1644,7 @@ inv5_k10() {
   done
   rows=$(inv5_tap_rows | grep '^stored/' | grep '/key=site_always/' | head -n 1 | inv5_decode | cut -c1-300) || rows=
   cc2_probe_stop || true
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   inv5_set prompt "site prompt shown in home 2: $shown"
   inv5_set reply "tab_open of a loopback page in home 2: $(inv5_short "$block")"
   inv5_set stored "${rows:-no stored line of site_always in home 2: the copy wrote the files, and no call of the storage API wrote the key}"
@@ -1666,7 +1681,8 @@ inv5_k11() {
   case $before in
     *missing*) inv5_bad "lba register did not make each folder of the chain" ;;
   esac
-  (umask 077 && : > "$lib/Application Support/Google/Chrome/First Run")
+  m1_scratch_file k11 "First Run"
+  (umask 077 && : > "$M1_FILE")
   if id=$(m1_scratch setup --ext "$LBA_GATE_OUT/ext" 2> "$(inv5_ev k11-setup.err)"); then
     CC2_EXT_ID=$id
     inv5_set setup "scratch setup printed the extension ID $id"
@@ -1686,10 +1702,10 @@ inv5_k11() {
   done
   after=$(inv5_k11_modes)
   inv5_set modes_after_chrome "$after"
-  inv5_set chrome "profile made: $([ -f "$lib/Application Support/Google/Chrome/Default/Preferences" ] && printf yes || printf no) / browser_status: $(inv5_short "$block")"
+  inv5_set chrome "profile made: $([ -f "$LBA_TEST_CHROME_HOME/$M1_CHROME_DIR/Default/Preferences" ] && printf yes || printf no) / browser_status: $(inv5_short "$block")"
   inv5_is "$block" '.code == null and .browser.name' || inv5_bad "no host link on the folders that lba register made"
   [ "$after" = "$before" ] || inv5_bad "a folder that lba register made changed its mode"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === K12 ===
@@ -1725,9 +1741,9 @@ inv5_k12_profile() {
     fi
     found=0
     version=none
-    [ -z "$path" ] || [ ! -f "$path/manifest.json" ] || version=$(/usr/bin/jq -r '.version // "none"' "$path/manifest.json")
+    [ ! -f "$path/manifest.json" ] || version=$(/usr/bin/jq -r '.version // "none"' "$path/manifest.json")
     printf ' / %s: has extensions.settings.<ID> with the keys %s, path %s, location %s, state %s, and the version %s in <path>/manifest.json' \
-      "$file" "$(printf '%s\n' "$entry" | /usr/bin/jq -r 'keys_unsorted | join(",")')" "$(inv5_rel "${path:-none}")" \
+      "$file" "$(printf '%s\n' "$entry" | /usr/bin/jq -r 'keys_unsorted | join(",")')" "$(inv5_rel "$path")" \
       "$(printf '%s\n' "$entry" | /usr/bin/jq -r '.location // "none"')" "$(printf '%s\n' "$entry" | /usr/bin/jq -r '.state // "none"')" "$version"
   done
   return "$found"
@@ -1777,16 +1793,12 @@ inv5_k12() {
   inv5_register
   cc2_start Default
   inv5_ready
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   for p in Default 'Profile 1'; do
     # The guard runs here as a plain command, so a refusal ends the step: in the $( )
     # below it would end only that subshell (m1_scratch_home of the frame).
     m1_scratch_home "profile $p"
-    if facts=$(inv5_k12_profile "$p"); then
-      :
-    else
-      inv5_bad "no preference file of $p has the entry of the unpacked extension"
-    fi
+    facts=$(inv5_k12_profile "$p") || inv5_bad "no preference file of $p has the entry of the unpacked extension"
     case $facts in
       *'the version none'*) inv5_bad "the path of the entry of $p has no manifest with a version" ;;
     esac
@@ -1796,7 +1808,7 @@ inv5_k12() {
   cc2_start "Profile 1"
   sleep 3
   inv5_k12_remove
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
   m1_scratch_home "profile Profile 1"
   if facts=$(inv5_k12_profile "Profile 1"); then
     inv5_set profile1_removed "an entry with a path stays: $facts"
@@ -1810,7 +1822,7 @@ inv5_k12() {
     inv5_set profile1_removed "no entry with a path: $facts"
   fi
 
-  plist='/Applications/Google Chrome.app/Contents/Info.plist'
+  plist=$M1_PLIST # The file that gave the frame its Chrome version.
   kind=$(/usr/bin/file -b "$plist")
   head=$(head -c 8 "$plist" | LC_ALL=C tr -c '[:print:]' '.')
   value=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist" 2>&1) || true
@@ -1864,7 +1876,7 @@ inv5_k13() {
   first=$(inv5_k13_read)
   inv5_set first_start "$(inv5_rel "$first")"
   [ "$(inv5_k13_arg1)" = "chrome-extension://$CC2_EXT_ID/" ] || inv5_bad "the first argument of the first start is $(inv5_k13_arg1), not chrome-extension://$CC2_EXT_ID/"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 
   rm -f -- "$dir/k13-args.txt"
   cc2_start Default
@@ -1874,7 +1886,7 @@ inv5_k13() {
   inv5_set second_start "$(inv5_rel "$second")"
   [ "$(inv5_k13_arg1)" = "chrome-extension://$CC2_EXT_ID/" ] || inv5_bad "the first argument of the second start is $(inv5_k13_arg1), not chrome-extension://$CC2_EXT_ID/"
   inv5_set link "browser_status passed through the wrapper at both starts, and Chrome started the host $starts time(s) in the second start"
-  m1_scratch stop >> "$LBA_GATE_OUT/scratch.log" 2>&1 || m1_fail "scratch stop failed"
+  inv5_stop
 }
 
 # === The rows ===

@@ -190,8 +190,10 @@ here() {
 [ -e "$STATE" ] || emit note_local_state "no file Local State in the Chrome data folder of this account, so the read has no file to read"
 [ -d "$HOSTS" ] || emit note_hosts "no folder NativeMessagingHosts in the Chrome data folder of this account, so the write has no folder"
 
+APP=$(session_app)
+
 if [ "$MODE" = --in-place ]; then
-  emit context "the two commands ran in a shell of a session that $(session_app) started (TERM_PROGRAM ${TERM_PROGRAM:-not set}), and $(session_app) has $(grants "$(session_app)") Full Disk Access rows with a grant in the system database"
+  emit context "the two commands ran in a shell of a session that $APP started (TERM_PROGRAM ${TERM_PROGRAM:-not set}), and $APP has $(grants "$APP") Full Disk Access rows with a grant in the system database"
   here caller
   emit tart_exec "not measured: this run is no run through tart exec"
   emit terminal_nogrant "not measured as a new Terminal window: see caller, when the context names com.apple.Terminal"
@@ -204,7 +206,7 @@ fi
 
 # === Part 2: through tart exec ===
 
-emit context "the script ran in a session of $(session_app), which has $(grants "$(session_app)") Full Disk Access rows with a grant in the system database"
+emit context "the script ran in a session of $APP, which has $(grants "$APP") Full Disk Access rows with a grant in the system database"
 here tart_exec
 
 # === Part 3: Terminal with no grant ===
