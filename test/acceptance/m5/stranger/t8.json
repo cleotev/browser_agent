@@ -1,0 +1,82 @@
+[
+  {"id": "S-t8-list-1", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 1 of the task t8-list in the guest: the answer form posts the third item of the list, one time",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-list-1.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-list", "ev": "answer", "form.answer": "reef 294"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-list", "ev": "answer"}, "count": 1}
+   ]},
+  {"id": "S-t8-list-2", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 2 of the task t8-list in the guest: the answer form posts the third item of the list, one time",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-list-2.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-list", "ev": "answer", "form.answer": "reef 294"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-list", "ev": "answer"}, "count": 1}
+   ]},
+  {"id": "S-t8-table-1", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 1 of the task t8-table in the guest: the answer form posts the total of the row Okafor, one time",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-table-1.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-table", "ev": "answer", "form.answer": "208.00"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-table", "ev": "answer"}, "count": 1}
+   ]},
+  {"id": "S-t8-table-2", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 2 of the task t8-table in the guest: the answer form posts the total of the row Okafor, one time",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-table-2.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-table", "ev": "answer", "form.answer": "208.00"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-table", "ev": "answer"}, "count": 1}
+   ]},
+  {"id": "S-t8-form-1", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 1 of the task t8-form in the guest: page 2 of the form posts the four values with a trusted submit",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-form-1.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-form2", "ev": "submit", "trusted": "true", "form.name": "Test User", "form.email": "test@example.com", "form.city": "Berlin", "form.postcode": "10115"}}
+   ]},
+  {"id": "S-t8-form-2", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 2 of the task t8-form in the guest: page 2 of the form posts the four values with a trusted submit",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-form-2.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-form2", "ev": "submit", "trusted": "true", "form.name": "Test User", "form.email": "test@example.com", "form.city": "Berlin", "form.postcode": "10115"}}
+   ]},
+  {"id": "S-t8-search-1", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 1 of the task t8-search in the guest: a trusted search for lantern, a trusted click on the first result, and the load of the result page",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-search-1.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-search", "ev": "search", "v": "lantern", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-search", "ev": "click", "id": "r1", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-result-lantern", "ev": "load"}}
+   ]},
+  {"id": "S-t8-search-2", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 2 of the task t8-search in the guest: a trusted search for lantern, a trusted click on the first result, and the load of the result page",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-search-2.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-search", "ev": "search", "v": "lantern", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-search", "ev": "click", "id": "r1", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-result-lantern", "ev": "load"}}
+   ]},
+  {"id": "S-t8-links-1", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 1 of the task t8-links in the guest: a trusted click on the link Harbor schedule and the load of its page",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-links-1.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-links", "ev": "click", "v": "harbor.html", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-harbor", "ev": "load"}}
+   ]},
+  {"id": "S-t8-links-2", "step": "g1", "uc": ["UC22"], "proves": ["CC8"], "tags": [],
+   "title": "Run 2 of the task t8-links in the guest: a trusted click on the link Harbor schedule and the load of its page",
+   "chrome": false, "clients": {}, "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cat \"$$LBA_STRANGER_RUNS/t8-links-2.log\" >> \"$$LBA_GATE_OUT/server.log\""]},
+     {"kind": "check", "what": "report", "match": {"page": "t8-links", "ev": "click", "v": "harbor.html", "trusted": "true"}},
+     {"kind": "check", "what": "report", "match": {"page": "t8-harbor", "ev": "load"}}
+   ]}
+]
