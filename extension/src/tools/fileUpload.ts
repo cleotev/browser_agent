@@ -17,7 +17,7 @@
 //
 // The first step of the handler is the file access of the extension (spec 17.6, S16; #496): with
 // "Allow access to file URLs" off the call ends with file_access_off, before the ref, the prompt,
-// and each CDP command.
+// and each CDP command of file_upload.
 
 import { fileNameOf } from "../caps.js";
 import type { CdpSession } from "../cdp.js";
@@ -135,10 +135,11 @@ async function viaChooser(session: CdpSession, call: ToolCall, tabId: number, ta
 // of the person for that file. The lookup of a control runs after the prompt, so the send that ends
 // with the prompt sends only DOM.describeNode (spec 18.1). The click path runs the click of act with
 // each check, inside the intercept in the session of the control. The file access check is an
-// extension API and comes before withCall, so a refused call sends no CDP command.
-export const fileUpload: ToolHandler = async (call) => {
-  if (!(await chrome.extension.isAllowedFileSchemeAccess())) throw new ToolError(fileAccessOffError());
-  return withCall(call, async (session) => {
+// extension API and the first line here, so a refused call sends no command of its own, and on a
+// tab with a mark the attach of withCall still comes before it (spec 17.3, Dialogs, item 17).
+export const fileUpload: ToolHandler = (call) =>
+  withCall(call, async (session) => {
+    if (!(await chrome.extension.isAllowedFileSchemeAccess())) throw new ToolError(fileAccessOffError());
     const tabId = call.args.tab_id as number;
     const target = await targetOf(call, call.args);
     const node = target.node as NodeRef; // ref is required, so the target has its node.
@@ -152,4 +153,3 @@ export const fileUpload: ToolHandler = async (call) => {
     const file = { name: fileNameOf(text(call.args.path)), size: call.args.size as number };
     return { ...body, result: { ...body.result, file } };
   });
-};
