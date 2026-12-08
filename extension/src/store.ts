@@ -125,6 +125,8 @@ export interface ClientUpdate {
 export interface HostError {
   message: string;
   at: number;
+  // Only while a pressed try runs (state H4 of the block "LBA program", #486).
+  trying?: true;
 }
 
 export type HelloFields = Pick<
@@ -1081,4 +1083,15 @@ export function setHostError(message: string): Promise<void> {
 
 export function clearHostError(): Promise<void> {
   return enqueue(() => chrome.storage.session.remove(STORAGE_KEYS.hostError));
+}
+
+// The mark of a pressed try on the stored fault (#486). A change step: with no stored fault it
+// writes nothing, and neither does a value that is stored already. setHostError writes the whole
+// value, so a new fault ends the mark in the same write.
+export async function setHostTrying(on: boolean): Promise<void> {
+  await changeSession(STORAGE_KEYS.hostError, (stored) => {
+    if (stored === undefined || (stored.trying === true) === on) return stored;
+    const { message, at } = stored;
+    return on ? { message, at, trying: true } : { message, at };
+  });
 }
