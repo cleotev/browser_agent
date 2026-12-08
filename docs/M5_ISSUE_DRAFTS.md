@@ -6296,6 +6296,8 @@ See the epic.
 
    Gate step REL runs `make test` in the public tree (AM37). A private path of `release/private.txt` does not exist there, so the first check also fails when the document cites a plan, draft, research, or review document of `docs/`, or a file of `research/` or `prototypes/`. The document names a research finding by its ID only where it needs one, and it links no such file.
 
+9. **The pass rule of row K9, part a, after #494 (the answer of the person of 2026-12-08, `Q3: a`).** Row K9 of the investigation kit of #482 was recorded on code before #494. Its part a starts `lba` in host mode with the origin `INV5_OTHER_ORIGIN` (`chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/`, `test/investigate/m5/run.sh`), and its pass rule counts the path as a failed check when it is not open. Since #494, `lba` refuses that origin with the stderr line `lba host: this origin is not the LBA extension` and exit 1 (`cmd/lba/main.go`, `install.AllowedOrigin`). So a new run of `make investigate-m5` would fail on code that is right. Change the kit so that part a expects the refusal: in `test/investigate/m5/README.md`, part "K9", the parts "Default" (part a: `lba` refuses each origin but the allowed origin, #494), "Pass" (part a is a failed check when the path is open: `lba` does not exit 1 with that line, `browser_status` returns a browser through the fake peer, or a request holds the test value), and "Fallback" (the sentence on the before state of #494 becomes history), and the record form of part a (`a=<closed or open, the exit code and the stderr line of lba, ...>`); in `test/investigate/m5/run.sh`, the code of part a (`inv5_k9`) and its message, so that it records the exit code and the stderr line of `lba` and fails the check when the path is open. Parts b and c, the record of the run of 2026-12-08 in `test/investigate/m5/records-m5.md`, and each other row stay as they are. Check the change with `bash -n` and with `GATE_DRY_RUN=1 make investigate-m5`; a live run of K9 under the chrome lock is welcome when it fits, and else gate step INV on the remote Mac runs it.
+
 ## Blocked by
 - #479
 - #482
@@ -6327,6 +6329,7 @@ Proves: UC16
 - [ ] `rg -n -i 'pairing' README.md docs/user` shows no sentence that presents the pairing as a protection. The pull request lists the matches.
 - [ ] `TestSecurityCitesRealTestsAndRows` passes. It fails when the document cites a test name that does not exist: the pull request shows that failed run.
 - [ ] `SECURITY.md` links `LIMITS.md` for each limit of a user and copies no part of it.
+- [ ] The kit of #482 expects the refusal of #494 in row K9, part a: `test/investigate/m5/README.md`, part "K9", says that part a is a failed check when the path is open, `run.sh` records the exit code and the stderr line of `lba` for part a, `bash -n test/investigate/m5/run.sh` passes, and `GATE_DRY_RUN=1 make investigate-m5` exits 0 (the answer of the person of 2026-12-08, step 9).
 - [ ] `make test-fast` passes. `make test` passes one time before the merge.
 
 ## Test strategy
