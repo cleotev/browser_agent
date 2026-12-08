@@ -623,3 +623,56 @@ func TestParseBlockTools(t *testing.T) {
 		}
 	})
 }
+
+// guideSample returns the policy sample of docs/user/GUIDE.md: the text of the first
+// fenced block with the info string markdown after the heading "## The policy file".
+// A fenced block with another info string is passed over whole. A line of a fenced
+// block is never read as a heading, so the "## " sections of the sample itself do
+// not end the part.
+func guideSample(t *testing.T, text string) string {
+	t.Helper()
+	const fence = "```"
+	var sample strings.Builder
+	inPart, inFence, inSample := false, false, false
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		switch {
+		case inSample && line == fence:
+			return sample.String()
+		case inSample:
+			sample.WriteString(line + "\n")
+		case strings.HasPrefix(line, fence):
+			inSample = inPart && !inFence && line == fence+"markdown"
+			inFence = !inFence
+		case inFence:
+		case line == "## The policy file":
+			inPart = true
+		case inPart && strings.HasPrefix(line, "## "):
+			t.Fatal(`docs/user/GUIDE.md: the part "The policy file" has no markdown fence`)
+		}
+	}
+	if !inPart {
+		t.Fatal(`docs/user/GUIDE.md has no heading "## The policy file"`)
+	}
+	t.Fatal(`docs/user/GUIDE.md: the part "The policy file" has no markdown fence with an end`)
+	return ""
+}
+
+// TestGuideSampleParses gives the policy sample of the user guide to Parse (#508). A
+// person copies that sample, and a sample that the reader leaves out in part fails
+// with no error: the count _skipped is the only sign. So the reader must take each
+// item, and "## Block tools" must ban eval_js.
+func TestGuideSampleParses(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "GUIDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := Parse([]byte(guideSample(t, string(data))), proto.SourceUser, tableNames)
+	if f.Status != StatusOK || f.Skipped != 0 || f.Rules < 1 {
+		t.Errorf("the sample of docs/user/GUIDE.md: status %s, %d rules, %d left out at lines %v; want ok, at least 1 rule, and 0 left out",
+			f.Status, f.Rules, f.Skipped, f.SkippedLines)
+	}
+	if !slices.Contains(f.Tools, "eval_js") {
+		t.Errorf("the sample of docs/user/GUIDE.md bans %v, want eval_js", f.Tools)
+	}
+}
