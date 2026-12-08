@@ -21,12 +21,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// DefaultOrigin is the first host argument of ServeHost. It selects host mode
-// in lba (spec 17.1).
-const DefaultOrigin = "chrome-extension://fakeext/"
+// DefaultOrigin is the first host argument of ServeHost: the origin of the LBA
+// extension, as Chrome gives it. lba refuses each other origin (spec 17.6).
+const DefaultOrigin = install.Origin
 
 const (
 	// hostExitWait is the time that Chrome gives the host after stdin closes.

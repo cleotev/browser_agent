@@ -1,0 +1,11 @@
+[
+  {"id": "A15-origin", "step": "g1", "uc": ["UC16"], "proves": [], "tags": [],
+   "title": "The gate lba refuses a host start for an origin that is not the LBA extension",
+   "chrome": false,
+   "steps": [
+     {"kind": "cmd", "argv": ["$bin/lba", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"], "as": "other",
+      "expect": {"exit": 1, "out": ["lba host: this origin is not the LBA extension"]}, "timeout": "10s"},
+     {"kind": "cmd", "argv": ["$bin/lba", "chrome-extension://"], "as": "bare",
+      "expect": {"exit": 1, "out": ["lba host: this origin is not the LBA extension"]}, "timeout": "10s"}
+   ]}
+]

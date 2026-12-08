@@ -29,9 +29,16 @@ const (
 	OriginPrefix = "chrome-extension://"
 
 	// Origin is the one value of allowed_origins. Chrome permits no wildcard there.
-	// The trailing slash follows the example in the Chrome docs.
+	// The trailing slash follows the example in the Chrome docs, and Chrome gives the
+	// origin to the host in this form, so AllowedOrigin needs the slash.
 	Origin = OriginPrefix + ExtensionID + "/"
 )
+
+// AllowedOrigin reports whether arg, the first argument of a host start, is the origin
+// of the LBA extension. Chrome gives the origin of the extension that asked for the
+// host, with the slash at its end, as its only argument (row K13 of
+// test/investigate/m5/records-m5.md, Chrome 158). So only that form passes.
+func AllowedOrigin(arg string) bool { return arg == Origin }
 
 const description = "Local Browser Agent native host"
 
