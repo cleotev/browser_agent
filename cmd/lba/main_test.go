@@ -107,7 +107,7 @@ func TestVersionCommand(t *testing.T) {
 // internal/uninstall. This test is here for the exit code of the program and for the
 // two parts that the table test cannot reach (spec 10.1, rule 7).
 func TestUninstallCommand(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	for _, args := range [][]string{{"uninstall", "x"}, {"uninstall", "--remove-logs", "--keep-logs"}} {
 		code, stdout, stderr := runLba(t, lbaCmd(t, root, args...))
 		if code != 2 || stdout != "" {
@@ -177,6 +177,16 @@ func newRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	return root
+}
+
+// chromeRoot makes a test root with a fake Chrome program at <root>/bin/chrome, the path
+// that paths.ChromePath gives there, so lba register prints no warning. newRoot stays a
+// root with no Chrome program.
+func chromeRoot(t *testing.T) string {
+	t.Helper()
+	root := newRoot(t)
+	writeFile(t, filepath.Join(root, "bin", "chrome"), "", 0o755)
 	return root
 }
 
@@ -367,7 +377,7 @@ func TestOtherOriginIsRefused(t *testing.T) {
 }
 
 func TestRegisterCommand(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	file := regFile(root)
 	stdout := wantOK(t, lbaCmd(t, root, "register"))
 	bin := lbaBin(t)
@@ -379,10 +389,42 @@ func TestRegisterCommand(t *testing.T) {
 	}
 }
 
+// With no Chrome program, lba register still writes the file and exits 0, and it prints
+// the warning of spec 17.6, S7, on stderr. The text is the contract, so the test has it
+// and not the constant.
+func TestRegisterWarnsWithoutChrome(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		root       func(*testing.T) string
+		wantStderr string
+	}{
+		{"no Chrome", newRoot, "lba register: warning: Google Chrome is not in /Applications. Install Google Chrome, then start it.\n"},
+		{"Chrome", chromeRoot, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := tc.root(t)
+			bin := lbaBin(t)
+			code, stdout, stderr := runLba(t, lbaCmd(t, root, "register"))
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			if want := fmt.Sprintf("registered %s in %s\n", bin, regFile(root)); stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+			if stderr != tc.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr, tc.wantStderr)
+			}
+			if got := readHostFile(t, regFile(root)).Path; got != bin {
+				t.Errorf("path = %q, want %q", got, bin)
+			}
+		})
+	}
+}
+
 // The child can report the /private form of the temp folder, because exec.Cmd does
 // not set PWD when Env is set. So the test compares files, not strings.
 func TestRegisterFromRelativePath(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	bin := lbaBin(t)
 	dir := filepath.Dir(bin)
 	cmd := lbaCmd(t, root, "register")
@@ -406,7 +448,7 @@ func TestRegisterFromRelativePath(t *testing.T) {
 // target. The registered path must still name the program that ran. Go takes the
 // working folder from PWD if it is valid, so PWD must name the link to show this.
 func TestRegisterFromLinkedFolder(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	sub := filepath.Join(root, "data", "sub")
 	home := filepath.Join(root, "home")
 	for _, dir := range []string{sub, home} {
@@ -449,7 +491,7 @@ func wantSameFile(t *testing.T, got, want string) {
 // keeps working. TestRegisterKeepsSymlinkPath in internal/install does not run
 // os.Executable, so only this test covers the path that Chrome really gets.
 func TestRegisterFromSymlink(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	link := filepath.Join(root, "lba")
 	if err := os.Symlink(lbaBin(t), link); err != nil {
 		t.Fatal(err)
@@ -462,12 +504,15 @@ func TestRegisterFromSymlink(t *testing.T) {
 	}
 }
 
+// A scratch home runs the real Chrome, so a computer with no Chrome gets the warning.
 func TestRegisterScratchHome(t *testing.T) {
 	root := newRoot(t)
 	home := newRoot(t)
 	cmd := lbaCmd(t, root, "register")
 	cmd.Env = append(cmd.Env, "LBA_TEST_CHROME_HOME="+home) // The last value wins.
-	wantOK(t, cmd)
+	if code, _, stderr := runLba(t, cmd); code != 0 || (stderr != "" && stderr != registerNoChrome) {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and no stderr or the warning %q", code, stderr, registerNoChrome)
+	}
 
 	dir := filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts")
 	if got, bin := readHostFile(t, install.File(dir)).Path, lbaBin(t); got != bin {
@@ -477,7 +522,7 @@ func TestRegisterScratchHome(t *testing.T) {
 }
 
 func TestUnregisterCommandTwice(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	file := regFile(root)
 	wantOK(t, lbaCmd(t, root, "register"))
 	for _, want := range []string{"removed " + file + "\n", "not registered: " + file + "\n"} {
@@ -531,7 +576,7 @@ func TestRegistrationFailureExitsOne(t *testing.T) {
 // The host takes path and allowed_origins from the file that register wrote, and
 // runs as Chrome runs it. A usage exit would fail here as an exit error.
 func TestRegisteredHostStartsLikeChrome(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	wantOK(t, lbaCmd(t, root, "register"))
 	m := readHostFile(t, regFile(root))
 

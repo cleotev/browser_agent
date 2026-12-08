@@ -156,9 +156,13 @@ func logLast(stderr io.Writer, format string, args ...any) {
 	}
 }
 
+// registerNoChrome is the warning of spec 17.6, S7. lba register writes the file also
+// then, because Chrome reads it at its next start.
+const registerNoChrome = "lba register: warning: Google Chrome is not in /Applications. Install Google Chrome, then start it.\n"
+
 // runRegister writes the registration file, with this program as the path that
-// Chrome runs. The path keeps any symbolic link and any "..". It returns 0, or 1
-// with one line on stderr.
+// Chrome runs. The path keeps any symbolic link and any "..". It returns 0, with the
+// warning of S7 on stderr when Google Chrome is absent, or 1 with one line on stderr.
 func runRegister(stderr io.Writer) int {
 	dir, err := paths.RegistrationDir()
 	var exe string
@@ -173,6 +177,15 @@ func runRegister(stderr io.Writer) int {
 		return 1
 	}
 	fmt.Printf("registered %s in %s\n", exe, install.File(dir))
+	// The application folder of S7. The fake Chrome of a test root has none, so it
+	// reads the fake program. Another read error (no access) gives no warning.
+	app := paths.ChromeAppPath()
+	if app == "" {
+		app = paths.ChromePath()
+	}
+	if _, err := os.Stat(app); errors.Is(err, os.ErrNotExist) {
+		fmt.Fprint(stderr, registerNoChrome)
+	}
 	return 0
 }
 
