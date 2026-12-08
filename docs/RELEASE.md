@@ -47,7 +47,7 @@ The public repository does not get the history of the private repository. It get
 make public-tree PUBLIC_DIR=<dir>
 ```
 
-It writes the tracked files of `HEAD` with no private path into `<dir>`. It reads `HEAD` and not the work tree, also for `release/private.txt`, so a change with no commit does not go out. It removes the private paths from its export before it writes into `<dir>`, so no private path is in `<dir>` at any time. It removes each file and folder of `<dir>` but `.git`, so a file that left the repository also leaves the public tree. It makes no commit and no tag, and it does not change `<dir>/.git`. It stops with one line when `PUBLIC_DIR` is empty, when `<dir>` is the repository or a folder in it, when the repository is in `<dir>`, and when `<dir>` has files and no `.git`. The last rule keeps a wrong path from losing its files: give a new folder, or a clone of the public repository.
+It writes the tracked files of `HEAD` with no private path into `<dir>`. It reads `HEAD` and not the work tree, also for `release/private.txt`, so a change with no commit does not go out. It removes the private paths from its export before it writes into `<dir>`, so no private path is in `<dir>` at any time. It removes each file and folder of `<dir>` but `.git`, so a file that left the repository also leaves the public tree. It makes no commit and no tag, and it does not change `<dir>/.git`. It stops with one line when `PUBLIC_DIR` is empty, when `<dir>` is the repository or a folder in it, when the repository is in `<dir>`, and when `<dir>` has files and no `.git`. The last rule keeps a wrong path from losing its files: give a new folder, or a clone of the public repository. It also stops when the part of `<dir>` that does not exist yet has a `..`, and when `DOCS_ONLY` has a value that is not `1`.
 
 **The steps of gate step REL for the public tree**, after `make vulncheck`:
 
@@ -123,7 +123,7 @@ Gate step PUB makes the public repository and the release. It cannot be undone. 
 
 5. Change the remote of each local clone to the private repository: `git remote set-url origin <the new address>`.
 
-**Before the word of the person.** The person reads the public tree of REL: the list of its files (`git -C <dir> ls-files`), and a search for the host name of the computer of the author, which is in examples of the spec, in test fixtures, and in the gate records. The person rules: keep, or change in the release branch and run REL again. The license reading: also before the push, the person confirms the reading of MPL-2.0 section 3.2 and of Apache-2.0 section 4 for the release zip and for the public tree, or names a reader.
+**Before the word of the person.** The person reads the public tree of REL: the list of its files (`git -C <dir> ls-files`), and a search for the host name of the computer of the author, which is in examples of the spec, in test fixtures, and in the gate records. The search also takes the account name of the author: the gate records of M3 and M4 and one line of the spec name the home folder of the author as a virtual machine mounts it (`/Volumes/My Shared Files/<account>`), and `TestPublicTree` does not look for that path. The person rules: keep, or change in the release branch and run REL again. The license reading: also before the push, the person confirms the reading of MPL-2.0 section 3.2 and of Apache-2.0 section 4 for the release zip and for the public tree, or names a reader.
 
 **Then, on the word of the person,** a subagent does each other step, in this order:
 

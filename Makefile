@@ -115,14 +115,15 @@ GO_TOOLCHAIN := $(shell sed -n 's/^toolchain //p' go.mod 2>/dev/null)
 # of the tag, which has no .git, can give the same bytes.
 RELEASE_BUILD = GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=$(GO_TOOLCHAIN) go build -trimpath -buildvcs=false -ldflags "$(LBA_LDFLAGS)"
 
-# Each failed check prints one line and exits 1, and no built file stays. The checks, in
-# their order: the tree is clean; the tag v<VERSION> is at HEAD; the stamped files hold
-# VERSION; build A in the checkout and build B from an export of the tag with an empty
-# build cache give the same bytes; go version -m shows the release flags, the toolchain,
-# and no -tags line, and the program does not hold the name LBA_TEST_ROOT, which only a
-# build with the tag lbatest holds; lba version prints VERSION and the commit. Then
-# release-archive makes the archive and its checksum. The line with $(MAKE) stands alone:
-# make -n runs each line that names $(MAKE).
+# Each failed check prints one line and exits 1, and no built file stays, also when
+# release-archive fails. The checks, in their order: the tree is clean; the tag
+# v<VERSION> is at HEAD; the stamped files hold VERSION; build A in the checkout and
+# build B from an export of the tag with an empty build cache give the same bytes;
+# go version -m shows the release flags, the toolchain, and no -tags line, and the
+# program does not hold the name LBA_TEST_ROOT, which only a build with the tag lbatest
+# holds; lba version prints VERSION and the commit. Then release-archive makes the
+# archive and its checksum. The line with $(MAKE) stands alone: make -n runs each line
+# that names $(MAKE).
 release:
 	@$(NEED_VERSION)
 	@fail() { echo "make release: $$1"; rm -f "$(RELEASE_DIR)/lba"; exit 1; }; \
@@ -148,7 +149,7 @@ release:
 	printed=$$("$(RELEASE_DIR)/lba" version) || fail "lba version failed"; \
 	[ "$$(echo "$$printed" | sed -n 1p)" = "lba $(VERSION)" ] || fail "lba version does not print lba $(VERSION)"; \
 	[ "$$(echo "$$printed" | sed -n 2p)" = "commit $(COMMIT)" ] || fail "lba version does not print commit $(COMMIT)"
-	@$(MAKE) -s --no-print-directory release-archive
+	@$(MAKE) -s --no-print-directory release-archive || { rm -rf "$(RELEASE_DIR)/pack" "$(RELEASE_DIR)/lba" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE)" "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"; exit 1; }
 	@cat "$(RELEASE_DIR)/$(RELEASE_ARCHIVE).sha256"
 
 # The files of spec 17.6, S12. Fixed times, owners, and modes, and no gzip time, so two
@@ -175,16 +176,21 @@ release-archive:
 # release/private.txt becomes one pattern for the paths of the export: a line that ends
 # with / is a folder, and a * is each run of characters with no /. The target removes
 # each file of PUBLIC_DIR but .git, so it refuses a folder that has files and no .git. It
-# makes no commit and no tag, and it does not change .git of PUBLIC_DIR.
+# makes no commit and no tag, and it does not change .git of PUBLIC_DIR. The part of
+# PUBLIC_DIR that does not exist yet is not resolved, so a .. in that part is refused: the
+# checks would read another folder than the one that mkdir makes.
 # With DOCS_ONLY=1 it removes and writes only the names of PUBLIC_DOCS, for a document
-# commit, and only when VERSION of HEAD equals VERSION of PUBLIC_DIR.
+# commit, and only when VERSION of HEAD equals VERSION of PUBLIC_DIR. Another value of
+# DOCS_ONLY is refused, so a wrong value does not write the whole tree.
 PUBLIC_DOCS := README.md SECURITY.md CHANGELOG.md docs/user
 
 public-tree:
 	@fail() { echo "make public-tree: $$1"; exit 1; }; \
 	[ -n "$(PUBLIC_DIR)" ] || fail "give PUBLIC_DIR=<dir>, a folder outside the repository"; \
 	root=$$(pwd -P); d="$(PUBLIC_DIR)"; rest=; \
+	case "$(DOCS_ONLY)" in ""|1) ;; *) fail "DOCS_ONLY takes only the value 1";; esac; \
 	while [ ! -d "$$d" ]; do rest="/$$(basename "$$d")$$rest"; d=$$(dirname "$$d"); done; \
+	case "$$rest/" in */../*) fail "PUBLIC_DIR has .. below a folder that does not exist: give the path with no ..";; esac; \
 	dir="$$(cd "$$d" && pwd -P)$$rest"; \
 	[ "$$dir" != / ] || fail "PUBLIC_DIR is the root folder"; \
 	case "$$dir/" in "$$root"/*) fail "PUBLIC_DIR is the repository or a folder in it";; esac; \
@@ -199,6 +205,7 @@ public-tree:
 	git archive --format=tar -o "$$tmp/head.tar" HEAD && tar -x -C "$$tmp/tree" -f "$$tmp/head.tar" || fail "the export of HEAD failed"; \
 	[ -f "$$tmp/tree/release/private.txt" ] || fail "HEAD has no release/private.txt"; \
 	grep -v -e '^#' -e '^$$' "$$tmp/tree/release/private.txt" > "$$tmp/lines"; \
+	[ -s "$$tmp/lines" ] || fail "release/private.txt of HEAD names no path"; \
 	if grep -q -v -E '^[A-Za-z0-9._/*-]+$$' "$$tmp/lines"; then \
 		fail "release/private.txt has a line with a character that is no letter, no digit, and none of . _ / * -"; \
 	fi; \

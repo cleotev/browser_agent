@@ -407,7 +407,7 @@ var readBuildLine = sync.OnceValues(func() (buildLine, error) {
 	}
 	var lines [][]string
 	for line := range strings.Lines(string(out)) {
-		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "go" && fields[1] == "build" {
+		if fields := recipeWords(line); len(fields) > 1 && fields[0] == "go" && fields[1] == "build" {
 			lines = append(lines, fields)
 		}
 	}
@@ -416,6 +416,34 @@ var readBuildLine = sync.OnceValues(func() (buildLine, error) {
 	}
 	return buildLine{root, lines[0]}, nil
 })
+
+// recipeWords splits a recipe line into its words, as the shell does for the build line:
+// a part in double quotes is one word with no quotes, so the -ldflags value of the
+// version stamp (#484) stays one argument.
+func recipeWords(line string) []string {
+	var words []string
+	var word strings.Builder
+	open, quoted := false, false
+	for _, r := range line {
+		switch {
+		case r == '"':
+			quoted, open = !quoted, true
+		case !quoted && strings.ContainsRune(" \t\r\n", r):
+			if open {
+				words = append(words, word.String())
+				word.Reset()
+				open = false
+			}
+		default:
+			word.WriteRune(r)
+			open = true
+		}
+	}
+	if open {
+		words = append(words, word.String())
+	}
+	return words
+}
 
 // releaseBuild returns the root and the words of the go build line.
 func releaseBuild(t *testing.T) (string, []string) {
