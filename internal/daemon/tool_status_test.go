@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -227,21 +226,25 @@ func wantFixtureBrowser(t *testing.T, got map[string]any) {
 	}
 }
 
+// pinRelease sets version.Release for the run of t, for a test whose literals hold
+// release. The stamp of a new release writes another default into version.Release,
+// and such a test must not fail for it. No test of this package runs in parallel.
+func pinRelease(t *testing.T, release string) {
+	stamped := version.Release
+	t.Cleanup(func() { version.Release = stamped })
+	version.Release = release
+}
+
 // TestStatusStopped is spec 17.3 (Stop, item 3): an inner stopped reaches
 // result.stopped, and the block passes the schema. With no key, the result has no
-// stopped.
+// stopped. The host version of the link reaches result.host_version (spec 17.6, S4).
 func TestStatusStopped(t *testing.T) {
+	pinRelease(t, "0.5.0") // The release of the fixture.
 	stopped := strings.Replace(statusInner, `"group":`, `"stopped":true,"group":`, 1)
-	block := statusBlock(t, stopped, someBrowser(), nil)
-	// The fixture is of #480 and has no tool count, and #491 changes no file under
-	// schema/, so the compare leaves the two keys out. TestStatusOutcomeFields pins
-	// them.
-	compared := maps.Clone(block)
-	result := maps.Clone(block["result"].(map[string]any))
-	delete(result, "user_policy_tools")
-	delete(result, "organization_policy_tools")
-	compared["result"] = result
-	wantMCPFixture(t, compared, "success_browser_status_stopped")
+	b := someBrowser()
+	b.HostVersion = "0.5.0"
+	block := statusBlock(t, stopped, b, nil)
+	wantMCPFixture(t, block, "success_browser_status_stopped")
 	if result := block["result"].(map[string]any); result["stopped"] != true {
 		t.Errorf("result = %v", result)
 	}

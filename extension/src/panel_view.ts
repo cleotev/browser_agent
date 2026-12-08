@@ -8,7 +8,7 @@ import type { HostRetryMessage } from "./native.js";
 import type { PageScriptsMessage } from "./page_scripts.js";
 import type { RemoveSiteMessage } from "./perm_store.js";
 import type { ProgramView } from "./program_view.js";
-import { renderProgram, selectHost } from "./program_view.js";
+import { renderProgram, selectHost, selectVersion } from "./program_view.js";
 import type { Category } from "./proto.js";
 import type { AlertRecord, Shown } from "./prompt_view.js";
 import { alertPainter, alertRecords, oldestOn, promptPainter } from "./prompt_view.js";
@@ -46,7 +46,7 @@ interface ClientView {
 }
 
 interface StatusView {
-  program: ProgramView | null; // The block "LBA program" (plan section 8, board H; #486).
+  program: ProgramView | null; // The block "LBA program" (plan section 8, boards H and V; #486, #485).
   noClient: boolean;
   clients: ClientView[];
   sites: SavedSite[]; // The block "Sites" (plan section 6, board U).
@@ -74,7 +74,7 @@ function markTitle(tabId: number, title: string): string {
   return title.trim() === "" ? `Tab ${tabId} (no title)` : title;
 }
 
-function selectPanel(inputs: PanelData, windowId: number | null, shortcut: string): PanelView {
+function selectPanel(inputs: PanelData, windowId: number | null, shortcut: string, extension: string): PanelView {
   const {
     clients = {},
     tab_sets: sets = {},
@@ -109,7 +109,8 @@ function selectPanel(inputs: PanelData, windowId: number | null, shortcut: strin
   const hasTrace = (id: string): boolean =>
     tabCount(id) > 0 || ring.some(({ client }) => client === id);
   const shown = Object.keys(clients).filter((id) => isLive(id) || hasTrace(id));
-  const program = selectHost(inputs.host_error, live);
+  // A skew needs a live client and a fault of the port needs none, so the two never meet.
+  const program = selectVersion(clients, live, extension) ?? selectHost(inputs.host_error, live);
   return {
     program,
     noClient: program === null && shown.length === 0 && ring.length === 0,
@@ -351,6 +352,9 @@ async function currentWindow(): Promise<number | null> {
 // the paint listener, so the paint of that change reads the key.
 export async function bootPanel(doc: Document): Promise<void> {
   const [windowId, opened] = await Promise.all([currentWindow(), readShortcut()]);
+  // The release of this extension for the row Extension of V1 and V2 (#485). It does not
+  // change while the page is open.
+  const extension = chrome.runtime.getManifest().version;
   let shortcut = opened;
   const show = panelPainter(doc);
   chrome.storage.session.onChanged.addListener((changes) => {
@@ -364,7 +368,7 @@ export async function bootPanel(doc: Document): Promise<void> {
         chrome.storage.local.get([...LOCAL_KEYS]) as Promise<PanelData>,
       ]);
       const inputs: PanelData = { ...session, ...local };
-      show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? ""));
+      show(selectPanel(inputs, windowId, shortcut ?? inputs.shortcut ?? "", extension));
     },
     LOCAL_KEYS,
   );
