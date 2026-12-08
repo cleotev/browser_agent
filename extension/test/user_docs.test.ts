@@ -72,6 +72,8 @@ test("GUIDE.md names the controls by their texts", () => {
 
 // The six anchors of the fault guide that the panel links: the states H1, H2, H3, V1, V2,
 // and B9 (#486, #485, #497). Each is the GitHub anchor of the reason text of its state.
+// They are fixed addresses: an installed panel opens the guide on main, so a heading renamed
+// together with FAULT_ANCHORS must still fail here (#506, step 3).
 const PANEL_ANCHORS = [
   "chrome-cannot-find-the-lba-program",
   "the-lba-program-does-not-accept-this-extension",

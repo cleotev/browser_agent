@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -215,70 +214,64 @@ var (
 	lbaCommand = regexp.MustCompile(`^(?:lba|\S*/lba) ([^\s:]+)`)
 )
 
-// docCommands returns the word after the program name of each code span and of each line of
-// a fenced code block of doc that starts with lba or with a path that ends in /lba, with its
-// line number.
-func docCommands(doc string) (words []string, lines []int) {
+// docCommand is the word after the program name of one lba command of a document, with
+// the number of its line.
+type docCommand struct {
+	word string
+	line int
+}
+
+// docCommands returns each lba command of doc: each code span, and each line of a fenced
+// code block, that starts with lba or with a path that ends in /lba.
+func docCommands(doc string) []docCommand {
+	var cmds []docCommand
 	fence := false
 	for n, line := range strings.Split(doc, "\n") {
 		if fenceLine.MatchString(line) {
 			fence = !fence
 			continue
 		}
-		texts := []string{strings.TrimSpace(line)}
-		if !fence {
-			texts = nil
+		var texts []string
+		if fence {
+			texts = []string{strings.TrimSpace(line)}
+		} else {
 			for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
 				texts = append(texts, m[1])
 			}
 		}
 		for _, text := range texts {
 			if m := lbaCommand.FindStringSubmatch(text); m != nil {
-				words = append(words, m[1])
-				lines = append(lines, n+1)
+				cmds = append(cmds, docCommand{m[1], n + 1})
 			}
 		}
 	}
-	return words, lines
+	return cmds
 }
 
 // A user document that names an lba command that is no mode sends a stranger to the usage
-// text. The modes come from the help text of the program, which prints one line for each
-// mode (spec 17.6, S7), so a new or renamed mode needs no change here. The test never runs a
-// mode.
+// text. The modes come from the help text (usageModes), so a new or renamed mode needs no
+// change here.
 func TestUserDocsNameRealModes(t *testing.T) {
-	var help bytes.Buffer
-	if code := run([]string{"no-such-mode"}, &help); code != 2 {
-		t.Fatalf("run(no-such-mode) = %d, want 2", code)
-	}
-	modes := map[string]bool{}
-	for line := range strings.Lines(help.String()) {
-		if f := strings.Fields(line); strings.HasPrefix(line, "  ") && len(f) > 0 {
-			modes[f[0]] = true
-		}
-	}
-	if len(modes) == 0 {
-		t.Fatalf("the help text names no mode:\n%s", help.String())
-	}
+	modes := usageModes()
 	for _, doc := range userDocs {
-		words, lines := docCommands(readRepoFile(t, doc))
-		t.Logf("%s names %d lba commands", doc, len(words))
+		cmds := docCommands(readRepoFile(t, doc))
+		t.Logf("%s names %d lba commands", doc, len(cmds))
 		// A pattern that no longer matches the document would pass each command unread.
-		if len(words) == 0 {
+		if len(cmds) == 0 {
 			t.Errorf("%s: no lba command found", doc)
 		}
-		for i, word := range words {
-			if !modes[word] {
-				t.Errorf("%s:%d: lba %s is no mode of lba", doc, lines[i], word)
+		for _, c := range cmds {
+			if !slices.Contains(modes, c.word) {
+				t.Errorf("%s:%d: lba %s is no mode of lba", doc, c.line, c.word)
 			}
 		}
 	}
 
-	t.Run("a command that is no mode fails", func(t *testing.T) {
+	t.Run("docCommands reads the code spans and the lines of a fence", func(t *testing.T) {
 		doc := "Run `lba regster`.\n\n```sh\n~/.local/bin/lba statuss\n```\n\n`lba mcp: a line` and `lba.host.json`.\n"
-		words, _ := docCommands(doc)
-		if !slices.Equal(words, []string{"regster", "statuss", "mcp"}) {
-			t.Errorf("docCommands = %q, want [regster statuss mcp]", words)
+		want := []docCommand{{"regster", 1}, {"statuss", 4}, {"mcp", 7}}
+		if got := docCommands(doc); !slices.Equal(got, want) {
+			t.Errorf("docCommands = %v, want %v", got, want)
 		}
 	})
 }
