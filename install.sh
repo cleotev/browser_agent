@@ -80,7 +80,7 @@ main() {
 
 	# 3. The SHA-256. The first word of the checksum file is the hash.
 	read -r want _ <"$tmp/$ARCHIVE.sha256" || true
-	got=$(shasum -a 256 "$tmp/$ARCHIVE")
+	got=$(shasum -a 256 "$tmp/$ARCHIVE") || stop "shasum cannot read $ARCHIVE."
 	got=${got%% *}
 	case "$want" in
 	'' | *[!0-9a-f]*) stop "the checksum file of $ARCHIVE is not a SHA-256." ;;
@@ -89,9 +89,9 @@ main() {
 	[ "$want" = "$got" ] || stop "the SHA-256 of $ARCHIVE is wrong. Wanted $want, got $got."
 
 	# 4. Unpack, and run the new program one time before it replaces the old one.
-	mkdir "$tmp/unpack"
+	mkdir "$tmp/unpack" || stop "no temp folder."
 	tar -xzf "$tmp/$ARCHIVE" -C "$tmp/unpack" lba || stop "the archive $ARCHIVE has no file lba."
-	chmod 755 "$tmp/unpack/lba"
+	chmod 755 "$tmp/unpack/lba" || stop "the program in $ARCHIVE does not run on this Mac."
 	new=$("$tmp/unpack/lba" version 2>/dev/null) || stop "the program in $ARCHIVE does not run on this Mac."
 	new=${new%%"$NL"*}
 	[ "$new" = "lba $LBA_VERSION" ] || stop "the program in $ARCHIVE is \"$new\", not lba $LBA_VERSION."
@@ -108,7 +108,7 @@ main() {
 	mkdir -p "$bin" || stop "cannot make the folder $bin."
 	staged="$bin/.lba-install.$$"
 	cp "$tmp/unpack/lba" "$staged" || stop "cannot write in the folder $bin."
-	chmod 755 "$staged"
+	chmod 755 "$staged" || stop "cannot write in the folder $bin."
 	mv -f "$staged" "$dest" || stop "cannot put the program at $dest."
 	staged=""
 
@@ -136,7 +136,7 @@ main() {
 	echo "The quick start has both steps: $GUIDE"
 	# The script changes no shell file. It only prints the line for zsh.
 	case ":${PATH:-}:" in
-	*":$bin:"*) ;;
+	*":$bin:"* | *":$bin/:"*) ;;
 	*)
 		echo
 		echo "The folder $bin is not on your PATH. To add it for zsh, run this line:"

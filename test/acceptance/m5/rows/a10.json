@@ -81,12 +81,13 @@
    ],
    "cleanup": [{"kind": "cmd", "argv": ["$bin/lba", "register"]}]},
   {"id": "A10-again", "step": "g1", "uc": ["UC7"], "proves": [], "tags": [],
-   "title": "A second run of install.sh, under a stub uname -m of x86_64 with the real sysctl and with the program folder on the PATH, gives a new inode at the same path, prints the upgrade lines and no PATH line, and a later run with a wrong SHA-256 exits 1 and leaves the inode and no temp file (E6, E7)",
+   "title": "A second run of install.sh, under a stub uname -m of x86_64 with the real sysctl and with the program folder on the PATH, gives a new inode at the same path, prints the upgrade lines and no PATH line, and later runs with a wrong SHA-256 and with a stub mv that fails after the copy exit 1 and leave the inode and no temp file (E6, E7)",
    "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
    "clients": {},
    "files": [
      {"path": "$root/a10-again-tmp/keep", "mode": "0600", "text": "keep\n"},
-     {"path": "$root/a10-stubs/rosetta/uname", "mode": "0755", "text": "#!/bin/sh\ncase \"$$1\" in -m) echo x86_64 ;; *) echo Darwin ;; esac\n"}
+     {"path": "$root/a10-stubs/rosetta/uname", "mode": "0755", "text": "#!/bin/sh\ncase \"$$1\" in -m) echo x86_64 ;; *) echo Darwin ;; esac\n"},
+     {"path": "$root/a10-stubs/nomv/mv", "mode": "0755", "text": "#!/bin/sh\nexit 1\n"}
    ],
    "steps": [
      {"kind": "cmd", "argv": ["/bin/sh", "$bin/release/v0.5.0/install.sh"], "as": "first",
@@ -115,6 +116,14 @@
      {"kind": "cmd", "argv": ["/usr/bin/stat", "-n", "-f", "%i", "$root/a10-again/.local/bin/lba"], "as": "ino_third"},
      {"kind": "save", "name": "ino3", "from": "ino_third", "path": "out"},
      {"kind": "cmd", "argv": ["/bin/test", "$ino3", "=", "$ino2"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/sh", "$bin/release/v0.5.0/install.sh"], "as": "nomv",
+      "env": {"HOME": "$root/a10-again", "TMPDIR": "$root/a10-again-tmp", "LBA_INSTALL_BASE": "$base/release/v0.5.0", "PATH": "$root/a10-stubs/nomv:/usr/bin:/bin:/usr/sbin:/sbin"},
+      "expect": {"exit": 1,
+                 "out": ["install.sh: cannot put the program at $root/a10-again/.local/bin/lba.", "The install stopped. Nothing changed."],
+                 "not_out": ["Installed:"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/stat", "-n", "-f", "%i", "$root/a10-again/.local/bin/lba"], "as": "ino_fourth"},
+     {"kind": "save", "name": "ino4", "from": "ino_fourth", "path": "out"},
+     {"kind": "cmd", "argv": ["/bin/test", "$ino4", "=", "$ino2"], "expect": {"exit": 0}},
      {"kind": "check", "what": "file", "path": "$root/a10-again/.local/bin/.lba-install.*", "state": "absent"},
      {"kind": "check", "what": "file", "path": "$root/a10-again-tmp/lba-install.*", "state": "absent"}
    ],
