@@ -763,7 +763,7 @@ A row with `sandbox` (#493; plan AM14, AM16, and AM63; `test/README.md`, "One ro
 
 | File | What it does | Who uses it |
 |---|---|---|
-| `no-network.sb` | It ends a process at each network operation that is not on a Unix socket. It is the profile of row K6 of gate step INV of M5 (spec 17.6, **Investigation records**). | The row `A14-sandbox` (#493), the row of #504, and row KS7 of gate step INV-G, which copies the file into the guest (#512). So the file keeps this path and names no path of a computer. |
+| `no-network.sb` | It ends a process at each network operation that is not on a Unix socket. It is the profile of row K6 of gate step INV of M5 (spec 17.6, **Investigation records**). | The rows `A14-sandbox` (#493) and `CC7-session` (#504), and row KS7 of gate step INV-G, which copies the file into the guest (#512). So the file keeps this path and names no path of a computer. |
 
 ```
 (version 1)
