@@ -189,7 +189,7 @@ func (e *engine) setup() error {
 		} else {
 			return prereq("no Chrome version: %v", err)
 		}
-		if _, err := e.ensureHome(homeMain, false, false, e.profilesOf(homeMain)); err != nil {
+		if _, err := e.ensureHome(homeMain, homeSpec{}, e.profilesOf(homeMain)); err != nil {
 			return err
 		}
 	} else {
@@ -233,6 +233,16 @@ func needTag(lba string) error {
 		return fmt.Errorf("%s has no tag lbatest", lba)
 	}
 	return nil
+}
+
+// releaseDir is the folder of the gate archives in --bin, which make gate-archive
+// writes.
+const releaseDir = "release"
+
+// isDir reports whether the path is a folder.
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // envFolder returns the folder that a variable names, and makes it. With no value it
@@ -309,7 +319,8 @@ var listening = regexp.MustCompile(`(?m)^listening on http://127\.0\.0\.1:([0-9]
 
 // startServer starts one page server on a free port, with the log of the run, and
 // returns it with its port. The server opens the log with append, so two servers can
-// share it.
+// share it. When make gate-archive made the folder <bin>/release, the server gets it
+// as --assets, so a row can load a gate archive from $base/release/ (#481).
 func (e *engine) startServer(name string) (*exec.Cmd, int, error) {
 	errFile := filepath.Join(e.m22, name+".err")
 	// The child opens the file, and a read can come first. An old file could give
@@ -319,8 +330,11 @@ func (e *engine) startServer(name string) (*exec.Cmd, int, error) {
 		return nil, 0, err
 	}
 	defer stderr.Close()
-	cmd := exec.Command(filepath.Join(e.bin, "server"), "--addr", "127.0.0.1:0",
-		"--pages", filepath.Join(e.repo, "test", "pages"), "--log", e.serverLog())
+	args := []string{"--addr", "127.0.0.1:0", "--pages", filepath.Join(e.repo, "test", "pages"), "--log", e.serverLog()}
+	if release := filepath.Join(e.bin, releaseDir); isDir(release) {
+		args = append(args, "--assets", release)
+	}
+	cmd := exec.Command(filepath.Join(e.bin, "server"), args...)
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return nil, 0, fmt.Errorf("start the page server: %w", err)

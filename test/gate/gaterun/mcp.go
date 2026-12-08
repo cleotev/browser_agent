@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -394,9 +395,11 @@ type launcher struct {
 
 func newLauncher(lba string) *launcher { return &launcher{lba: lba, live: map[*daemon]bool{}} }
 
-// start starts one daemon and does the handshake.
+// start starts one daemon and does the handshake. A client of a row can name its own
+// program, which rowRun.startClient checked (gateProgram). Each other client is
+// <bin>/lba.
 func (l *launcher) start(key string, c Client, env []string, errFile string) (*daemon, error) {
-	d, err := startDaemon(l.lba, key, c, env, errFile)
+	d, err := startDaemon(cmp.Or(c.Program, l.lba), key, c, env, errFile)
 	if err != nil {
 		return nil, err
 	}

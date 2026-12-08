@@ -11,12 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/test/gate/scratch"
 )
 
 // This file makes a scratch home ready for rows: prepare, the copy of the extension,
 // setup, register, the pin of the toolbar button, the pairing, and the seed. It keeps
-// the order of cc2_prepare, cc1_pin, and cc1_bind of test/acceptance/m1_chrome.sh.
+// the order of cc2_prepare, cc1_pin, and cc1_bind of test/acceptance/m1_chrome.sh. A
+// row of M5 can leave the register out, or take the copy ext-next (homeSpec, #481).
 
 const (
 	confirmWait = 40 * time.Second // The wait for the Confirm button of the pairing.
@@ -35,8 +37,17 @@ type home struct {
 	tap  bool
 	gone bool // scratch stop --pass ran, so the folders are gone.
 	// unpaired: the home has no pairing yet, so the first start of its row pairs it
-	// (firstRuns). Only the home of a row with profile_seed false has it.
+	// (firstRuns). Only the home of a row with profile_seed false has it. A bare row
+	// (ChromeSpec.bare) starts such a home with no pairing (rowRun.chromeStart).
 	unpaired bool
+}
+
+// homeSpec is what the setup of a home takes from the row that makes it.
+type homeSpec struct {
+	tap        bool // The tap copy of the extension.
+	next       bool // The copy ext-next, with the next protocol number.
+	noSeed     bool // scratch setup --no-seed, and no Chrome start before the row.
+	noRegister bool // No lba register: the first start has no registration file.
 }
 
 // chromeActs are the acts on the scratch Chrome of a home: its start and its stop,
@@ -55,6 +66,12 @@ func (h *home) chrome() bool { return h.home != "" }
 
 // auditFile returns the audit log of the daemons of the home.
 func (h *home) auditFile() string { return filepath.Join(h.root, "state", "audit.jsonl") }
+
+// registration returns the native messaging registration file of the home, the value
+// of $registration: paths.RegistrationDir of an lbatest build with this scratch home.
+func (h *home) registration() string {
+	return install.File(filepath.Join(scratch.Layout{Home: h.home}.Data(), "NativeMessagingHosts"))
+}
 
 // realBefore returns the file with the real Chrome pids that prepare wrote.
 func (h *home) realBefore() string {
@@ -85,10 +102,10 @@ func parseExports(out string) (map[string]string, error) {
 }
 
 // ensureHome returns the home with this key, and makes it ready first if the run does
-// not have it yet. tap gives it the tap copy of the extension. noSeed adds --no-seed
-// to its setup and leaves the pairing to the first start of its row (firstRuns).
-// profiles are the profiles that its rows use.
-func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*home, error) {
+// not have it yet. s has what the setup takes from the row: the copy of the extension,
+// noSeed, which adds --no-seed to the setup and leaves the pairing to the first start
+// of the row (firstRuns), and noRegister. profiles are the profiles that its rows use.
+func (e *engine) ensureHome(key string, s homeSpec, profiles []string) (*home, error) {
 	if h, ok := e.homes[key]; ok {
 		return h, nil
 	}
@@ -111,7 +128,7 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 	if err != nil {
 		return nil, prereq("%v", err)
 	}
-	h := &home{key: key, home: vars[scratch.EnvHome], root: vars[scratch.EnvRoot], tap: tap}
+	h := &home{key: key, home: vars[scratch.EnvHome], root: vars[scratch.EnvRoot], tap: s.tap}
 	for _, name := range []string{scratch.EnvHome, scratch.EnvRoot, scratch.EnvOut} {
 		h.env = append(h.env, name+"="+vars[name])
 	}
@@ -123,7 +140,7 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 			return nil, prereq("%v", err)
 		}
 	}
-	if err := e.setupHome(h, noSeed, profiles); err != nil {
+	if err := e.setupHome(h, s, profiles); err != nil {
 		// A home that is not ready must not serve a later row.
 		_ = e.acts.stopChrome(h)
 		delete(e.homes, key)
@@ -133,19 +150,28 @@ func (e *engine) ensureHome(key string, tap, noSeed bool, profiles []string) (*h
 }
 
 // setupHome is the rest of ensureHome, on a prepared home.
-func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
+func (e *engine) setupHome(h *home, s homeSpec, profiles []string) error {
 	// 2. The copy of the extension. A tap copy needs the port, so the server of the
-	// main home runs before any tap home is set up.
+	// main home runs before any tap home is set up. The validator refuses a row with
+	// the tap and the copy ext-next.
 	h.ext = filepath.Join(e.m22, "ext")
-	if h.tap {
+	switch {
+	case h.tap:
 		h.ext = filepath.Join(e.m22, "ext-tap")
+	case s.next:
+		h.ext = filepath.Join(e.m22, "ext-next")
 	}
 	if err := copyExtension(e.repo, h.ext); err != nil {
 		return prereq("no copy of the extension in %s: %v", h.ext, err)
 	}
-	if h.tap {
+	switch {
+	case h.tap:
 		if err := installTap(e.repo, h.ext, e.port); err != nil {
 			return prereq("the tap copy: %v", err)
+		}
+	case s.next:
+		if err := installNext(h.ext); err != nil {
+			return prereq("the copy ext-next: %v", err)
 		}
 	}
 
@@ -156,7 +182,7 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 		if profile != defaultProfile {
 			args = append(args, "--profile", profile)
 		}
-		if noSeed {
+		if s.noSeed {
 			args = append(args, "--no-seed")
 		}
 		out, err := e.scratch(h, args...)
@@ -172,9 +198,13 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 		h.id = id
 	}
 
-	// 4. lba register, which writes the native messaging file of the scratch home.
-	if out, err := runTool(e.envOf(h), e.launch.lba, "register"); err != nil {
-		return prereq("lba register failed: %v: %s", err, oneLine(out))
+	// 4. lba register, which writes the native messaging file of the scratch home. A
+	// row with registered: false starts its Chrome with no such file (AM14), and
+	// writes one by its own steps.
+	if !s.noRegister {
+		if out, err := runTool(e.envOf(h), e.launch.lba, "register"); err != nil {
+			return prereq("lba register failed: %v: %s", err, oneLine(out))
+		}
 	}
 
 	// 5. The page server, one for the run.
@@ -194,15 +224,15 @@ func (e *engine) setupHome(h *home, noSeed bool, profiles []string) error {
 	}
 
 	// 7. The first run of each profile.
-	return e.firstRuns(h, noSeed, profiles)
+	return e.firstRuns(h, s.noSeed, profiles)
 }
 
 // firstRuns is the first run of each profile of a new home: the pairing and the
 // seed. A home with noSeed gets no Chrome start here. It is the home of one row,
 // with one profile, and on Chrome 158 only the first normal start of a home shows the
 // bar of the session restore, which holds the debugger bar back (spec 12.1, items 3
-// and 6). So the first start of that row pairs the home (rowRun.startChrome), as
-// CC4-noseed of test/acceptance/m2/cc4.sh does.
+// and 6). So the first start of that row pairs the home (rowRun.chromeStart), as
+// CC4-noseed of test/acceptance/m2/cc4.sh does. A bare row never pairs it.
 func (e *engine) firstRuns(h *home, noSeed bool, profiles []string) error {
 	if noSeed {
 		h.unpaired = true

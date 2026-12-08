@@ -1,0 +1,69 @@
+[
+  {"id": "M5-RUNNER-1", "step": "g1", "uc": ["UC1"], "proves": [], "tags": [],
+   "title": "A gate archive and its checksum come through the asset route, the wrong-checksum route answers zeros, a command under expect gets a terminal, and a client of the program of the archive answers with lba_version 0.5.1",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": [], "program": "$root/dl/lba", "start": false}},
+   "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/usr/bin/curl", "-fsS", "--create-dirs", "-o", "$root/dl/lba-0.5.1-darwin-arm64.tar.gz", "$base/release/v0.5.1/lba-0.5.1-darwin-arm64.tar.gz"]},
+     {"kind": "cmd", "argv": ["/usr/bin/curl", "-fsS", "--create-dirs", "-o", "$root/dl/lba-0.5.1-darwin-arm64.tar.gz.sha256", "$base/release/v0.5.1/lba-0.5.1-darwin-arm64.tar.gz.sha256"]},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "cd \"$$1\" && /usr/bin/shasum -a 256 -c lba-0.5.1-darwin-arm64.tar.gz.sha256", "sh", "$root/dl"],
+      "expect": {"out": ["lba-0.5.1-darwin-arm64.tar.gz: OK"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/tar", "-xzf", "$root/dl/lba-0.5.1-darwin-arm64.tar.gz", "-C", "$root/dl"]},
+     {"kind": "check", "what": "file", "path": "$root/dl/lba", "state": "present"},
+     {"kind": "check", "what": "file", "path": "$root/dl/NOTICE", "state": "present"},
+     {"kind": "cmd", "argv": ["/usr/bin/curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "$base/release/v0.5.1/notes.txt"],
+      "expect": {"out": ["404"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/curl", "-fsS", "$base/release-bad/v0.5.1/lba-0.5.1-darwin-arm64.tar.gz.sha256"],
+      "expect": {"out": ["0000000000000000000000000000000000000000000000000000000000000000  lba-0.5.1-darwin-arm64.tar.gz"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/expect", "-c",
+       "spawn /bin/sh -c {printf '%s ' 'Remove the audit log and the recordings? [y/N]'; IFS= read -r a; if test -t 0 && test \"$$a\" = n; then echo \"got-$$a\"; fi}; expect -exact {[y/N]}; send \"n\\r\"; expect eof; catch wait r; exit [lindex $$r 3]"],
+      "expect": {"exit": 0, "out": ["got-n"]}},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"lba_version": "0.5.1"}}}}
+   ]},
+  {"id": "M5-RUNNER-2", "step": "g2", "uc": ["UC6"], "proves": [], "tags": [],
+   "title": "With lba-next as the registered host and as the daemon, browser_status returns protocol_mismatch, and the cleanup registers the lba of --bin again",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": false, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": [], "program": "$bin/lba-next", "start": false}},
+   "files": [],
+   "steps": [
+     {"kind": "ui", "do": "chrome_quit"},
+     {"kind": "cmd", "argv": ["$bin/lba-next", "register"]},
+     {"kind": "ui", "do": "chrome_start", "link": false},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "wait", "for": "ms", "ms": 5000},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status", "expect": {"code": "protocol_mismatch"}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-c", "lba-next", "$registration"], "expect": {"out": ["1"]}}
+   ],
+   "cleanup": [
+     {"kind": "cmd", "argv": ["$bin/lba", "register"]}
+   ]},
+  {"id": "M5-RUNNER-3", "step": "g2", "uc": ["UC6"], "proves": [], "tags": [],
+   "title": "A client that is live before a new start of a Chrome with the copy ext-next gets protocol_mismatch from browser_status, in the order of CC2-ext-newer",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": false, "ext": "next"},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "ui", "do": "chrome_quit"},
+     {"kind": "ui", "do": "chrome_start", "link": false},
+     {"kind": "wait", "for": "ms", "ms": 5000},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status", "expect": {"code": "protocol_mismatch"}}
+   ]},
+  {"id": "M5-RUNNER-4", "step": "g1", "uc": ["UC4"], "proves": [], "tags": [],
+   "title": "A Chrome starts on a home with no registration file, the row writes the file with lba register, and after a new start of Chrome a client gets a browser_status with no pairing",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": false, "registered": false},
+   "clients": {"a": {"name": "gate-alpha", "flags": [], "start": false}},
+   "files": [],
+   "steps": [
+     {"kind": "check", "what": "file", "path": "$registration", "state": "absent"},
+     {"kind": "cmd", "argv": ["$bin/lba", "register"]},
+     {"kind": "check", "what": "file", "path": "$registration", "state": "present"},
+     {"kind": "ui", "do": "chrome_quit"},
+     {"kind": "ui", "do": "chrome_start"},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": false}}}}
+   ]}
+]
