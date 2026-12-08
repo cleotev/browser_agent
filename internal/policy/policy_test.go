@@ -72,16 +72,16 @@ func wantFile(t *testing.T, f File, status Status, rules, skipped int) {
 	}
 }
 
-// wantEmpty fails unless f gave no item.
+// wantEmpty fails unless f gave no item and no tool.
 func wantEmpty(t *testing.T, f File) {
 	t.Helper()
-	if !reflect.DeepEqual(f.Lists, proto.Lists{}) || f.SkippedLines != nil {
-		t.Errorf("a file with the status %s gave %+v, lines %v", f.Status, f.Lists, f.SkippedLines)
+	if !reflect.DeepEqual(f.Lists, proto.Lists{}) || f.SkippedLines != nil || f.Tools != nil {
+		t.Errorf("a file with the status %s gave %+v, lines %v, tools %v", f.Status, f.Lists, f.SkippedLines, f.Tools)
 	}
 }
 
 func TestParseExampleFile(t *testing.T) {
-	f := Parse([]byte(exampleFile), proto.SourceUser)
+	f := Parse([]byte(exampleFile), proto.SourceUser, nil)
 	wantFile(t, f, StatusOK, 8, 0)
 	if got, want := listsJSON(t, Merge(f, File{})), decoded(t, exampleLists); !reflect.DeepEqual(got, want) {
 		t.Errorf("lists = %v\nwant    %v", got, want)
@@ -103,8 +103,8 @@ func TestMergeNoFile(t *testing.T) {
 // TestMergeUserFirst: the user items come first, then the organization items,
 // and each item of each list has the source of its file.
 func TestMergeUserFirst(t *testing.T) {
-	user := Parse([]byte(exampleFile), proto.SourceUser)
-	org := Parse([]byte(exampleFile), proto.SourceOrganization)
+	user := Parse([]byte(exampleFile), proto.SourceUser, nil)
+	org := Parse([]byte(exampleFile), proto.SourceOrganization, nil)
 	got := listsJSON(t, Merge(user, org)).(map[string]any)
 	if len(got) != 6 {
 		t.Fatalf("lists = %v, want six keys", got)
@@ -202,7 +202,7 @@ func TestParseItemForms(t *testing.T) {
 		{"Blocked", "example.com", ""},
 	} {
 		t.Run(tt.section+" "+tt.item, func(t *testing.T) {
-			f := Parse([]byte("## "+tt.section+"\n- "+tt.item+"\n"), proto.SourceUser)
+			f := Parse([]byte("## "+tt.section+"\n- "+tt.item+"\n"), proto.SourceUser, nil)
 			if tt.want == "" {
 				wantFile(t, f, StatusOK, 0, 1)
 				wantEmpty(t, File{Lists: f.Lists})
@@ -237,7 +237,7 @@ func TestParseLines(t *testing.T) {
 		"-nospace.example\n" +
 		"### Ask names\n" +
 		"- after-h3.example"
-	f := Parse([]byte(text), proto.SourceOrganization)
+	f := Parse([]byte(text), proto.SourceOrganization, nil)
 	wantFile(t, f, StatusOK, 2, 2)
 	want := []proto.BlockItem{
 		{Host: "spaced.example", Source: proto.SourceOrganization},
@@ -253,7 +253,7 @@ func TestParseLines(t *testing.T) {
 
 // TestParseByteOrderMark: a byte order mark does not hide the first section.
 func TestParseByteOrderMark(t *testing.T) {
-	f := Parse([]byte("\xef\xbb\xbf## Block\n- example.com\n"), proto.SourceUser)
+	f := Parse([]byte("\xef\xbb\xbf## Block\n- example.com\n"), proto.SourceUser, nil)
 	wantFile(t, f, StatusOK, 1, 0)
 }
 
@@ -277,7 +277,7 @@ func TestParseCounts(t *testing.T) {
 ## Blocked
 - other.example
 `
-	f := Parse([]byte(text), proto.SourceUser)
+	f := Parse([]byte(text), proto.SourceUser, nil)
 	wantFile(t, f, StatusOK, 6, 4)
 	if !slices.Equal(f.SkippedLines, []int{3, 4, 14, 16}) {
 		t.Errorf("lines = %v", f.SkippedLines)
@@ -291,7 +291,7 @@ func TestParseCounts(t *testing.T) {
 }
 
 func TestSkippedTextCap(t *testing.T) {
-	f := Parse([]byte(strings.Repeat("- x\n", 25)), proto.SourceUser)
+	f := Parse([]byte(strings.Repeat("- x\n", 25)), proto.SourceUser, nil)
 	wantFile(t, f, StatusOK, 0, 25)
 	if got := f.SkippedText(); !strings.HasPrefix(got, "1, 2, 3,") || !strings.HasSuffix(got, "19, 20 and 5 more") {
 		t.Errorf("text = %q", got)
@@ -328,7 +328,7 @@ func TestParseLimits(t *testing.T) {
 		{"text that is not UTF-8", items("Ask names", 1, "a\xffb"), StatusOK, 0, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := Parse([]byte(tt.text), proto.SourceUser)
+			f := Parse([]byte(tt.text), proto.SourceUser, nil)
 			wantFile(t, f, tt.status, tt.rules, tt.skipped)
 			if tt.status != StatusOK {
 				wantEmpty(t, f)
@@ -391,7 +391,7 @@ func TestReadUser(t *testing.T) {
 				t.Skip("root reads a file with no mode bit")
 			}
 			setUIDs(t, tt.uid, 0)
-			f := ReadUser(writePolicy(t, exampleFile, tt.dirMode, tt.fileMode))
+			f := ReadUser(writePolicy(t, exampleFile, tt.dirMode, tt.fileMode), nil)
 			if tt.status != StatusOK {
 				wantFile(t, f, tt.status, 0, 0)
 				wantEmpty(t, f)
@@ -407,11 +407,11 @@ func TestReadUser(t *testing.T) {
 
 func TestReadMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.md")
-	for name, read := range map[string]func(string) File{"user": ReadUser, "organization": ReadOrganization} {
-		f := read(path)
+	for name, read := range map[string]func(string, map[string]bool) File{"user": ReadUser, "organization": ReadOrganization} {
+		f := read(path, nil)
 		wantFile(t, f, StatusNone, 0, 0)
 		wantEmpty(t, f)
-		if f = read(filepath.Join(path, "no-folder", "policy.md")); f.Status != StatusNone {
+		if f = read(filepath.Join(path, "no-folder", "policy.md"), nil); f.Status != StatusNone {
 			t.Errorf("%s: a missing folder gave %s", name, f.Status)
 		}
 	}
@@ -425,26 +425,26 @@ func TestReadUserFollowsLink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	wantFile(t, ReadUser(link), StatusOK, 8, 0)
+	wantFile(t, ReadUser(link, nil), StatusOK, 8, 0)
 	if err := os.Chmod(target, 0o664); err != nil {
 		t.Fatal(err)
 	}
-	wantFile(t, ReadUser(link), StatusUnsafe, 0, 0)
+	wantFile(t, ReadUser(link, nil), StatusUnsafe, 0, 0)
 }
 
 func TestReadNotAFile(t *testing.T) {
 	dir := filepath.Dir(writePolicy(t, "", 0o700, 0o600))
 	setUIDs(t, os.Geteuid(), os.Geteuid())
-	wantFile(t, ReadUser(dir), StatusUnsafe, 0, 0)
-	wantFile(t, ReadOrganization(dir), StatusUnsafe, 0, 0)
+	wantFile(t, ReadUser(dir, nil), StatusUnsafe, 0, 0)
+	wantFile(t, ReadOrganization(dir, nil), StatusUnsafe, 0, 0)
 }
 
 func TestReadTooLarge(t *testing.T) {
 	path := writePolicy(t, strings.Repeat("\n", MaxFileBytes+1), 0o700, 0o600)
-	f := ReadUser(path)
+	f := ReadUser(path, nil)
 	wantFile(t, f, StatusTooLarge, 0, 0)
 	wantEmpty(t, f)
-	f = ReadUser(writePolicy(t, items("Block", MaxItems+1, "a.example"), 0o700, 0o600))
+	f = ReadUser(writePolicy(t, items("Block", MaxItems+1, "a.example"), 0o700, 0o600), nil)
 	wantFile(t, f, StatusTooLarge, 0, 0)
 	wantEmpty(t, f)
 }
@@ -458,12 +458,12 @@ func TestReadOrganization(t *testing.T) {
 		t.Skip("the test user is root, so the owner check proves nothing")
 	}
 	path := writePolicy(t, exampleFile, 0o755, 0o644)
-	f := ReadOrganization(path)
+	f := ReadOrganization(path, nil)
 	wantFile(t, f, StatusUnsafe, 0, 0)
 	wantEmpty(t, f)
 
 	setUIDs(t, me, me)
-	f = ReadOrganization(path)
+	f = ReadOrganization(path, nil)
 	wantFile(t, f, StatusOK, 8, 0)
 	lists := listsJSON(t, Merge(File{}, f)).(map[string]any)
 	if len(lists) != 6 {
@@ -498,7 +498,7 @@ func TestReadOrganizationChecks(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			setUIDs(t, me, me)
-			f := ReadOrganization(writePolicy(t, exampleFile, tt.dirMode, tt.fileMode))
+			f := ReadOrganization(writePolicy(t, exampleFile, tt.dirMode, tt.fileMode), nil)
 			if f.Status != tt.status {
 				t.Errorf("status = %s, want %s", f.Status, tt.status)
 			}
@@ -512,14 +512,14 @@ func TestReadOrganizationLink(t *testing.T) {
 	me := os.Geteuid()
 	setUIDs(t, me, me)
 	target := writePolicy(t, exampleFile, 0o755, 0o644)
-	wantFile(t, ReadOrganization(target), StatusOK, 8, 0)
+	wantFile(t, ReadOrganization(target, nil), StatusOK, 8, 0)
 	dir := filepath.Dir(writePolicy(t, "", 0o755, 0o644))
 	for name, to := range map[string]string{"link.md": target, "dangling.md": filepath.Join(dir, "no-file")} {
 		link := filepath.Join(dir, name)
 		if err := os.Symlink(to, link); err != nil {
 			t.Fatal(err)
 		}
-		f := ReadOrganization(link)
+		f := ReadOrganization(link, nil)
 		wantFile(t, f, StatusUnsafe, 0, 0)
 		wantEmpty(t, f)
 	}
@@ -536,4 +536,90 @@ func TestReadRules(t *testing.T) {
 	if got, want := orgRule(), (safefile.Rule{Owner: 0, Mask: 0o022, DirOwner: true, NoLink: true}); got != want {
 		t.Errorf("organization rule = %+v, want %+v", got, want)
 	}
+}
+
+// tableNames is a set of names in the form that the daemon gives to Parse: each
+// tool that an item can ban is true, and browser_status is false.
+var tableNames = map[string]bool{"navigate": true, "tab_open": true, "eval_js": true, "network_read": true, "browser_status": false}
+
+// TestParseBlockTools is the section "## Block tools" (spec 17.6, S15). A tool item
+// that is taken is in Tools and in no count, an item that is left out is counted
+// with its line, each item counts for the limits, and the lists of a hello do not
+// change (AM10).
+func TestParseBlockTools(t *testing.T) {
+	const one = "## Block tools\n- navigate\n"
+	navigate := []string{"navigate"}
+	for _, tt := range []struct {
+		name, text string
+		tools      map[string]bool
+		status     Status
+		want       []string
+		skipped    int
+		lines      []int
+	}{
+		{"the head", one, tableNames, StatusOK, navigate, 0, nil},
+		{"the head in lower case with two spaces", "## block  tools\n- navigate\n", tableNames, StatusOK, navigate, 0, nil},
+		{"the head in upper case", "## BLOCK TOOLS\n- navigate\n", tableNames, StatusOK, navigate, 0, nil},
+		{"lower case", "## Block tools\n- Eval_JS\n", tableNames, StatusOK, []string{"eval_js"}, 0, nil},
+		{"file order", "## Block tools\n- tab_open\n- navigate\n", tableNames, StatusOK, []string{"tab_open", "navigate"}, 0, nil},
+		// The fourth item has U+212A, whose lower case is the ASCII letter k.
+		{"items that are left out", "## Block tools\n- no_such_tool\n- browser_status\n- \n- networ\u212a_read\n- navigate\n",
+			tableNames, StatusOK, navigate, 4, []int{2, 3, 4, 5}},
+		{"nil names", one, nil, StatusOK, nil, 1, []int{2}},
+		{"a second item with one name", "## Block tools\n- navigate\n- Navigate\n- navigate\n", tableNames, StatusOK, navigate, 0, nil},
+		{"2,000 items", items("Block tools", MaxItems, "navigate"), tableNames, StatusOK, navigate, 0, nil},
+		{"2,001 items", items("Block tools", MaxItems+1, "navigate"), tableNames, StatusTooLarge, nil, 0, nil},
+		{"2,001 items in two sections", items("Block", MaxItems, "a.example") + items("Block tools", 1, "navigate"),
+			tableNames, StatusTooLarge, nil, 0, nil},
+		{"an item of 101 bytes", items("Block tools", 1, strings.Repeat("a", MaxItemBytes+1)), tableNames, StatusTooLarge, nil, 0, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := Parse([]byte(tt.text), proto.SourceUser, tt.tools)
+			wantFile(t, f, tt.status, 0, tt.skipped)
+			if !slices.Equal(f.Tools, tt.want) {
+				t.Errorf("tools = %v, want %v", f.Tools, tt.want)
+			}
+			if !slices.Equal(f.SkippedLines, tt.lines) {
+				t.Errorf("lines = %v, want %v", f.SkippedLines, tt.lines)
+			}
+			if tt.status != StatusOK {
+				wantEmpty(t, f)
+			}
+		})
+	}
+
+	t.Run("only the section", func(t *testing.T) {
+		f := Parse([]byte(one), proto.SourceUser, tableNames)
+		wantFile(t, f, StatusOK, 0, 0)
+		if len(f.Tools) != 1 || !reflect.DeepEqual(f.Lists, proto.Lists{}) {
+			t.Errorf("tools = %v, lists = %+v", f.Tools, f.Lists)
+		}
+		const empty = `{"block":[],"names":[],"autocomplete":[],"paths":[],"block_categories":[],"category_sites":[]}`
+		if got := listsJSON(t, Merge(f, File{})); !reflect.DeepEqual(got, decoded(t, empty)) {
+			t.Errorf("lists = %v, want %s", got, empty)
+		}
+	})
+	t.Run("beside the six sections", func(t *testing.T) {
+		f := Parse([]byte(exampleFile+"\n"+one), proto.SourceUser, tableNames)
+		wantFile(t, f, StatusOK, 8, 0)
+		if !slices.Equal(f.Tools, navigate) {
+			t.Errorf("tools = %v", f.Tools)
+		}
+		if got, want := listsJSON(t, Merge(f, File{})), decoded(t, exampleLists); !reflect.DeepEqual(got, want) {
+			t.Errorf("lists = %v\nwant    %v", got, want)
+		}
+	})
+	t.Run("the two readers pass the names on", func(t *testing.T) {
+		me := os.Geteuid()
+		if me == 0 {
+			t.Skip("the test user is root, so the owner check proves nothing")
+		}
+		setUIDs(t, me, me)
+		path := writePolicy(t, one, 0o755, 0o644)
+		for name, f := range map[string]File{"user": ReadUser(path, tableNames), "organization": ReadOrganization(path, tableNames)} {
+			if f.Status != StatusOK || !slices.Equal(f.Tools, navigate) {
+				t.Errorf("%s: status %s, tools %v", name, f.Status, f.Tools)
+			}
+		}
+	})
 }
