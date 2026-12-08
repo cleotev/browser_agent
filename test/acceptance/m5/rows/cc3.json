@@ -1,0 +1,49 @@
+[
+  {"id": "CC3-upgrade", "step": "g2", "uc": ["UC7"], "proves": ["CC3"], "tags": [],
+   "title": "A second run of the install command with release 0.5.1 leaves a live session of release 0.5.0 at work, gives lba_version 0.5.1 and host_version 0.5.0 to a new session with no other step, gives host_version 0.5.1 after a Chrome start, and lba doctor prints no fault at each point",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {
+     "old": {"name": "cc3-old", "flags": [], "program": "$home/.local/bin/lba", "start": false},
+     "new": {"name": "cc3-new", "flags": [], "program": "$home/.local/bin/lba", "start": false}
+   },
+   "files": [
+     {"path": "$root/cc3-tmp/keep", "mode": "0600", "text": "keep\n"}
+   ],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "curl -fsSL \"$$LBA_INSTALL_BASE/install.sh\" | sh"], "as": "install_a", "timeout": "120s",
+      "env": {"HOME": "$home", "TMPDIR": "$root/cc3-tmp", "LBA_INSTALL_BASE": "$base/release/v0.5.0"},
+      "expect": {"exit": 0, "out": ["Installed: lba 0.5.0\n", "Program:   $home/.local/bin/lba\n"], "not_out": ["The install stopped."]}},
+     {"kind": "ui", "do": "host_term"},
+     {"kind": "wait", "for": "ms", "ms": 3000},
+     {"kind": "call", "client": "old", "do": "start"},
+     {"kind": "call", "client": "old", "tool": "browser_status", "args": {}, "as": "status_a",
+      "expect": {"has": {"result": {"paired": true, "lba_version": "0.5.0", "host_version": "0.5.0"}}}},
+     {"kind": "cmd", "argv": ["/usr/bin/pgrep", "-f", "$home/.local/bin/lba chrome-extension://"], "expect": {"exit": 0}},
+     {"kind": "call", "client": "old", "tool": "tab_open", "args": {"url": "$base/m22/plain-a.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/plain-a.html", "title": "LBA m22 plain A"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "cmd", "argv": ["$home/.local/bin/lba", "doctor"], "as": "doctor_a", "expect": {"exit": 0, "not_out": ["\nfault ", "fix:"]}},
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "curl -fsSL \"$$LBA_INSTALL_BASE/install.sh\" | sh"], "as": "install_b", "timeout": "120s",
+      "env": {"HOME": "$home", "TMPDIR": "$root/cc3-tmp", "LBA_INSTALL_BASE": "$base/release/v0.5.1"},
+      "expect": {"exit": 0, "out": ["Installed: lba 0.5.1\n", "Program:   $home/.local/bin/lba\n", "Before:    lba 0.5.0\n"], "not_out": ["The install stopped."]}},
+     {"kind": "cmd", "argv": ["/usr/bin/jq", "-r", ".path", "$registration"], "expect": {"exit": 0, "out": ["$home/.local/bin/lba\n"]}},
+     {"kind": "cmd", "argv": ["$home/.local/bin/lba", "version"], "expect": {"exit": 0, "out": ["lba 0.5.1\n"]}},
+     {"kind": "call", "client": "old", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read_live",
+      "expect": {"has": {"page": {"title": "LBA m22 plain A"}}}},
+     {"kind": "call", "client": "old", "tool": "browser_status", "args": {}, "as": "status_live",
+      "expect": {"has": {"result": {"paired": true, "lba_version": "0.5.0", "host_version": "0.5.0"}}}},
+     {"kind": "call", "client": "new", "do": "start"},
+     {"kind": "call", "client": "new", "tool": "browser_status", "args": {}, "as": "status_new",
+      "expect": {"has": {"result": {"paired": true, "lba_version": "0.5.1", "host_version": "0.5.0"}}}},
+     {"kind": "call", "client": "new", "tool": "tab_open", "args": {"url": "$base/m22/plain-b.html"}, "as": "open_new",
+      "expect": {"has": {"page": {"url": "$base/m22/plain-b.html", "title": "LBA m22 plain B"}, "result": {}}}},
+     {"kind": "cmd", "argv": ["$home/.local/bin/lba", "doctor"], "as": "doctor_b", "expect": {"exit": 0, "not_out": ["\nfault ", "fix:"]}},
+     {"kind": "ui", "do": "chrome_quit"},
+     {"kind": "ui", "do": "chrome_start"},
+     {"kind": "call", "client": "new", "tool": "browser_status", "args": {}, "as": "status_after", "again": {"every": "3s", "timeout": "8s"},
+      "expect": {"has": {"result": {"paired": true, "lba_version": "0.5.1", "host_version": "0.5.1"}}}},
+     {"kind": "cmd", "argv": ["$home/.local/bin/lba", "doctor"], "as": "doctor_after", "expect": {"exit": 0, "not_out": ["\nfault ", "fix:"]}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "read_page", "client": "cc3-old", "code": "ok"}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "tab_open", "client": "cc3-new", "code": "ok"}}
+   ]}
+]
