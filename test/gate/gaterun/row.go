@@ -858,7 +858,7 @@ func (rr *rowRun) saveStep(s *SaveStep) error {
 // cleanup-<nn>.out. A program with the base name of an lba passes gateProgram first,
 // and a refused program does not run.
 func (rr *rowRun) cmdStep(n int, c *CmdStep) error {
-	if slices.Contains(lbaNames, filepath.Base(c.Argv[0])) {
+	if isLba(filepath.Base(c.Argv[0])) {
 		if _, err := rr.gateProgram(c.Argv[0]); err != nil {
 			return err
 		}

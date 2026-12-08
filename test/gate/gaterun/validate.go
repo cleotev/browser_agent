@@ -607,7 +607,9 @@ func below(value string, refs ...string) bool {
 	})
 }
 
-// The names that the three rules of cmdEnv read.
+// The names that the three rules of cmdEnv read. The rules compare installScript,
+// envProgram, and the base name of argv[0] with no case, because the file system of
+// macOS has none.
 const (
 	envHome        = "HOME"
 	envInstallBase = "LBA_INSTALL_BASE"
@@ -619,14 +621,17 @@ const (
 // for a cmd step that starts one.
 var lbaNames = []string{"lba", "lba-next"}
 
+// isLba reports whether the base name of a program is that of an lba, with no case.
+func isLba(base string) bool { return slices.Contains(lbaNames, strings.ToLower(base)) }
+
 // cmdEnv holds the rules of AM2 for one cmd step (#481), so that no command of a row
 // reaches the real account of the author. They read the text of the row, before the
 // references get values.
 //
-//  1. A scratch variable in env has a value below $root, and no entry changes the
-//     output folder of the run.
+//  1. A scratch variable in env, or in an item NAME=value of /usr/bin/env, has a value
+//     below $root, and none changes the output folder of the run.
 //  2. A step that runs the install script gives it a HOME that is $home, or that lies
-//     below $home or $root.
+//     below $home or $root, and it gives /usr/bin/env no option.
 //  3. A program with the base name lba or lba-next starts with $bin/, $root/, or
 //     $home/. The run checks its tag (rowRun.gateProgram).
 //
@@ -635,23 +640,35 @@ var lbaNames = []string{"lba", "lba-next"}
 func cmdEnv(c *CmdStep) error {
 	// A fixed order gives the same message in each run.
 	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
-		value := c.Env[name]
-		switch {
-		case name == "" || strings.Contains(name, "="):
+		if name == "" || strings.Contains(name, "=") {
 			return fmt.Errorf("env has the name %q, which is empty or has a =", name)
-		case name == scratch.EnvOut:
-			return fmt.Errorf("env.%s: a row can not change the output folder of the run", name)
-		case (name == scratch.EnvRoot || name == scratch.EnvHome) && !below(value, "$root"):
-			return fmt.Errorf("env.%s must be below $root", name)
+		}
+		if err := scratchVar(name, c.Env[name]); err != nil {
+			return err
+		}
+	}
+	// An item NAME=value of /usr/bin/env takes the place of the entry of env with that
+	// name, so rule 1 holds for it too.
+	items, option := envItems(c)
+	for _, item := range items {
+		name, value, _ := strings.Cut(item, "=")
+		if err := scratchVar(name, value); err != nil {
+			return err
 		}
 	}
 
 	_, install := c.Env[envInstallBase]
 	for _, item := range c.Argv {
-		install = install || strings.Contains(item, installScript) || strings.Contains(item, envInstallBase)
+		install = install || strings.Contains(strings.ToLower(item), installScript) || strings.Contains(item, envInstallBase)
 	}
 	if install {
-		homes := envHomes(c)
+		// An option of env, such as -i or -u, takes the HOME of env and the scratch
+		// variables out of the environment of the script. The lba that the script
+		// installs and runs would then write to the real account.
+		if option {
+			return errors.New("install.sh takes no option of /usr/bin/env")
+		}
+		homes := envHomes(c, items)
 		if len(homes) == 0 {
 			return errors.New("install.sh needs a HOME below $root or $home")
 		}
@@ -662,27 +679,51 @@ func cmdEnv(c *CmdStep) error {
 		}
 	}
 
-	if slices.Contains(lbaNames, path.Base(c.Argv[0])) && !below(c.Argv[0], "$bin", "$root", "$home") {
+	if isLba(path.Base(c.Argv[0])) && !below(c.Argv[0], "$bin", "$root", "$home") {
 		return fmt.Errorf("the program %s must start with $bin/, $root/, or $home/", c.Argv[0])
 	}
 	return nil
 }
 
+// scratchVar is rule 1 of cmdEnv for one variable that a cmd step gives its command.
+func scratchVar(name, value string) error {
+	switch {
+	case name == scratch.EnvOut:
+		return fmt.Errorf("env.%s: a row can not change the output folder of the run", name)
+	case (name == scratch.EnvRoot || name == scratch.EnvHome) && !below(value, "$root"):
+		return fmt.Errorf("env.%s must be below $root", name)
+	}
+	return nil
+}
+
+// envItems returns the items NAME=value that /usr/bin/env gets before its command, and
+// whether an option of env stands among them. The read ends at the first item that is
+// no option and no NAME=value. With another argv[0] it returns nothing.
+func envItems(c *CmdStep) (items []string, option bool) {
+	if !strings.EqualFold(c.Argv[0], envProgram) {
+		return nil, false
+	}
+	for _, item := range c.Argv[1:] {
+		switch {
+		case strings.HasPrefix(item, "-"):
+			option = true
+		case strings.Contains(item, "="):
+			items = append(items, item)
+		default:
+			return items, option
+		}
+	}
+	return items, option
+}
+
 // envHomes returns each HOME value that a cmd step gives its command: the entry of
-// env, and, when argv[0] is /usr/bin/env, each item HOME=<value> among the items after
-// it, up to the first item that is no option and no NAME=value.
-func envHomes(c *CmdStep) []string {
+// env, and each item HOME=<value> of /usr/bin/env (envItems).
+func envHomes(c *CmdStep, items []string) []string {
 	var homes []string
 	if value, ok := c.Env[envHome]; ok {
 		homes = append(homes, value)
 	}
-	if c.Argv[0] != envProgram {
-		return homes
-	}
-	for _, item := range c.Argv[1:] {
-		if !strings.Contains(item, "=") && !strings.HasPrefix(item, "-") {
-			break
-		}
+	for _, item := range items {
 		if value, ok := strings.CutPrefix(item, envHome+"="); ok {
 			homes = append(homes, value)
 		}
