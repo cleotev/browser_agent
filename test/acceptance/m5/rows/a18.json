@@ -1,0 +1,26 @@
+[
+  {"id": "A18-no-access", "step": "g1", "uc": ["UC4"], "proves": [], "tags": [],
+   "title": "With a refused read of Local State, the pick shows B9 with its reason, its step, and the link to the fault guide",
+   "chrome": {"profile": "Default", "panel": "open", "tap": false, "own_home": true, "profile_seed": false, "link": false},
+   "sandbox": "no-local-state",
+   "clients": {"a": {"name": "gate-alpha", "flags": [], "start": false}},
+   "files": [],
+   "steps": [
+     {"kind": "cmd", "argv": ["/bin/sh", "-c", "i=0; while [ ! -f \"$$1\" ]; do i=$$((i+1)); [ $$i -gt 60 ] && exit 1; sleep 0.5; done", "sh", "$home/Library/Application Support/Google/Chrome/Local State"], "expect": {"exit": 0}},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "first", "again": {"every": "10s", "timeout": "25s"},
+      "expect": {"has": {"result": {"paired": false}}}},
+     {"kind": "check", "what": "ax", "in": "panel", "lacks": "Start an MCP client, then pick again."},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Pick a profile", "timeout": "20s"},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Pick a profile"},
+     {"kind": "wait", "for": "text", "in": "panel", "contains": "macOS does not let LBA read the profile list of Chrome.", "timeout": "10s"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Give Full Disk Access to the app that starts your MCP client, for example Terminal:"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "System Settings > Privacy & Security > Full Disk Access"},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Then quit that app, open it again, start the MCP client again, and pick again."},
+     {"kind": "check", "what": "ax", "in": "panel", "contains": "Open the fault guide"},
+     {"kind": "check", "what": "ax", "in": "panel", "lacks": "LBA could not read the profile list."},
+     {"kind": "check", "what": "image", "name": "b9", "question": "Does the side panel show the block Pick the profile of this browser with the reason macOS does not let LBA read the profile list of Chrome., the step Give Full Disk Access to the app that starts your MCP client, for example Terminal:, the settings path System Settings > Privacy & Security > Full Disk Access, the line Then quit that app, open it again, start the MCP client again, and pick again., the button Cancel, and the link Open the fault guide, each in view and with no cut text?"},
+     {"kind": "ui", "do": "click", "in": "panel", "name": "Cancel"},
+     {"kind": "wait", "for": "control", "in": "panel", "name": "Pick a profile", "timeout": "10s"}
+   ]}
+]
