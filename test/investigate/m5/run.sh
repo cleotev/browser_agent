@@ -1515,7 +1515,7 @@ inv5_fakeext() {
 }
 
 inv5_k9() {
-  local browser record script sock hello line tab='"$tab.tab_id"' b1 b2 b3 keys reqs held open end shown=no loaded frames n rc err held_a
+  local browser record script sock hello line tab b1 b2 b3 keys reqs held open end shown=no loaded frames n rc err held_a
   inv5_fakeext
   inv5_home k9
   inv5_setup "$LBA_GATE_OUT/ext"
@@ -1558,6 +1558,11 @@ inv5_k9() {
   # names the fixture, whose site is example.com.
   /usr/bin/jq -n --arg id "$browser" '{browser_id: $id, tools: {secret_site: [{fixture: "secret_site"}]}}' > "$script"
   rm -f -- "$record"
+  # The tab id of the fixture of tab_open, which the fake extension gives. The act names it
+  # itself, so it runs also when tab_open gets no tab: with the refusal of #494 each call
+  # gets no_browser.
+  tab=$(/usr/bin/jq -r '.tab_id' "$M1_ROOT/schema/fixtures/valid/results/tab_open.json")
+  [ -n "$tab" ] || m1_fail "no tab_id in the fixture of tab_open"
   cc2_probe k9-a "$(inv5_wait k9.a),$CC2_STATUS,$CC1_OPEN,{\"call\":\"act\",\"args\":{\"tab_id\":$tab,\"action\":\"type_secret\",\"ref\":\"e5\",\"field\":\"Password\"},\"timeout\":\"30s\"}" --profile Default
   "$INV5_FAKEEXT" --script "$script" --record "$record" --results "$M1_ROOT/schema/fixtures/valid/results" \
     -- "$M1_BIN/lba" "$INV5_OTHER_ORIGIN" \
