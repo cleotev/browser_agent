@@ -412,8 +412,9 @@ GATE_NEXT_VERSION ?= 0.6.0
 gate-archive:
 	test/gate/archive.sh "$(GATE_BIN)" "$(VERSION_VAR)" "$(GATE_NEXT_VERSION)" $(GATE_VERSIONS)
 
-# The M5 investigation (#482): the rows K1 to K14 of test/investigate/m5. Until #482 the
-# script is a stub with no row. It reads GATE_DRY_RUN as investigate does.
+# The M5 investigation (#482): the rows K1 to K14 of test/investigate/m5, on scratch
+# Chromes. It starts Chrome, so it is not part of test. It reads GATE_DRY_RUN as
+# investigate does.
 investigate-m5: gate-awake gate-preflight gate-run-tools gate-archive
 	M1_BIN="$(GATE_BIN)" test/investigate/m5/run.sh $(if $(filter 1,$(GATE_DRY_RUN)),--dry-run)
 
