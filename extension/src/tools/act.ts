@@ -3,9 +3,8 @@
 // state, and the site permission of the top site. Here come the ref, the rule for a frame
 // session with no URL yet (unknownFrame) and the site permission of its frame (spec 17.4, Site
 // permission, item 5), focus emulation around the steps and the quiet wait, the protected check of a press after the aim (spec 17.4, Protected
-// actions; #255) and of Enter, Space, a newline, and a key with a point (#256) or a type with a
-// point (#620), the copy check and
-// the paste prompt of the clipboard chords of key (#419), and the result.
+// actions; #255) and of Enter, Space, a newline, and a key or a type with a point (#256, #620),
+// the copy check and the paste prompt of the clipboard chords of key (#419), and the result.
 // This build has the mouse actions, type and key (#133), scroll, select, and drag (#134),
 // dialog, and type_secret (#259). A dialog ends every action at once (spec 17.3, Dialogs).
 // form_fill (#403, formFill.ts) runs the checks and the fills of type, select, and type_secret
