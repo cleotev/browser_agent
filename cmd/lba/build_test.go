@@ -1352,14 +1352,6 @@ func TestVersionFiles(t *testing.T) {
 			t.Errorf("%s has the version %q, VERSION has %q: run make build", place, got, want)
 		}
 	}
-	entry := false
-	for line := range strings.Lines(readRepoFile(t, "CHANGELOG.md")) {
-		rest, ok := strings.CutPrefix(line, "## "+want)
-		entry = entry || ok && (rest == "\n" || strings.HasPrefix(rest, " "))
-	}
-	if !entry {
-		t.Errorf("CHANGELOG.md has no line that starts with ## %s", want)
-	}
 
 	// The two fixed addresses of the program (plan AM38).
 	if want := "https://github.com/cleotev/browser_agent/blob/main/docs/user/"; version.DocsBase != want {
@@ -1368,6 +1360,19 @@ func TestVersionFiles(t *testing.T) {
 	if want := "https://github.com/cleotev/browser_agent#quick-start"; version.QuickStart != want {
 		t.Errorf("version.QuickStart = %q, want %q", version.QuickStart, want)
 	}
+}
+
+// Each version has its entry in the changelog (docs/RELEASE.md, "Before a release"). No
+// build step writes it, so it is not a part of TestVersionFiles, which make build alone
+// must make pass.
+func TestChangelogHasTheVersion(t *testing.T) {
+	want := repoVersion(t)
+	for line := range strings.Lines(readRepoFile(t, "CHANGELOG.md")) {
+		if rest, ok := strings.CutPrefix(line, "## "+want); ok && (rest == "\n" || strings.HasPrefix(rest, " ")) {
+			return
+		}
+	}
+	t.Errorf("CHANGELOG.md has no line that starts with ## %s", want)
 }
 
 // makefileVar returns the value of a := variable of the Makefile.
