@@ -222,22 +222,22 @@ func serveDownload(w http.ResponseWriter, r *http.Request) {
 
 // serveAsset answers one asset path. rest is the path after the prefix. A path that is
 // not <tag>/<file> in the two forms gets 404 before any file access, so a .. part never
-// reaches the folder. With bad, a checksum file is 64 zeros and the name of the archive,
-// with no read of the folder, so a script gets the true archive and a checksum that
-// differs.
+// reaches the folder. A server with no assets folder answers 404 for each path. With
+// bad, a checksum file is 64 zeros and the name of the archive, with no read of the
+// folder, so a script gets the true archive and a checksum that differs.
 func serveAsset(w http.ResponseWriter, r *http.Request, assets, rest string, bad bool) {
 	tag, file, ok := strings.Cut(rest, "/")
 	if !ok || !assetTagRE.MatchString(tag) || !assetFileRE.MatchString(file) {
 		http.NotFound(w, r)
 		return
 	}
+	if assets == "" {
+		http.NotFound(w, r)
+		return
+	}
 	if bad && strings.HasSuffix(file, checksumSuffix) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", 64), strings.TrimSuffix(file, checksumSuffix))
-		return
-	}
-	if assets == "" {
-		http.NotFound(w, r)
 		return
 	}
 	path := filepath.Join(assets, tag, file)
