@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/cleotev/browser_agent/internal/install"
 )
 
 // These tests compute paths as strings only. No test opens, makes, or lists a
@@ -471,5 +473,35 @@ func TestSeamStringsStayInTaggedFile(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("%s was not checked", tagged)
+	}
+}
+
+// TestPrivacyNamesEachFile reads the privacy statement (#507). Each path of this package is a
+// file or a folder that LBA writes or reads, so a new path fails this test until
+// docs/user/PRIVACY.md names it. Home is the home of the user and ChromePath is the Chrome
+// program: neither is a file of LBA. A socket name holds the pid of its daemon.
+func TestPrivacyNamesEachFile(t *testing.T) {
+	clearEnv(t)
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "PRIVACY.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"the registration file":  filepath.Base(install.File(".")),
+		"the full OrgPolicyPath": OrgPolicyPath(),
+	}
+	for name, path := range allPaths(t) {
+		switch name {
+		case "Home", "ChromePath":
+		case "SocketPath":
+			want[name] = "<pid>" + socketSuffix
+		default:
+			want[name] = filepath.Base(path)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if !strings.Contains(string(data), want[name]) {
+			t.Errorf("docs/user/PRIVACY.md does not name %s (%q)", name, want[name])
+		}
 	}
 }
