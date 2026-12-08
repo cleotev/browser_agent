@@ -10,9 +10,9 @@
 // Each file is an 8-bit RGBA PNG with only the chunks IHDR, IDAT, and IEND: no time and
 // no text. The pixel data goes into stored (not compressed) deflate blocks, written here
 // with no zlib, because the compressed bytes of node:zlib can change with the version of
-// zlib in Node. The drawing uses only +, -, *, and / of numbers, which give the same
-// result on each computer. So each run gives the same bytes. The release zip compresses
-// the files.
+// zlib in Node. The drawing uses only +, -, *, /, Math.abs, and Math.round, which give
+// exact results, the same on each computer. So each run gives the same bytes. The release
+// zip compresses the files.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -87,7 +87,7 @@ function crc32(bytes) {
 // A zlib stream of stored deflate blocks (RFC 1950 and RFC 1951, block type 0).
 function stored(data) {
   const parts = [Buffer.from([0x78, 0x01])];
-  for (let at = 0; at < data.length || at === 0; at += 65535) {
+  for (let at = 0; at < data.length; at += 65535) {
     const block = data.subarray(at, at + 65535);
     const head = Buffer.alloc(5);
     head[0] = at + 65535 >= data.length ? 1 : 0;

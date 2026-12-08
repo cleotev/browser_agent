@@ -136,10 +136,10 @@ test("gen_icons.mjs gives the committed icon files, two times", () => {
       const done = spawnSync(process.execPath, [GEN_ICONS, out], { encoding: "utf8" });
       if (done.error) throw done.error;
       assert.equal(done.status, 0, done.stderr);
-      assert.deepEqual(readdirSync(out).sort(), ["icon128.png", "icon16.png", "icon48.png"]);
-      for (const path of Object.values(ICONS)) {
-        const name = path.slice("icons/".length);
-        assert.ok(readFileSync(join(out, name)).equals(readFileSync(join(EXT_DIR, path))), `run ${run}: ${name}`);
+      const names = Object.values(ICONS).map((path) => path.slice("icons/".length));
+      assert.deepEqual(readdirSync(out).sort(), names.sort());
+      for (const name of names) {
+        assert.ok(readFileSync(join(out, name)).equals(readFileSync(join(EXT_DIR, "icons", name))), `run ${run}: ${name}`);
       }
     }
   });

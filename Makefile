@@ -128,9 +128,9 @@ RELEASE_BUILD = GOOS=darwin GOARCH=arm64 GOTOOLCHAIN=$(GO_TOOLCHAIN) go build -t
 # go version -m shows the release flags, the toolchain, and no -tags line, and the
 # program does not hold the name LBA_TEST_ROOT, which only a build with the tag lbatest
 # holds; lba version prints VERSION and the commit. Then release-archive makes the
-# archive and its checksum, and copies install.sh, whose line LBA_VERSION= the check of
-# the stamped files read. The line with $(MAKE) stands alone: make -n runs each line
-# that names $(MAKE).
+# archive, checks its notices, makes its checksum, and copies install.sh, whose line
+# LBA_VERSION= the check of the stamped files read. The line with $(MAKE) stands alone:
+# make -n runs each line that names $(MAKE).
 release:
 	@$(NEED_VERSION)
 	@fail() { echo "make release: $$1"; rm -f $(RELEASE_FILES); exit 1; }; \
@@ -195,9 +195,10 @@ release-archive:
 # target in the public tree, so beside make build it reads only extension/, LICENSE,
 # NOTICE, and VERSION.
 EXT_ZIP = lba-extension-$(VERSION).zip
-# The files and folders of extension/ beside dist/ that Chrome loads.
-# TestExtensionFilesTracked fails on a tracked file of extension/ that is in neither this
-# list nor the build files.
+# The files and folders of extension/ beside dist/ that Chrome loads. TestMakePackage
+# fails when the zip of this list differs from packageFiles of cmd/lba/build_test.go, and
+# TestExtensionFilesTracked fails when packageFiles differs from the tracked files of
+# extension/ but the sources, the tests, the scripts, and the build files.
 PACKAGE_FILES := manifest.json panel.html prompt.html offscreen.html lba.css icon128.png icons
 
 package:
