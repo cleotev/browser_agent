@@ -19,7 +19,7 @@ usage: lba <mode>
   host        run the native host (Chrome starts it)
 ```
 
-`lba mcp` and `lba uninstall` read their own flags, and each prints its own line for a wrong flag.
+`lba mcp` and `lba uninstall` read their own flags, and each prints its own text for a wrong flag.
 
 ### `lba mcp`
 
@@ -70,7 +70,7 @@ fault <check>: <text>
 ```
 
 - `ok`: the check passed.
-- `note`: a fact that needs no step of you, such as a folder that the first client session makes.
+- `note`: a fact that is no fault, such as a folder that the first client session makes.
 - `fault`: a fault. The next line starts with two spaces and `fix:`, and it says what you do.
 
 After a run with a fault, the last line is `The fault guide has more steps: https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md`. A run with no fault does not print it.
@@ -82,7 +82,7 @@ The checks, in the order of the output. Each check prints at least one line, als
 | `program` | The release version, the protocol version, and the path of this program. | Never. |
 | `platform` | macOS 26 or later, on a Mac with Apple silicon. | Another system, or an older macOS. |
 | `chrome` | Google Chrome in the Applications folder, version 125 or later. | No Chrome there, or an older Chrome. |
-| `registration` | The native messaging file: it exists, names a program that exists, names this program, and allows only the LBA extension. | Each of these that fails. |
+| `registration` | The native messaging file: it exists, is a registration file, names a program that exists, names this program, and allows only the LBA extension. | Each of these that fails. |
 | `profiles` | The read of the profile list of Chrome, in the file `Local State`. | macOS refuses the read. |
 | `extension` | One line for each Chrome profile: the version of the LBA extension, or "not installed". A note when the extension and the program have two release versions. | No profile has the extension, or the folder of a loaded extension is gone. |
 | `state folder` | The state folder: a real folder of your user with the mode 0700. | Another mode or owner, or no real folder. |
@@ -93,7 +93,7 @@ The checks, in the order of the output. Each check prints at least one line, als
 | `user policy` | Your policy file: `no file`, or its path and its count of rules, with a note of the left-out lines. | The file or its folder lets other users write it, or the file is over a limit. |
 | `organization policy` | The policy file of an organization, as your file. | As your file, with the checks of an organization file. |
 
-A check whose path LBA cannot find, because your user account has no home folder, is a fault too.
+A check whose path LBA cannot find, because your user account has no home folder, is a fault too. The checks `secrets file` and `user policy` are the two exceptions: with no config folder, each prints a note that points to the check `config folder`.
 
 - Exit codes: 0 when no line starts with `fault`, also with notes. 1 with one fault or more. 2 for a word after `doctor`, with the usage text above.
 
@@ -123,7 +123,7 @@ Then it removes, in this order:
 4. `pairing.json` and `pairing.lock`, the record of your profile picks.
 5. The state folder, only when it is empty.
 
-It also removes the temporary files that a stopped `lba register` or a stopped `lba uninstall` can leave.
+It also removes the temporary files that a stopped `lba register`, a stopped `lba uninstall`, or a stopped write of `pairing.json` can leave.
 
 It prints one line to stdout for each thing:
 
@@ -578,7 +578,7 @@ The variable must be in the environment that the MCP client gives to `lba mcp`.
 | `~/Library/Application Support/lba/audit.jsonl.1` | The one old audit log. When `lba mcp` starts and the audit log is over 50 MiB, the log gets this name. |
 | `~/Library/Application Support/lba/pairing.json` | The record of each Chrome profile that you bound to a browser, with its label. |
 | `~/Library/Application Support/lba/pairing.lock` | The lock file of `pairing.json`. |
-| `~/Library/Application Support/lba/recordings/` | The GIF files of `record_gif`. Each file is `<UTC time>-tab<id>.gif`, with the mode 0600. LBA removes none of them. |
+| `~/Library/Application Support/lba/recordings/` | The GIF files of `record_gif`. Each file is `<UTC time>-tab<id>.gif`, with the mode 0600. Only `lba uninstall` removes them, by its flag or by your answer. |
 | `~/Library/Application Support/lba/sock/<pid>.sock` | The socket of one running `lba mcp`, with the mode 0600. |
 | `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/lba.host.json` | The native messaging file. `lba register` writes it, and `lba unregister` and `lba uninstall` remove it. |
 
@@ -694,13 +694,13 @@ What you do: start Google Chrome in a profile that has the LBA extension. If Chr
 
 `browser_launch` could not start Chrome or could not finish its work. It has four texts.
 
-When no profile is named and macOS refuses the read of the profile list of Chrome, for example because the app that starts the MCP client has no Full Disk Access:
+When no profile is named, no profile is recorded, and macOS refuses the read of the profile list of Chrome, for example because the app that starts the MCP client has no Full Disk Access:
 
 - Message: `` macOS refused the read of the Chrome profile data ``
 - Fix: `` Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again. ``
 - Source: `builtin`
 
-When no profile is named and LBA cannot read the profile list of Chrome for another reason, or cannot tell from it which profile you used last:
+When no profile is named, no profile is recorded, and LBA cannot read the profile list of Chrome for another reason, or cannot tell from it which profile you used last:
 
 - Message: `` the Chrome profile data cannot be read ``
 - Fix: `` Set `profile` by hand. ``
@@ -718,7 +718,7 @@ When you confirmed the profile and LBA could not save the record:
 - Fix: `` Call the tool again. If it fails again, ask the user for help. ``
 - Source: `builtin`
 
-What you do: for the first text, open System Settings, then Privacy & Security, then Full Disk Access, and turn it on for the app that starts your MCP client, such as Terminal. Quit that app, open it again, and start the MCP client again. `lba doctor` shows the same fault in its check `profiles`. For the second text, name the profile folder yourself, with the config key `profile` or the flag `--profile`, or tell the agent the folder for the field `profile` of `browser_launch`. For the third text, check that Google Chrome is in the folder `/Applications`.
+What you do: for the first text, open System Settings, then Privacy & Security, then Full Disk Access, and turn it on for the app that starts your MCP client, such as Terminal. Quit that app, open it again, and start the MCP client again. `lba doctor` shows the same fault in its check `profiles` when the app that runs it has no Full Disk Access either. For the second text, name the profile folder yourself, with the config key `profile` or the flag `--profile`, or tell the agent the folder for the field `profile` of `browser_launch`. For the third text, check that Google Chrome is in the folder `/Applications`.
 
 ### `extension_missing`
 
@@ -1425,7 +1425,7 @@ When the LBA program is older than the native host:
 - Fix: `` Ask the user to start the MCP client again. ``
 - Source: `builtin`
 
-What you do: the program `lba` and the LBA extension must come from the same release. `lba version` prints the release version and the protocol version of the program. For the first fix, put the extension folder of the new release in place of the old one, and press the reload control of LBA on the page `chrome://extensions`. The reload ends a Stop and each answer "for this session". For the second fix, install the program `lba` of the release of the extension, then start the MCP client again. For the third fix, quit Chrome and start it again, so that Chrome starts the native host of the new program. For the fourth fix, start the MCP client again. In the first two cases, the side panel shows the block "LBA program" with the two release versions ([GUIDE.md](GUIDE.md), "What you see while the agent works").
+What you do: the program `lba` and the LBA extension must come from the same release. `lba version` prints the release version and the protocol version of the program. For the first fix, put the extension folder of the new release in place of the old one, and press the reload control of LBA on the page `chrome://extensions`. The reload ends a Stop and each answer "for this session". For the second fix, install the program `lba` of the release of the extension, then start the MCP client again. While Chrome still runs the native host of the old program, the next call gives the third fix. For the third fix, quit Chrome and start it again, so that Chrome starts the native host of the new program. For the fourth fix, start the MCP client again. In the first two cases, the side panel shows the block "LBA program" with the two release versions ([GUIDE.md](GUIDE.md), "What you see while the agent works").
 
 ### `extension_asleep`
 

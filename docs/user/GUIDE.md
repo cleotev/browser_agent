@@ -41,7 +41,7 @@ You can close the side panel. A prompt then opens in a small extension window, a
 | "The LBA program is older than this extension." | Run the LBA install command again. Then start your MCP client again. |
 | "This extension is older than the LBA program." | Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the page `chrome://extensions`. The reload ends a Stop and each answer "for this session". |
 
-In the first three states, the block also shows the text of Chrome after "Chrome says:", and the line "LBA tries again every 30 seconds." Click "Try again" to try at once: while the try runs, the button reads "Trying…". The block goes away when a client connects. In the last two states, the rows "Extension" and "Program" show the release version of each, and each call of that client returns `protocol_mismatch`. A try cannot end such a state, so it has no button "Try again". Each state has the link "Open the fault guide", which opens the part of [FAULTS.md](FAULTS.md) for that state in a new tab.
+In the first three states, the block also shows the text of Chrome after "Chrome says:", and the line "LBA tries again every 30 seconds." Click "Try again" to try at once: while the try runs, the button reads "Trying…" and is off, and the line of the 30 seconds is gone. The block goes away when a client connects. In the last two states, the rows "Extension" and "Program" show the release version of each, and each call of that client returns `protocol_mismatch`. A try cannot end such a state, so it has no button "Try again". Each state has the link "Open the fault guide", which opens the part of [FAULTS.md](FAULTS.md) for that state in a new tab.
 
 **The debugger bar.** While the agent works, Chrome shows its debugger bar below the toolbar. The bar says that Local Browser Agent started debugging this browser, and it has a button Cancel. LBA does not hide this bar.
 
@@ -359,7 +359,7 @@ The client reads the list of the profiles from the files of Chrome. When you cli
 3. "System Settings > Privacy & Security > Full Disk Access"
 4. "Then quit that app, open it again, start the MCP client again, and pick again."
 
-It has the button "Cancel" and the link "Open the fault guide". In that case, a `browser_launch` with no profile returns `launch_failed` with the message "macOS refused the read of the Chrome profile data", and `lba doctor` shows a fault in its check `profiles`.
+It has the button "Cancel" and the link "Open the fault guide". In that case, while no profile is recorded, a `browser_launch` with no profile returns `launch_failed` with the message "macOS refused the read of the Chrome profile data". `lba doctor` shows a fault in its check `profiles` when the app that runs it has no Full Disk Access either.
 
 ## More
 
