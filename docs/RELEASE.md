@@ -20,7 +20,7 @@ The words of this file:
 ## Before a release
 
 1. Set the version. Write the new version, `MAJOR.MINOR.PATCH`, as the one line of the file `VERSION`. The program and the extension have this one version.
-2. Run `make build`. Its stamp step, `extension/scripts/set_version.mjs`, writes the version into `extension/manifest.json`, `extension/package.json`, `extension/package-lock.json`, and the default of `version.Release` in `internal/version/version.go`. Do not edit these lines by hand. `TestVersionFiles` and the manifest test of the extension fail when one of them differs from `VERSION`.
+2. Run `make build`. Its stamp step, `extension/scripts/set_version.mjs`, writes the version into `extension/manifest.json`, `extension/package.json`, `extension/package-lock.json`, the default of `version.Release` in `internal/version/version.go`, and the line `LBA_VERSION=` of `install.sh`. Do not edit these lines by hand. `TestVersionFiles`, `TestInstallScript`, and the manifest test of the extension fail when one of them differs from `VERSION`.
 3. Write the entry of the version in `CHANGELOG.md`: the heading `## <VERSION> - <date of the release>`, and one list of what the release holds. A release that fixes a security problem has the line `Security release.` as the first line of its entry.
 4. Commit.
 5. The gate steps G1, G2, IMG, G3, and SIZE pass on that commit.
@@ -96,15 +96,16 @@ The release is built in a clone of the public tree, so `lba version` of the rele
 6. The two builds have the same bytes.
 7. The program has no test hook: `go version -m` shows `-trimpath=true`, `CGO_ENABLED=0`, `GOOS=darwin`, `GOARCH=arm64`, and the toolchain, and it shows no `-tags` line. The program does not hold the name `LBA_TEST_ROOT`, which only a build with the tag `lbatest` holds.
 8. `lba version` of the built program prints `lba <VERSION>` and `commit <the commit of HEAD>`. `lba version` writes no file. No other mode of a release build runs on the computer of the author: `install.sh`, `lba register`, and `lba uninstall` of a release build would change the real account, so they run only in a guest.
-9. `make release-archive` makes the archive and its checksum file, and the target prints the checksum line.
+9. `make release-archive` makes the archive and its checksum file, copies `install.sh` beside them, and the target prints the checksum line.
 
-**The release folder.** The folder is `release/` in the repository root. Git ignores each file of it but the tracked text files (`release/*.txt`). After `make release` it holds three built files:
+**The release folder.** The folder is `release/` in the repository root. Git ignores each file of it but the tracked text files (`release/*.txt`). After `make release` it holds four built files:
 
 - `lba`, the checked program;
 - `lba-<VERSION>-darwin-arm64.tar.gz`, the archive. It has three members at its top level, with no folder, in this order: `lba` with the mode 0755, and `LICENSE` and `NOTICE` with the mode 0644. Each has the time 1980-01-01 00:00 UTC, the owner 0 (`root`), and the group 0 (`wheel`), and the gzip header has no time. So two runs give the same bytes;
-- `lba-<VERSION>-darwin-arm64.tar.gz.sha256`, the checksum file. It has one line: the 64 hex digits, two spaces, and the archive name with no folder. `shasum -a 256 -c` reads it in the folder.
+- `lba-<VERSION>-darwin-arm64.tar.gz.sha256`, the checksum file. It has one line: the 64 hex digits, two spaces, and the archive name with no folder. `shasum -a 256 -c` reads it in the folder;
+- `install.sh`, the copy of the install script of the repository root. Its line `LBA_VERSION=` holds `VERSION`, because step 3 checked it.
 
-`make package` adds the extension zip `lba-extension-<VERSION>.zip`, and the release folder also gets `install.sh`.
+`make package` adds the extension zip `lba-extension-<VERSION>.zip`.
 
 ## PUB
 

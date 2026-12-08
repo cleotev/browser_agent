@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/doctor"
+	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/version"
 )
 
@@ -430,6 +432,68 @@ func TestMakefileHasNoOsusergo(t *testing.T) {
 	}
 	if !strings.Contains(makefile, "CGO_ENABLED := 0") {
 		t.Error("Makefile does not set CGO_ENABLED := 0")
+	}
+}
+
+// scriptValues returns the value of each line of a shell script that starts with
+// name=, in the order of the lines.
+func scriptValues(text, name string) []string {
+	var values []string
+	for line := range strings.Lines(text) {
+		if v, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), name+"="); ok {
+			values = append(values, v)
+		}
+	}
+	return values
+}
+
+// install.sh holds copies of values of VERSION and of the Go code, and a shell script has
+// no unit test layer here (spec 10.1, rule 7). So this test reads the script and compares
+// each copy with its source, and the rows of test/acceptance/m5/rows/a10.json run it.
+func TestInstallScript(t *testing.T) {
+	// make test runs this package with no tag, and there paths.ChromePath is the
+	// constant. A run by hand with -tags lbatest gives the fake Chrome of LBA_TEST_ROOT,
+	// so the test clears it, and paths.ChromePath is the constant there too.
+	t.Setenv("LBA_TEST_ROOT", "")
+	script := readRepoFile(t, "install.sh")
+	for _, tc := range []struct{ name, want string }{
+		{"LBA_VERSION", fmt.Sprintf("%q", repoVersion(t))},
+		{"MIN_MACOS", fmt.Sprint(doctor.MinMacOS)},              // plan AM27
+		{"ARCHIVE", `"lba-${LBA_VERSION}-darwin-arm64.tar.gz"`}, // spec 17.6, S12
+		{"CHROME", fmt.Sprintf("%q", paths.ChromePath())},
+		{"GUIDE", fmt.Sprintf("%q", version.QuickStart)}, // plan AM38
+		{"DEFAULT_BASE", `"https://github.com/cleotev/browser_agent/releases/download/v${LBA_VERSION}"`},
+	} {
+		if got := scriptValues(script, tc.name); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("install.sh has the lines %s=%q, want one line %s=%s", tc.name, got, tc.name, tc.want)
+		}
+	}
+	if strings.Contains(script, "sudo") {
+		t.Error("install.sh names sudo")
+	}
+	// curl | sh runs each line that it has read, so a download cut short must run no step.
+	body := strings.TrimSpace(script)
+	if last := body[strings.LastIndex(body, "\n")+1:]; last != `main "$@"` {
+		t.Errorf("the last line of install.sh is %q, want main \"$@\"", last)
+	}
+	// The script changes no shell file (plan AM8). It prints one line for zsh, which names
+	// ~/.zprofile (plan AM49).
+	shellFile := regexp.MustCompile(`\.(zshrc|zprofile|zshenv|zlogin|bash_profile|bashrc|profile)\b`)
+	var named []string
+	for line := range strings.Lines(script) {
+		if shellFile.MatchString(line) {
+			named = append(named, strings.TrimSpace(line))
+		}
+	}
+	const pathLine = `echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile"`
+	if !slices.Equal(named, []string{pathLine}) {
+		t.Errorf("the lines of install.sh that name a shell file are %q, want only %q", named, pathLine)
+	}
+	for _, sh := range []string{"sh", "dash"} {
+		t.Run(sh+" -n", func(t *testing.T) {
+			needTool(t, sh)
+			runInRoot(t, sh, "-n", "install.sh")
+		})
 	}
 }
 
@@ -1335,9 +1399,10 @@ func repoVersion(t *testing.T) string {
 }
 
 // VERSION is the one source of the version (spec 17.6, S1). The stamp step of make build
-// writes it into the three extension files and into the default of version.Release, so
-// after a change of VERSION with no make build this test fails. This test program has no
-// stamp, so version.Release is the default here.
+// writes it into the three extension files, into the default of version.Release, and into
+// the line LBA_VERSION= of install.sh (#489), so after a change of VERSION with no make
+// build this test fails. This test program has no stamp, so version.Release is the
+// default here.
 func TestVersionFiles(t *testing.T) {
 	want := repoVersion(t)
 	var manifest, pkg struct{ Version string }
@@ -1360,6 +1425,9 @@ func TestVersionFiles(t *testing.T) {
 		if got != want {
 			t.Errorf("%s has the version %q, VERSION has %q: run make build", place, got, want)
 		}
+	}
+	if got := scriptValues(readRepoFile(t, "install.sh"), "LBA_VERSION"); !slices.Equal(got, []string{fmt.Sprintf("%q", want)}) {
+		t.Errorf("install.sh has the lines LBA_VERSION=%q, VERSION has %q: run make build", got, want)
 	}
 
 	// The two fixed addresses of the program (plan AM38).
@@ -1417,9 +1485,9 @@ func TestVersionStamp(t *testing.T) {
 }
 
 // The form of the release archive and of its checksum file (spec 17.6, S12; plan AM55),
-// which install.sh and the gate archives use. The bed has the real tar, shasum, cp,
-// chmod, and touch behind its stubs. Two beds whose files have other times must give the
-// same archive bytes.
+// which install.sh and the gate archives use, and the copy of install.sh (#489). The bed
+// has the real tar, shasum, cp, chmod, and touch behind its stubs. Two beds whose files
+// have other times must give the same archive bytes.
 func TestMakeReleaseArchive(t *testing.T) {
 	needTool(t, "tar")
 	needTool(t, "shasum")
@@ -1439,6 +1507,8 @@ func TestMakeReleaseArchive(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// install.sh is no member of the archive: the recipe copies it beside it.
+		writeFile(t, b.path("install.sh"), "the file install.sh\n", 0o755)
 		if out, err := b.make(t, "release-archive", "RELEASE_DIR="+dir); err != nil {
 			t.Fatalf("make release-archive: %v\n%s", err, out)
 		}
@@ -1455,8 +1525,11 @@ func TestMakeReleaseArchive(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if want := []string{"lba", archive, archive + ".sha256"}; !slices.Equal(names, want) {
+	if want := []string{"install.sh", "lba", archive, archive + ".sha256"}; !slices.Equal(names, want) {
 		t.Errorf("the release folder holds %q, want %q", names, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "install.sh")); err != nil || string(got) != "the file install.sh\n" {
+		t.Errorf("the release folder has install.sh %q, %v, want the file of the bed", got, err)
 	}
 
 	data, err := os.ReadFile(filepath.Join(dir, archive))

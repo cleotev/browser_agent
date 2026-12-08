@@ -7,7 +7,10 @@
 //   - the top "version" of extension/manifest.json and of extension/package.json;
 //   - the two "version" values of extension/package-lock.json (the top one and the one
 //     of packages[""]);
-//   - the line `var Release = "<version>"` of internal/version/version.go.
+//   - the line `var Release = "<version>"` of internal/version/version.go;
+//   - the line LBA_VERSION= of install.sh, which gets the version in double quotes (as
+//     test/gate/archive.sh writes the gate copies; #489).
+// Each place must match exactly one time: none or two is an error.
 // The files are found from this file and not from the working folder. It changes only
 // the value, as text, so each file keeps its indent and its key order. It writes a file
 // only when the value differs: package.json and package-lock.json are the inputs of the
@@ -30,6 +33,10 @@ const TOP = /^(  "version": ")([^"\n]*)(")/m;
 // its "version" at the same indent, so the match starts at the line of the entry.
 const LOCK_ROOT = /^(    "": \{\n(?:      [^\n]*\n)*?      "version": ")([^"\n]*)(")/m;
 const GO_RELEASE = /^(var Release = ")([^"\n]*)(")$/m;
+// Each line that starts with LBA_VERSION=, with quotes or not, so a second line of
+// another form also counts. The value is the rest of the line, and the third group is
+// empty: the file option quote puts the version in double quotes.
+const SH_VERSION = /^(LBA_VERSION=)(.*)()$/m;
 
 // Each file with its places. read gives the values of the same places from the parsed
 // JSON, so a place that the pattern found in a wrong part of the file fails the run.
@@ -42,6 +49,7 @@ const FILES = [
     read: (j) => [j.version, j.packages?.[""]?.version],
   },
   { path: "internal/version/version.go", places: [GO_RELEASE] },
+  { path: "install.sh", places: [SH_VERSION], quote: true },
 ];
 
 function fail(reason) {
@@ -49,14 +57,17 @@ function fail(reason) {
   process.exit(1);
 }
 
-// The text of a file with the version in each place.
+// The text of a file with the version in each place. replace changes only the first
+// match, so a place that matches two times is an error and not a half stamp.
 function stamped(file, text, version) {
+  const value = file.quote ? `"${version}"` : version;
   let out = text;
   for (const place of file.places) {
-    if (!place.test(out)) {
-      fail(`${file.path} has no version line of the form ${place}`);
+    const count = (out.match(new RegExp(place.source, place.flags + "g")) ?? []).length;
+    if (count !== 1) {
+      fail(`${file.path} has ${count} version lines of the form ${place}, want 1`);
     }
-    out = out.replace(place, (_all, before, _old, after) => before + version + after);
+    out = out.replace(place, (_all, before, _old, after) => before + value + after);
   }
   if (file.read) {
     let values;
