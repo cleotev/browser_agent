@@ -1,0 +1,7 @@
+[
+  {"call": "browser_status", "args": {}},
+  {"call": "tab_open", "args": {"url": "http://127.0.0.1:8765/m2/empty.html"}, "save": "tab", "timeout": "300s"},
+  {"call": "navigate", "args": {"tab_id": "$tab.tab_id", "url": "http://127.0.0.1:8765/m2/buttons.html"}},
+  {"call": "read_page", "args": {"tab_id": "$tab.tab_id", "filter": "interactive"}},
+  {"call": "browser_status", "args": {}}
+]
