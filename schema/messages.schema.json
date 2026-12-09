@@ -1022,7 +1022,7 @@
         "extension_version": { "type": "string" },
         "lba_version": { "type": "string" },
         "host_version": {
-          "description": "Spec 17.6 (New shapes, S4): the release of the host of the link, null with no link.",
+          "description": "Spec 17.6 (New shapes, S4): the release of the host of the link, null when the hello of that host had no lba_version (rule E9). A call with no link fails with no_browser.",
           "type": ["string", "null"]
         },
         "group": { "$ref": "#/$defs/group" },
