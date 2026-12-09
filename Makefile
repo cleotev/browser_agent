@@ -8,7 +8,7 @@ EXT_STAMP := extension/node_modules/.stamp
 	acceptance-m2 acceptance-m2-lifecycle test-fast acceptance-m22 acceptance-m22-lifecycle \
 	investigate-m22 m3-base acceptance-m3-rows acceptance-m3-a acceptance-m3-b acceptance-m3-c \
 	investigate-m4 acceptance-m4 acceptance-m4-lifecycle \
-	release release-archive package public-tree vulncheck
+	release release-archive package public-tree vulncheck check-addresses
 
 # Each target installs through a sub-make and runs tsc, so two targets under -j
 # would empty node_modules and write dist/ under each other.
@@ -281,6 +281,18 @@ GOVULNCHECK_VERSION := v1.10.0
 
 vulncheck:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./cmd/lba
+
+# The fixed addresses of the shipped build are the lines of release/addresses.txt, and
+# TestFixedAddresses ties the file to the shipped files (plan AM38; #515). The target
+# opens each line with curl and fails at the first one that is not 200. It opens network
+# connections to github.com, so it is no part of test or test-fast. Gate step PUB runs it
+# after the push and before the release is made, and each later release runs it too
+# (docs/RELEASE.md). Before PUB the repository is private, so it fails at the first line.
+check-addresses:
+	@while read -r a || [ -n "$$a" ]; do \
+	  code=$$(/usr/bin/curl -fsI --max-time 30 -o /dev/null -w '%{http_code}' "$$a"); \
+	  [ "$$code" = 200 ] || { echo "check-addresses: $$code $$a"; exit 1; }; \
+	done < release/addresses.txt
 
 # The gate tools of spec 17.1 are test programs, so they stay out of build.
 GATE_BIN ?= $(CURDIR)/test/gate/bin

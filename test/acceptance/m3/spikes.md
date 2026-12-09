@@ -26,7 +26,7 @@ Step R1, part 2 (2026-12-01, 22:03Z to 22:07Z, after the person added credits an
 
 The sources of this section, read on 2026-11-26 in the tart VM:
 
-- Hermes, revision `ae2a81c` (`ae2a81ccc00e9b7c06301523e5bb09608397149c`, 2026-11-16). The checkout is `~/hermes/src/hermes-agent` on the remote Mac (`/Volumes/My Shared Files/cleo/hermes/src/hermes-agent` in the VM). Its `HEAD` is `8fc0374447`, 2,818 commits after `ae2a81c`, and several files differ, so each read goes through `git show ae2a81c:<file>`. The checkout is a partial clone (`origin ... [blob:none]`), so each read has `--no-lazy-fetch`: a lazy fetch would write into the checkout of the person. All blobs of `ae2a81c` are present (a `git archive` of it exits 0 with no fetch).
+- Hermes, revision `ae2a81c` (`ae2a81ccc00e9b7c06301523e5bb09608397149c`, 2026-11-16). The checkout is `~/hermes/src/hermes-agent` on the remote Mac (`/Volumes/My Shared Files/<account>/hermes/src/hermes-agent` in the VM). Its `HEAD` is `8fc0374447`, 2,818 commits after `ae2a81c`, and several files differ, so each read goes through `git show ae2a81c:<file>`. The checkout is a partial clone (`origin ... [blob:none]`), so each read has `--no-lazy-fetch`: a lazy fetch would write into the checkout of the person. All blobs of `ae2a81c` are present (a `git archive` of it exits 0 with no fetch).
 - oMLX 0.8.3, the installed package `~/.local/share/omlx/venv/lib/python3.12/site-packages/omlx` (`omlx-0.8.3.dist-info`), and `~/.omlx/settings.json`, `~/.omlx/model_settings.json`, and `~/.omlx/logs/` of the remote Mac, read only. The keys of the `auth` block of `settings.json` are not copied here.
 - `lba` at `534d565` (the base of this branch), built with the tag `lbatest` (`make gate-lba`).
 
@@ -1383,9 +1383,9 @@ Date, versions: 2026-12-01 (step R1, 16:52Z), Claude Code 2.1.333, lba 8e52a83; 
 Command:
 ```sh
 claude --version
-shasum -a 256 ~/.local/share/claude/versions/2.1.332 "/Volumes/My Shared Files/cleo/.local/share/claude/versions/2.1.332"
+shasum -a 256 ~/.local/share/claude/versions/2.1.332 "/Volumes/My Shared Files/<account>/.local/share/claude/versions/2.1.332"
 head -1 $VSPIKE/p1.jsonl | jq -c '{apiKeySource, model, claude_code_version}'   # and p3, p5
-python3 -c "import json; print(json.load(open('/Volumes/My Shared Files/cleo/.claude/settings.json'))['model'])"
+python3 -c "import json; print(json.load(open('/Volumes/My Shared Files/<account>/.claude/settings.json'))['model'])"
 # R1, 2026-12-01, remote Mac, after the K2 run:
 claude --version; head -1 $SPIKE/k2.jsonl | jq -c '{apiKeySource, model, claude_code_version}'
 python3 -c "import json; print(json.load(open('~/.claude/settings.json'))['model'])"
@@ -1396,7 +1396,7 @@ Output (cut to the lines that prove the result):
 ```
 2.1.332 (Claude Code)
 5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  ~/.local/share/claude/versions/2.1.332
-5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  /Volumes/My Shared Files/cleo/.local/share/claude/versions/2.1.332
+5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  /Volumes/My Shared Files/<account>/.local/share/claude/versions/2.1.332
 p1: {"apiKeySource":"none","model":"claude-sonnet-5-5","claude_code_version":"2.1.332"}
 p3: {"apiKeySource":"ANTHROPIC_API_KEY","model":"claude-sonnet-5-5","claude_code_version":"2.1.332"}
 p5: {"apiKeySource":"none","model":"Qwen3.8-27B-MLX-4bit","claude_code_version":"2.1.332"}

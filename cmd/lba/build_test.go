@@ -2100,6 +2100,42 @@ func treeFiles(t *testing.T, dir string) map[string][]byte {
 	return files
 }
 
+// shareFolder is the folder of the shares of a tart guest. The VM of the agents mounts
+// the folder of the author there, under the account name of the author. The constant has
+// no slash at its end, so this file does not hold the form that the test looks for.
+const shareFolder = "/Volumes/My Shared Files"
+
+// shareName is the name after shareFolder and a slash: the run of the characters that a
+// macOS account name can have. So the mark <account> (the answer of the person of
+// 2026-12-08, #515) gives an empty name, and a quotation mark or a comma ends a name.
+var shareName = regexp.MustCompile(`^[A-Za-z0-9_.-]*`)
+
+// shareNames are the shares stage and out that the guest kits of gate steps S1 and INV-G
+// mount (#511, #512). They are no account name, so a public file may name them.
+var shareNames = []string{"stage", "out"}
+
+// sharePathProblems returns the file and the line of each line of tree that has
+// shareFolder, a slash, and then a name that is not one of shareNames and does not start
+// with an ellipsis.
+func sharePathProblems(tree map[string][]byte) []string {
+	var problems []string
+	prefix := shareFolder + "/"
+	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		if !bytes.Contains(tree[path], []byte(prefix)) {
+			continue
+		}
+		for n, line := range strings.Split(string(tree[path]), "\n") {
+			for _, part := range strings.Split(line, prefix)[1:] {
+				name := shareName.FindString(part)
+				if name != "" && !slices.Contains(shareNames, name) && !strings.HasPrefix(name, "...") {
+					problems = append(problems, fmt.Sprintf("%s:%d: the path of the share names %q, which can be an account name: write <account> in its place", path, n+1, name))
+				}
+			}
+		}
+	}
+	return problems
+}
+
 // publicTree runs the real make public-tree of the repository root with vars.
 func publicTree(t *testing.T, vars ...string) (string, error) {
 	t.Helper()
@@ -2171,6 +2207,23 @@ func TestPublicTree(t *testing.T) {
 			t.Errorf("%s is in neither list. decide: public or private", path)
 		}
 	}
+
+	// (4) No path of the share with the account name of the author: the rule of (2) for
+	// the form that the VM of the agents mounts (the answer of the person of 2026-12-08,
+	// #515). The search by hand of the part "PUB" of docs/RELEASE.md stays.
+	for _, p := range sharePathProblems(tree) {
+		t.Error(p)
+	}
+	t.Run("a path of the share with an account name fails", func(t *testing.T) {
+		sample := map[string][]byte{
+			"ok.md":  []byte(shareFolder + "/<account>/repo, " + shareFolder + "/..., and '" + shareFolder + "/stage', " + shareFolder + "/<account>;\n"),
+			"bad.md": []byte("one line\nthe repository is in `" + shareFolder + "/someone/repo`\n"),
+		}
+		got := sharePathProblems(sample)
+		if len(got) != 1 || !strings.HasPrefix(got[0], `bad.md:2: the path of the share names "someone"`) {
+			t.Errorf("sharePathProblems = %q, want one problem for bad.md:2", got)
+		}
+	})
 
 	// A document commit (plan AM48): only the four names change, and only when VERSION of
 	// the folder is the one of HEAD.

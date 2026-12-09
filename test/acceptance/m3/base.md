@@ -15,14 +15,14 @@ The record of gate step BASE of M3 (plan 7.3, D27, #347). `make m3-base` compare
 From the worktree root, at 534c2cd: `make m3-base > m3base-record.txt 2>&1`. The whole file, with the lines that `make` echoes:
 
 ```
-mkdir -p "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
-go build -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/investigate" ./test/investigate
-mkdir -p "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/lba" ./cmd/lba
-go build -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/probe" ./test/probe
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/gaterun" ./test/gate/gaterun
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" ./test/gate/m3base
-"/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" --bin "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+mkdir -p "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+go build -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/investigate" ./test/investigate
+mkdir -p "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/lba" ./cmd/lba
+go build -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/probe" ./test/probe
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/gaterun" ./test/gate/gaterun
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" ./test/gate/m3base
+"/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" --bin "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
 BASE tools-off PASS tools=13 act,browser_launch,browser_status,find,hand_over,navigate,page_text,read_page,tab_add,tab_close,tab_list,tab_open,wait_for
 BASE tools-on PASS tools=14 act,browser_launch,browser_status,find,hand_over,navigate,page_text,read_page,screenshot,tab_add,tab_close,tab_list,tab_open,wait_for
 BASE toolsize PASS off tools=13 bytes=7286 tokens=1822 over_budget=false; on tools=14 bytes=7702 tokens=1926 over_budget=false

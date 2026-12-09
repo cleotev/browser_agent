@@ -21,7 +21,7 @@ A real run needs `M1_BIN` with `scratch`, `uidrive`, `lba` with the tag `lbatest
 | `M1_BIN` | The folder of the gate tools, as in `test/acceptance/m1_chrome.sh`. |
 | `INV5_ONLY` | The ids of the rows to run, split by spaces. Each other row gets a failed row that says it did not run. Empty runs all. |
 | `INV5_GUEST` | The name of the tart guest of K5 and K14, by default `tahoe-base`. Only a run on a computer that is no guest reads it. |
-| `INV5_GUEST_REPO` | The path of the repository inside that guest, by default `/Volumes/My Shared Files/cleo/browser_agent`. K5 through `tart exec` reads it. The clone of K14 does not: `run.sh` gives the clone the folder above this repository as the share `cleo`, so the path there is `/Volumes/My Shared Files/cleo/<the name of the repository folder>`. |
+| `INV5_GUEST_REPO` | The path of the repository inside that guest, by default `/Volumes/My Shared Files/<account>/browser_agent`, where `<account>` is the account that runs the kit (`id -un`). K5 through `tart exec` reads it. The clone of K14 does not: `run.sh` gives the clone the folder above this repository as the share `lba-repo`, so the repository is the folder of its own name in that share. |
 | `INV5_K14_CLONE` | `1` says that this computer is a clone of the guest image that goes after the run, so K14 runs each of its parts in place. |
 
 ## The files
