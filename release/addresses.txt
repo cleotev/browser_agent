@@ -1,0 +1,5 @@
+https://github.com/cleotev/browser_agent#quick-start
+https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md
+https://github.com/cleotev/browser_agent/blob/main/docs/user/UNINSTALL.md
+https://github.com/cleotev/browser_agent/issues
+https://github.com/cleotev/browser_agent/releases

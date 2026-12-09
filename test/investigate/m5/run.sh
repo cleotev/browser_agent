@@ -52,7 +52,11 @@ INV5_DIR=$M1_ROOT/test/investigate/m5
 INV5_README=$INV5_DIR/README.md
 INV5_ONLY=${INV5_ONLY:-}
 INV5_GUEST=${INV5_GUEST:-tahoe-base}
-INV5_GUEST_REPO=${INV5_GUEST_REPO:-/Volumes/My Shared Files/cleo/browser_agent}
+# The folder of the shares of a tart guest. A share has the name that tart run gives it,
+# and the default names the share after the account that runs the kit, so this file
+# holds no account name (#515).
+INV5_SHARES='/Volumes/My Shared Files'
+INV5_GUEST_REPO=${INV5_GUEST_REPO:-$INV5_SHARES/$(id -un)/browser_agent}
 INV5_K14_CLONE=${INV5_K14_CLONE:-0}
 INV5_ITEM=      # The row of the step that runs.
 INV5_STARTED=0  # 1 after inv5_start made the evidence folder.
@@ -1151,16 +1155,17 @@ inv5_k14() {
 # script through tart exec, and the end of the clone, so each grant of the row goes with
 # it. The clone has a name of this run, and the kit deletes no other guest.
 inv5_k14_clone() {
-  local name=lba-inv5-k14-$$ out err rc=0 n=0 model repo
-  # The clone gets the folder above this repository as the share cleo, so the path of
-  # the repository in the clone follows from that mount, and not from INV5_GUEST_REPO,
-  # which is the path in the guest INV5_GUEST.
-  repo="/Volumes/My Shared Files/cleo/$(basename "$M1_ROOT")"
+  local name=lba-inv5-k14-$$ out err rc=0 n=0 model repo share
+  # The clone gets the folder above this repository as the share with the name of the
+  # account that runs the kit, so the path of the repository in the clone follows from
+  # that mount, and not from INV5_GUEST_REPO, which is the path in the guest INV5_GUEST.
+  share=$(id -un)
+  repo="$INV5_SHARES/$share/$(basename "$M1_ROOT")"
   out=$(inv5_ev k14-guest.out)
   err=$(inv5_ev k14-guest.err)
   command -v tart > /dev/null 2>&1 || m1_fail "this computer is no guest and has no tart, so no clone of $INV5_GUEST can run"
   tart clone "$INV5_GUEST" "$name" >> "$err" 2>&1 || m1_fail "tart clone $INV5_GUEST $name failed"
-  tart run --dir="cleo:$(dirname "$M1_ROOT")" "$name" >> "$err" 2>&1 &
+  tart run --dir="$share:$(dirname "$M1_ROOT")" "$name" >> "$err" 2>&1 &
   inv5_bg $!
   until model=$(tart exec "$name" /usr/sbin/sysctl -n hw.model 2>> "$err"); do
     if [ "$n" -ge 60 ]; then
