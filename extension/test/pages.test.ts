@@ -96,7 +96,9 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   // margin, so the two parts and this padding are the whole content.
   ["body", { height: undefined, "min-height": undefined, "max-height": undefined, padding: "12px" }],
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
-  ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
+  // The label column holds the widest label of a term row on one line (spec 17.6, Copy,
+  // item 2, sub-item 4; #621).
+  ["dl > div", { display: "grid", "grid-template-columns": "80px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],
   // The four buttons of a site prompt wrap to a second row in the prompt window (plan 6.1).
   [".buttons", { display: "flex", "flex-wrap": "wrap", gap: "8px" }],
