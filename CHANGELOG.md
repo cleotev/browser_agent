@@ -7,7 +7,7 @@ An entry can start with one of two marks:
 - `Security release.` is the first line of the entry of a release that fixes a security problem. Install such a release as soon as you can.
 - `Withdrawn: <reason>. Use <version>.` is the first line of the entry of a release that was withdrawn. Do not install such a release.
 
-## 0.5.0 - not released yet
+## 0.5.0 - 2026-12-09
 
 The first public release. It is for macOS on arm64 and for Google Chrome.
 

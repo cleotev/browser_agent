@@ -11,11 +11,11 @@ This list is for LBA 0.5.0. Read it before you install LBA, to learn if your com
 
 ## Tested versions
 
-This release was tested with Chrome 158, on macOS 26 and on macOS 27:
+This release was tested with Chrome 159 and Chrome 158, on macOS 26 and on macOS 27:
 
 | Runs | Date | Chrome | macOS | Computer |
 |---|---|---|---|---|
-| The test runs of this release | 2026-12-07 | 158.0.8127.108 | 26.6.2 | A virtual Mac on Apple silicon |
+| The test runs of this release | 2026-12-09 | 159.0.8154.58 | 26.6.2 | A virtual Mac on Apple silicon |
 | The test runs with real MCP clients and models, on the code of that day | 2026-12-02 | 158.0.8127.107 | 27.0.1 | A Mac with Apple silicon |
 
 The MCP clients of the runs of 2026-12-02 were Claude Code 2.1.333 and Hermes `ae2a81c`.
@@ -32,7 +32,7 @@ Minimum macOS version: `26`
 
 Minimum Chrome version: `125`
 
-Tested Chrome version: `158`
+Tested Chrome version: `159`
 
 Go version for a build: `1.27`
 
