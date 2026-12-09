@@ -2113,7 +2113,8 @@ var shareNames = []string{"<account>", "...", "stage", "out"}
 
 // sharePathProblems returns the file and the line of each line of tree that has
 // shareFolder, a slash, and then a name that is not one of shareNames. The name ends at a
-// slash, a space, a quotation mark, a backtick, or a closing parenthesis.
+// slash, a space, a quotation mark, a backtick, a closing parenthesis, a comma, a
+// semicolon, or a carriage return.
 func sharePathProblems(tree map[string][]byte) []string {
 	var problems []string
 	prefix := shareFolder + "/"
@@ -2121,7 +2122,7 @@ func sharePathProblems(tree map[string][]byte) []string {
 		for n, line := range strings.Split(string(tree[path]), "\n") {
 			for _, part := range strings.Split(line, prefix)[1:] {
 				name := part
-				if i := strings.IndexAny(part, "/ \t`'\")"); i >= 0 {
+				if i := strings.IndexAny(part, "/ \t`'\"),;\r"); i >= 0 {
 					name = part[:i]
 				}
 				if name != "" && !slices.Contains(shareNames, name) && !strings.HasPrefix(name, "...") {

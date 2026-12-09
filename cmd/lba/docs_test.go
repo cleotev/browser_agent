@@ -576,8 +576,11 @@ func TestUserDocLinks(t *testing.T) {
 
 	linked := map[string]bool{}
 	for _, l := range docLinks(readRepoFile(t, "README.md")) {
+		// The same reading of a target as linkProblems: an escape, and a / from the root.
 		target, _, _ := strings.Cut(l.target, "#")
-		linked[pathpkg.Clean(target)] = true
+		if p, err := url.PathUnescape(target); err == nil {
+			linked[pathpkg.Clean(strings.TrimPrefix(p, "/"))] = true
+		}
 	}
 	for _, name := range userDocNames {
 		if !linked["docs/user/"+name] {

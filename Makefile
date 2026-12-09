@@ -289,8 +289,8 @@ vulncheck:
 # after the push and before the release is made, and each later release runs it too
 # (docs/RELEASE.md). Before PUB the repository is private, so it fails at the first line.
 check-addresses:
-	@while read -r a; do \
-	  code=$$(/usr/bin/curl -fsI -o /dev/null -w '%{http_code}' "$$a"); \
+	@while read -r a || [ -n "$$a" ]; do \
+	  code=$$(/usr/bin/curl -fsI --max-time 30 -o /dev/null -w '%{http_code}' "$$a"); \
 	  [ "$$code" = 200 ] || { echo "check-addresses: $$code $$a"; exit 1; }; \
 	done < release/addresses.txt
 
