@@ -212,8 +212,9 @@ export async function checkTarget(call: ToolCall, url: string): Promise<void> {
 // 9): after the aim, so a `covered` or a `stale_ref` opens no prompt, and before the first move
 // or press (A5). A blocked `href` or form `action` throws site_blocked, a match throws the
 // `protected` prompt, and a grant of the call lets it pass. A click, a double or right click,
-// a drag (both ends), the link_click of navigate, a key with a point, and Enter, Space, or a
-// type with a newline call it, the keys with `keys` (A4, A25; #256). It throws as need does.
+// a drag (both ends), the link_click of navigate, a key with a point, a type with a point (#620),
+// and Enter, Space, or a type with a newline call it, the keys with `keys` (A4, A25; #256). It
+// throws as need does.
 export async function protectedStep(
   session: CdpSession,
   call: ToolCall,
