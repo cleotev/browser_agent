@@ -148,7 +148,7 @@ The file has the form `{"mcpServers": {"lba": {"command": "<full path>", "args":
 - The spike command read stdin from `/dev/null`: with no stdin from a pipe, a `-p` run waits 3 seconds and warns on stderr (`spikes.md`, "The base command of R1"). Add `< /dev/null` to the command above when it runs with no pipe on stdin.
 - The M3 templates are in `test/acceptance/m3/clients/claude/`: `client.json` (the command), `mcp.json` (the entry on a scratch Chrome), and `mcp-real.json` (the entry in the real profile).
 
-To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `lba_version`, `host_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`), and `label` and `profile` are `null` for an unpaired browser. In M5, `protocol_version` is 5 (#480; it was 4 in M4), `lba_version` is the release version of the program, `host_version` is the `lba_version` of the native host of the link, or `null` when the host sent none, and `permissions` is `"site permissions"` (`internal/daemon/tool_status.go`). The section "Policy file" explains the six policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
+To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `lba_version`, `host_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, `organization_policy_skipped`, `user_policy_tools`, and `organization_policy_tools`), and `label` and `profile` are `null` for an unpaired browser. In M5, `protocol_version` is 5 (#480; it was 4 in M4), `lba_version` is the release version of the program, `host_version` is the `lba_version` of the native host of the link, or `null` when the host sent none, and `permissions` is `"site permissions"` (`internal/daemon/tool_status.go`). The section "Policy file" explains the eight policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
 
 - `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
 - `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
@@ -363,13 +363,15 @@ These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as the 
 
 A left-out item gives no error. The status of the file stays `ok`, and the count `_skipped` has the item. The stderr of `lba mcp` names only the line numbers of the left-out items, never their text, for example `lba mcp: user policy: left out 4 items, at lines 3, 4, 14, 16`.
 
-### The four counts
+### The six counts
 
-Beside `user_policy` and `organization_policy`, the result of `browser_status` has `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped` (spec 17.4, Policy files, item 8).
+Beside `user_policy` and `organization_policy`, the result of `browser_status` has `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped` (spec 17.4, Policy files, item 8), and `user_policy_tools` and `organization_policy_tools` (spec 17.6, S15).
 
 - `_rules` is the count of the items that the reader took. `_skipped` is the count of the items that it left out. A line that is no item is in neither count.
-- A file whose status is not `ok` (`none`, `unsafe`, or `too_large`) gives no rule and has the counts 0 and 0.
-- The audit `end` line of each `browser_status` call has the same six values. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
+- `_tools` is the count of the tools that the section `## Block tools` of the file bans. A tool item is in no `_rules` count, an unknown tool name counts in `_skipped`, and a name that comes two times counts one time. `docs/user/GUIDE.md`, "Block a tool", explains the section `## Block tools`.
+- A file whose status is not `ok` at the read (`none`, `unsafe`, or `too_large`) gives no rule and no ban, and its counts `_rules`, `_skipped`, and `_tools` are 0.
+- When the hello is still too large and the daemon drops the lists of a file (the limits above), the file shows `too_large` with `_rules` and `_skipped` 0, but it keeps its `_tools` count and its bans, because a ban does not travel in the hello (spec 17.6, S15; plan AM10 of M5).
+- The audit `end` line of each `browser_status` call has the same eight values: the two statuses and the six counts. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
 
 For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4`. The reader leaves out `*.example.com`, `a b.example`, `news`, and `other.example`.
 
