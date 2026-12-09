@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"go/scanner"
 	"go/token"
 	"io/fs"
+	"iter"
 	"maps"
 	"net/url"
 	"os"
@@ -436,21 +438,28 @@ type docLink struct {
 	line   int
 }
 
+// proseLines yields each line of doc that is outside a fenced code block, with its line
+// number. A link or a heading in a fence is text, so the readers below skip those lines.
+func proseLines(doc string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		fence := false
+		for n, line := range strings.Split(doc, "\n") {
+			if fenceLine.MatchString(line) {
+				fence = !fence
+			} else if !fence && !yield(n+1, line) {
+				return
+			}
+		}
+	}
+}
+
 // docLinks returns each Markdown link of doc. A link in a fenced code block or in a code
 // span is text, and no link.
 func docLinks(doc string) []docLink {
 	var links []docLink
-	fence := false
-	for n, line := range strings.Split(doc, "\n") {
-		if fenceLine.MatchString(line) {
-			fence = !fence
-			continue
-		}
-		if fence {
-			continue
-		}
+	for n, line := range proseLines(doc) {
 		for _, m := range mdLink.FindAllStringSubmatch(codeSpan.ReplaceAllString(line, "``"), -1) {
-			links = append(links, docLink{m[2], n + 1})
+			links = append(links, docLink{m[2], n})
 		}
 	}
 	return links
@@ -476,14 +485,9 @@ func anchorOf(heading string) string {
 // same text gets -1, a third -2, and so on.
 func headingAnchors(doc string) map[string]bool {
 	anchors, seen := map[string]bool{}, map[string]int{}
-	fence := false
-	for _, line := range strings.Split(doc, "\n") {
-		if fenceLine.MatchString(line) {
-			fence = !fence
-			continue
-		}
+	for _, line := range proseLines(doc) {
 		m := atxHeading.FindStringSubmatch(line)
-		if fence || m == nil {
+		if m == nil {
 			continue
 		}
 		a := anchorOf(m[1])
@@ -497,53 +501,71 @@ func headingAnchors(doc string) map[string]bool {
 	return anchors
 }
 
+// linkFile returns the file and the anchor of a relative target of a link of the
+// document from: the path from the folder of from, and from itself for a target that is
+// only an anchor. GitHub reads a target that starts with / from the root of the
+// repository (from general knowledge). The file is a slash path from the root, and it
+// starts with ../ when the target leaves the repository.
+func linkFile(from, target string) (file, anchor string, err error) {
+	target, anchor, _ = strings.Cut(target, "#")
+	if target == "" {
+		return from, anchor, nil
+	}
+	p, err := url.PathUnescape(target)
+	if err != nil {
+		return "", "", err
+	}
+	if after, ok := strings.CutPrefix(p, "/"); ok {
+		return pathpkg.Clean(after), anchor, nil
+	}
+	return pathpkg.Join(pathpkg.Dir(from), p), anchor, nil
+}
+
+// targetProblem returns why the file and the anchor of a link name nothing, or "": the
+// file leaves the repository, is a private path of private (the public tree does not have
+// it), is no file, or has no heading with the anchor.
+func targetProblem(t *testing.T, fsys fs.FS, private []string, file, anchor string) string {
+	t.Helper()
+	if file == ".." || strings.HasPrefix(file, "../") {
+		return "leaves the repository"
+	}
+	if listed(t, private, file) {
+		return "names the private path " + file + " of release/private.txt, which the public tree does not have"
+	}
+	// ReadFile also fails on a folder.
+	doc, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return "names " + file + ", which is no file of the repository"
+	}
+	if anchor != "" && !headingAnchors(string(doc))[anchor] {
+		return "names the anchor #" + anchor + ", which is no heading of " + file
+	}
+	return ""
+}
+
 // linkProblems returns one line, with the file, the line, and the target, for each
-// relative link of the document name of fsys that names nothing: a target that leaves the
-// repository, a private path of private (the public tree does not have it), a path that
-// is no file, or an anchor that is no heading of its file. A target with a scheme is an
-// address, and the test does not open it. name and each path are slash paths from the
-// root of fsys.
-func linkProblems(t *testing.T, fsys fs.FS, private []string, name string) []string {
+// relative link of the document name of fsys that names nothing (targetProblem), and the
+// count of its links. A target with a scheme is an address, and the test does not open
+// it. name and each path are slash paths from the root of fsys.
+func linkProblems(t *testing.T, fsys fs.FS, private []string, name string) (problems []string, links int) {
 	t.Helper()
 	body, err := fs.ReadFile(fsys, name)
 	if err != nil {
-		return []string{fmt.Sprintf("%s cannot be read: %v", name, err)}
+		return []string{fmt.Sprintf("%s cannot be read: %v", name, err)}, 0
 	}
-	var problems []string
-	for _, l := range docLinks(string(body)) {
+	all := docLinks(string(body))
+	for _, l := range all {
 		if urlScheme.MatchString(l.target) {
 			continue
 		}
 		where := fmt.Sprintf("%s:%d: the link %s", name, l.line, l.target)
-		target, anchor, _ := strings.Cut(l.target, "#")
-		file := name
-		if target != "" {
-			p, err := url.PathUnescape(target)
-			if err != nil {
-				problems = append(problems, where+" has a bad escape: "+err.Error())
-				continue
-			}
-			// GitHub reads a target that starts with / from the root of the repository
-			// (from general knowledge).
-			if after, ok := strings.CutPrefix(p, "/"); ok {
-				file = pathpkg.Clean(after)
-			} else {
-				file = pathpkg.Join(pathpkg.Dir(name), p)
-			}
-		}
-		if file == ".." || strings.HasPrefix(file, "../") {
-			problems = append(problems, where+" leaves the repository")
-		} else if listed(t, private, file) {
-			problems = append(problems, where+" names the private path "+file+" of release/private.txt, which the public tree does not have")
-		} else if info, err := fs.Stat(fsys, file); err != nil || info.IsDir() {
-			problems = append(problems, where+" names "+file+", which is no file of the repository")
-		} else if anchor != "" {
-			if doc, err := fs.ReadFile(fsys, file); err != nil || !headingAnchors(string(doc))[anchor] {
-				problems = append(problems, where+" names the anchor #"+anchor+", which is no heading of "+file)
-			}
+		if file, anchor, err := linkFile(name, l.target); err != nil {
+			problems = append(problems, where+" has a bad escape: "+err.Error())
+		} else if p := targetProblem(t, fsys, private, file, anchor); p != "" {
+			problems = append(problems, where+" "+p)
 		}
 	}
-	return problems
+	return problems, len(all)
 }
 
 // README.md links the files of docs/user/, which five issues write, so a renamed file or
@@ -552,23 +574,20 @@ func linkProblems(t *testing.T, fsys fs.FS, private []string, name string) []str
 // network connection, and a link to a private path fails, so it passes in the public tree,
 // where gate step REL runs make test (plan AM37).
 func TestUserDocLinks(t *testing.T) {
-	docs, err := filepath.Glob(filepath.Join(repoRoot, "docs", "user", "*.md"))
+	fsys, private := os.DirFS(repoRoot), repoPrivateLines(t)
+	docs, err := fs.Glob(fsys, "docs/user/*.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := []string{"README.md"}
-	for _, d := range docs {
-		names = append(names, "docs/user/"+filepath.Base(d))
-	}
-	fsys, private := os.DirFS(repoRoot), repoPrivateLines(t)
 	count := 0
-	for _, name := range names {
-		count += len(docLinks(readRepoFile(t, name)))
-		for _, p := range linkProblems(t, fsys, private, name) {
+	for _, name := range append([]string{"README.md"}, docs...) {
+		problems, links := linkProblems(t, fsys, private, name)
+		count += links
+		for _, p := range problems {
 			t.Error(p)
 		}
 	}
-	t.Logf("%d documents with %d links", len(names), count)
+	t.Logf("%d documents with %d links", len(docs)+1, count)
 	// A pattern that no longer matches the documents would pass each link unread.
 	if len(docs) == 0 || count == 0 {
 		t.Errorf("read %d files of docs/user/ and %d links; each count must be above 0", len(docs), count)
@@ -576,10 +595,8 @@ func TestUserDocLinks(t *testing.T) {
 
 	linked := map[string]bool{}
 	for _, l := range docLinks(readRepoFile(t, "README.md")) {
-		// The same reading of a target as linkProblems: an escape, and a / from the root.
-		target, _, _ := strings.Cut(l.target, "#")
-		if p, err := url.PathUnescape(target); err == nil {
-			linked[pathpkg.Clean(strings.TrimPrefix(p, "/"))] = true
+		if file, _, err := linkFile("README.md", l.target); err == nil && !urlScheme.MatchString(l.target) {
+			linked[file] = true
 		}
 	}
 	for _, name := range userDocNames {
@@ -595,7 +612,7 @@ func TestUserDocLinks(t *testing.T) {
 			"docs/user/SAMPLE.md": {Data: []byte("[good](GOOD.md#a-part-1)\n[absent](ABSENT.md)\n" +
 				"[no anchor](GOOD.md#no-such-part)\n[out](../../../outside.md)\n[private](../M5_PROJECT_PLAN.md)\n")},
 		}
-		problems := linkProblems(t, fsys, private, "docs/user/SAMPLE.md")
+		problems, _ := linkProblems(t, fsys, private, "docs/user/SAMPLE.md")
 		for _, want := range []string{
 			"docs/user/SAMPLE.md:2: the link ABSENT.md names docs/user/ABSENT.md, which is no file",
 			"docs/user/SAMPLE.md:3: the link GOOD.md#no-such-part names the anchor #no-such-part, which is no heading",
@@ -622,7 +639,7 @@ const addressesFile = "release/addresses.txt"
 const repoBase = "https://github.com/cleotev/browser_agent"
 
 // repoAddress is an address of the public repository in the text of a file.
-var repoAddress = regexp.MustCompile(`https://github\.com/cleotev/browser_agent[A-Za-z0-9_./#-]*`)
+var repoAddress = regexp.MustCompile(regexp.QuoteMeta(repoBase) + `[A-Za-z0-9_./#-]*`)
 
 // stringLiterals returns the value of each string literal of the Go source src.
 func stringLiterals(src []byte) []string {
@@ -635,7 +652,10 @@ func stringLiterals(src []byte) []string {
 		if tok == token.EOF {
 			return lits
 		}
-		if v, err := strconv.Unquote(lit); tok == token.STRING && err == nil {
+		if tok != token.STRING {
+			continue
+		}
+		if v, err := strconv.Unquote(lit); err == nil {
 			lits = append(lits, v)
 		}
 	}
@@ -694,21 +714,25 @@ func shippedAddresses(t *testing.T, fsys fs.FS) map[string][]string {
 		}
 	}
 
+	entries, err := fs.ReadDir(fsys, "docs/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userFiles := map[string]bool{}
+	for _, e := range entries {
+		userFiles[e.Name()] = !e.IsDir()
+	}
 	for _, dir := range []string{"cmd", "internal"} {
 		err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !isGo(p) {
 				return err
 			}
 			body, err := fs.ReadFile(fsys, p)
-			if err != nil || !strings.Contains(string(body), "version.DocsBase") {
+			if err != nil || !bytes.Contains(body, []byte("version.DocsBase")) {
 				return err
 			}
 			for _, lit := range stringLiterals(body) {
-				doc := "docs/user/" + lit
-				if strings.Contains(lit, "/") || !fs.ValidPath(doc) {
-					continue
-				}
-				if info, err := fs.Stat(fsys, doc); err == nil && !info.IsDir() {
+				if userFiles[lit] {
 					add(version.DocsBase+lit, p)
 				}
 			}
@@ -721,15 +745,14 @@ func shippedAddresses(t *testing.T, fsys fs.FS) map[string][]string {
 	return found
 }
 
-// addressProblems returns one line for each address of the shipped files of fsys that is
+// addressProblems returns one line for each address of found (shippedAddresses) that is
 // no line of addressesFile, with the files that hold it; one for each line that no
-// shipped file holds, that is empty, or that is a comment; and one for each line whose
-// file or anchor the repository does not have. A line with /blob/main/<path> names a file
-// that is no private path of private, and a line with #<anchor> names a heading of its
-// file, README.md for the repository address. It opens no address.
-func addressProblems(t *testing.T, fsys fs.FS, private []string) []string {
+// shipped file holds, that is empty, that is a comment, or that has a space at an end;
+// and one for each line whose file or anchor names nothing (targetProblem). The file of a
+// line with /blob/main/<path> is <path>, and the file of the repository address is
+// README.md, for its #<anchor>. It opens no address.
+func addressProblems(t *testing.T, fsys fs.FS, private []string, found map[string][]string) []string {
 	t.Helper()
-	found := shippedAddresses(t, fsys)
 	body, err := fs.ReadFile(fsys, addressesFile)
 	if err != nil {
 		return []string{addressesFile + " cannot be read: " + err.Error()}
@@ -746,27 +769,22 @@ func addressProblems(t *testing.T, fsys fs.FS, private []string) []string {
 			problems = append(problems, where+": no shipped file holds this address")
 		}
 		page, anchor, _ := strings.Cut(line, "#")
-		file := ""
+		target := ""
 		if page == repoBase {
-			file = "README.md"
+			target = "/README.md"
 		} else if p, ok := strings.CutPrefix(page, repoBase+"/blob/main/"); ok {
-			file = p
-			if listed(t, private, file) {
-				problems = append(problems, where+": "+file+" is a private path of release/private.txt, which the public main does not have")
-				continue
-			}
-			if info, err := fs.Stat(fsys, file); err != nil || info.IsDir() {
-				problems = append(problems, where+": the repository has no file "+file)
-				continue
-			}
+			target = "/" + p
 		}
-		if anchor == "" {
+		if target == "" {
+			if anchor != "" {
+				problems = append(problems, where+": an anchor of a page that is no file of the repository")
+			}
 			continue
 		}
-		if file == "" {
-			problems = append(problems, where+": an anchor of a page that is no file of the repository")
-		} else if doc, err := fs.ReadFile(fsys, file); err != nil || !headingAnchors(string(doc))[anchor] {
-			problems = append(problems, where+": the anchor #"+anchor+" is no heading of "+file)
+		if file, _, err := linkFile("", target); err != nil {
+			problems = append(problems, where+": a bad escape: "+err.Error())
+		} else if p := targetProblem(t, fsys, private, file, anchor); p != "" {
+			problems = append(problems, where+": the line "+p)
 		}
 	}
 	for _, address := range slices.Sorted(maps.Keys(found)) {
@@ -803,11 +821,11 @@ func TestFixedAddresses(t *testing.T) {
 	if len(found) == 0 {
 		t.Error("the scan found no address: its pattern no longer matches the shipped files")
 	}
-	for _, p := range addressProblems(t, fsys, private) {
+	for _, p := range addressProblems(t, fsys, private, found) {
 		t.Error(p)
 	}
 
-	lines := readRepoFile(t, addressesFile)
+	addresses := readRepoFile(t, addressesFile)
 	guideURL := `FAULT_GUIDE_URL = "` + version.DocsBase
 	// Each want is a part of one problem line.
 	for _, c := range []struct {
@@ -817,7 +835,7 @@ func TestFixedAddresses(t *testing.T) {
 		{"a line taken out fails with the address and the file", addressesFile,
 			version.QuickStart + "\n", "", []string{version.QuickStart + ", in ", "internal/version/version.go", "is no line"}},
 		{"a line that no shipped file holds fails", addressesFile,
-			lines, lines + repoBase + "/wiki\n", []string{repoBase + "/wiki: no shipped file holds this address"}},
+			addresses, addresses + repoBase + "/wiki\n", []string{repoBase + "/wiki: no shipped file holds this address"}},
 		{"FAULT_GUIDE_URL with another file name fails", "extension/src/program_view.ts",
 			guideURL + `FAULTS.md"`, guideURL + `FAULT.md"`, []string{"docs/user/FAULT.md, in extension/src/program_view.ts, is no line"}},
 	} {
@@ -827,10 +845,22 @@ func TestFixedAddresses(t *testing.T) {
 				t.Fatalf("%s has no %q to change", c.file, c.from)
 			}
 			changed := overlayFS{fsys, fstest.MapFS{c.file: {Data: []byte(strings.Replace(body, c.from, c.to, 1))}}}
-			problems := addressProblems(t, changed, private)
-			if !slices.ContainsFunc(problems, func(p string) bool {
-				return !slices.ContainsFunc(c.want, func(w string) bool { return !strings.Contains(p, w) })
-			}) {
+			// The scan reads no line of addressesFile, so only a change of a shipped file
+			// needs a new scan.
+			found := found
+			if c.file != addressesFile {
+				found = shippedAddresses(t, changed)
+			}
+			problems := addressProblems(t, changed, private, found)
+			hasAll := func(p string) bool {
+				for _, w := range c.want {
+					if !strings.Contains(p, w) {
+						return false
+					}
+				}
+				return true
+			}
+			if !slices.ContainsFunc(problems, hasAll) {
 				t.Errorf("the problems are %q, want one with each of %q", problems, c.want)
 			}
 		})

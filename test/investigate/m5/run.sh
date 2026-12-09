@@ -1156,10 +1156,11 @@ inv5_k14() {
 # it. The clone has a name of this run, and the kit deletes no other guest.
 inv5_k14_clone() {
   local name=lba-inv5-k14-$$ out err rc=0 n=0 model repo share
-  # The clone gets the folder above this repository as the share with the name of the
-  # account that runs the kit, so the path of the repository in the clone follows from
-  # that mount, and not from INV5_GUEST_REPO, which is the path in the guest INV5_GUEST.
-  share=$(id -un)
+  # The clone gets the folder above this repository as the share lba-repo, a name that
+  # the kit gives, so the path of the repository in the clone follows from that mount, and
+  # not from INV5_GUEST_REPO, which is the path in the guest INV5_GUEST. k14_guest.sh finds
+  # its root from its own path, so the name of the share is free.
+  share=lba-repo
   repo="$INV5_SHARES/$share/$(basename "$M1_ROOT")"
   out=$(inv5_ev k14-guest.out)
   err=$(inv5_ev k14-guest.err)

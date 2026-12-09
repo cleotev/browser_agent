@@ -2105,26 +2105,28 @@ func treeFiles(t *testing.T, dir string) map[string][]byte {
 // no slash at its end, so this file does not hold the form that the test looks for.
 const shareFolder = "/Volumes/My Shared Files"
 
-// shareNames are the names that a public file may have after shareFolder and a slash: the
-// mark <account> (the answer of the person of 2026-12-08, #515), an ellipsis, and the
-// shares stage and out that the guest kits of gate steps S1 and INV-G mount (#511, #512),
-// which are no account name.
-var shareNames = []string{"<account>", "...", "stage", "out"}
+// shareName is the name after shareFolder and a slash: the run of the characters that a
+// macOS account name can have. So the mark <account> (the answer of the person of
+// 2026-12-08, #515) gives an empty name, and a quotation mark or a comma ends a name.
+var shareName = regexp.MustCompile(`^[A-Za-z0-9_.-]*`)
+
+// shareNames are the shares stage and out that the guest kits of gate steps S1 and INV-G
+// mount (#511, #512). They are no account name, so a public file may name them.
+var shareNames = []string{"stage", "out"}
 
 // sharePathProblems returns the file and the line of each line of tree that has
-// shareFolder, a slash, and then a name that is not one of shareNames. The name ends at a
-// slash, a space, a quotation mark, a backtick, a closing parenthesis, a comma, a
-// semicolon, or a carriage return.
+// shareFolder, a slash, and then a name that is not one of shareNames and does not start
+// with an ellipsis.
 func sharePathProblems(tree map[string][]byte) []string {
 	var problems []string
 	prefix := shareFolder + "/"
 	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		if !bytes.Contains(tree[path], []byte(prefix)) {
+			continue
+		}
 		for n, line := range strings.Split(string(tree[path]), "\n") {
 			for _, part := range strings.Split(line, prefix)[1:] {
-				name := part
-				if i := strings.IndexAny(part, "/ \t`'\"),;\r"); i >= 0 {
-					name = part[:i]
-				}
+				name := shareName.FindString(part)
 				if name != "" && !slices.Contains(shareNames, name) && !strings.HasPrefix(name, "...") {
 					problems = append(problems, fmt.Sprintf("%s:%d: the path of the share names %q, which can be an account name: write <account> in its place", path, n+1, name))
 				}
@@ -2214,7 +2216,7 @@ func TestPublicTree(t *testing.T) {
 	}
 	t.Run("a path of the share with an account name fails", func(t *testing.T) {
 		sample := map[string][]byte{
-			"ok.md":  []byte(shareFolder + "/<account>/repo, " + shareFolder + "/..., and '" + shareFolder + "/stage'\n"),
+			"ok.md":  []byte(shareFolder + "/<account>/repo, " + shareFolder + "/..., and '" + shareFolder + "/stage', " + shareFolder + "/<account>;\n"),
 			"bad.md": []byte("one line\nthe repository is in `" + shareFolder + "/someone/repo`\n"),
 		}
 		got := sharePathProblems(sample)
