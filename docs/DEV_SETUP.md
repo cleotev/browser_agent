@@ -283,7 +283,7 @@ Other prompts:
 
 ## Policy file
 
-A policy file adds rules to the built-in rules of the extension. It can block a site or a category, add sites to a category, and add names, `autocomplete` values, and path segments that ask before an action. It only adds rules: it cannot turn off a site prompt or a protected-action prompt.
+A policy file adds rules to the built-in rules of the extension. It can block a site or a category, ban a tool, add sites to a category, and add names, `autocomplete` values, and path segments that ask before an action. It only adds rules: it cannot turn off a site prompt or a protected-action prompt.
 
 - Your file is `~/.config/lba/policy.md`, or `$LBA_HOME/policy.md` with `LBA_HOME` set. The file of the organization is `/Library/Application Support/lba/policy.md`. A missing file is normal.
 - The daemon reads both files at its start only, so an edit counts from the next client session (spec section 6, item 3).
@@ -302,6 +302,7 @@ The file is Markdown (D43):
 | `## Ask paths` | One path segment, with no `/`. |
 | `## Block categories` | `financial`, `adult`, or `piracy`. |
 | `## Category financial`, `## Category adult`, `## Category piracy` | Sites to add to that category. |
+| `## Block tools` | A tool name, in any case, such as `eval_js`. `docs/user/GUIDE.md`, "Block a tool", explains it. |
 
 A sample:
 
@@ -332,7 +333,7 @@ Limits (D44, A6; spec 17.4, Policy files, item 7):
 - 2,000 items, 100 bytes for each item, and 1 MiB for the file. The bytes of an item count after the cut of a scheme and of the spaces at its two ends.
 - The limits count each item of a known section, also an item that the reader leaves out. They do not count an item under an unknown section or before the first section.
 - Over any limit, the whole file is `too_large` and gives no rule. One item of 101 bytes in a known section is enough.
-- If the hello to the browser is still too large, the daemon drops your lists first, and your file shows `too_large` with the counts 0 and 0.
+- If the hello to the browser is still too large, the daemon drops your lists first, and your file shows `too_large` with the counts `_rules` and `_skipped` 0. It keeps its `_tools` count and its tool bans (see "The six counts").
 
 `user_policy` and `organization_policy` each show `none` (no file), `ok`, `unsafe`, or `too_large`. Only `ok` gives rules (D44).
 
@@ -368,7 +369,7 @@ A left-out item gives no error. The status of the file stays `ok`, and the count
 Beside `user_policy` and `organization_policy`, the result of `browser_status` has `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped` (spec 17.4, Policy files, item 8), and `user_policy_tools` and `organization_policy_tools` (spec 17.6, S15).
 
 - `_rules` is the count of the items that the reader took. `_skipped` is the count of the items that it left out. A line that is no item is in neither count.
-- `_tools` is the count of the tools that the section `## Block tools` of the file bans. A tool item is in no `_rules` count, an unknown tool name counts in `_skipped`, and a name that comes two times counts one time. `docs/user/GUIDE.md`, "Block a tool", explains the section `## Block tools`.
+- `_tools` is the count of the tools that the section `## Block tools` of the file bans. A tool item is in no `_rules` count. An unknown tool name counts in `_skipped`, and so does `browser_status`, which cannot be banned. A name that comes two times counts one time. `docs/user/GUIDE.md`, "Block a tool", explains the section `## Block tools`.
 - A file whose status is not `ok` at the read (`none`, `unsafe`, or `too_large`) gives no rule and no ban, and its counts `_rules`, `_skipped`, and `_tools` are 0.
 - When the hello is still too large and the daemon drops the lists of a file (the limits above), the file shows `too_large` with `_rules` and `_skipped` 0, but it keeps its `_tools` count and its bans, because a ban does not travel in the hello (spec 17.6, S15; plan AM10 of M5).
 - The audit `end` line of each `browser_status` call has the same eight values: the two statuses and the six counts. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
@@ -397,7 +398,7 @@ For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4`
 ### Check a rule after an edit
 
 1. Start a new client session, because the daemon reads the file only at its start.
-2. Let the agent call `browser_status`. Read `user_policy` and the two counts of your file: the status must be `ok`, and `user_policy_skipped` must be 0. Else compare your items with the forms above.
+2. Let the agent call `browser_status`. Read `user_policy` and the counts of your file: the status must be `ok`, and `user_policy_skipped` must be 0. Else compare your items with the forms above.
 3. Let the agent open a tab and `navigate` to one blocked site. Expect `site_blocked` with `source: user`, and the message "This site is blocked (source: user)." The block check comes before any request (spec 17.4, Policy files and block lists, item 9), and it comes before the site check (spec 17.4, Order of the checks), so no site prompt shows.
 
 ### The limit
