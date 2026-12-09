@@ -664,7 +664,8 @@ func stringLiterals(src []byte) []string {
 // shippedAddresses returns each fixed address of the shipped files of fsys, with the
 // files that hold it, in three steps. (1) Each match of repoAddress, with one dot at its
 // end cut, in the text of each .ts file of extension/src/, each .go file of
-// internal/version/ that is no test file, install.sh, README.md, and each file
+// internal/version/ that is no test file, each file of .github/ (the fault form holds the
+// address of SECURITY.md; Q8 of #515), install.sh, README.md, and each file
 // docs/user/*.md. (2) Less a match with /releases/ (it opens only after its release, and
 // TestSupportListMatchesTheBuild and the asset compare of PUB cover it), a match that ends
 // with .git, and the match that equals version.DocsBase, a folder and no page. (3) And
@@ -684,6 +685,7 @@ func shippedAddresses(t *testing.T, fsys fs.FS) map[string][]string {
 	for dir, want := range map[string]func(string) bool{
 		"extension/src":    func(p string) bool { return strings.HasSuffix(p, ".ts") },
 		"internal/version": isGo,
+		".github":          func(string) bool { return true },
 	} {
 		err := fs.WalkDir(fsys, dir, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && want(p) {
