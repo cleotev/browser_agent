@@ -158,14 +158,15 @@ All work after PUB continues in the private repository `cleotev/browser_agent-de
 
 These are the steps of each release after 0.5.0, in this order. A code repair after a tag follows this part too. A subagent does each step on the word of the person, as in "PUB".
 
-1. The gate steps G1, G2, IMG, G3, SIZE, and REL again, on the release commit of the new version ("Before a release"). No later step starts before they pass.
-2. The public commit. REL makes the public tree with `make public-tree PUBLIC_DIR=<dir>`, where `<dir>` is a new clone of the public repository, and makes one local commit `LBA <VERSION>` in it, as the part "The public tree" says.
-3. The tag `v<VERSION>` on that commit. A pushed tag never moves, and a published asset is never replaced.
-4. The push of `main` and of the tag to the public repository `cleotev/browser_agent`.
-5. `make check-addresses`, after the push and before the release is made. An address that is not 200 stops the steps here, and a document commit repairs it.
-6. The GitHub release `v<VERSION>`, with the four assets of the REL run and with the changelog entry of the version as its text, as in "PUB", step 8.
-7. The compare of the SHA-256 of each published asset with the REL record, as in "PUB", step 9.
-8. A second run of the install command on the release build, with the new version, in a new tart guest (row KS8 of the guest rows, `test/acceptance/m5/guest/`): exit 0, `lba version` prints the new version, the registration file does not change, and the next session works.
+1. The README and the support list name the new version (the answer of the person of 2026-12-09). Update the zip address and the zip name of `README.md`, and each other place of it that names the release, and the version line of `docs/user/SUPPORT.md` ("This list is for LBA <VERSION>.") to the new `VERSION`, and run `make test`: `TestSupportListMatchesTheBuild` fails while one of them has the old version. Do it before the commit of "Before a release", step 4, so that the release commit, the gate steps, and REL have the new lines.
+2. The gate steps G1, G2, IMG, G3, SIZE, and REL again, on the release commit of the new version ("Before a release"). No later step starts before they pass.
+3. The public commit. REL makes the public tree with `make public-tree PUBLIC_DIR=<dir>`, where `<dir>` is a new clone of the public repository, and makes one local commit `LBA <VERSION>` in it, as the part "The public tree" says.
+4. The tag `v<VERSION>` on that commit. A pushed tag never moves, and a published asset is never replaced.
+5. The push of `main` and of the tag to the public repository `cleotev/browser_agent`.
+6. `make check-addresses`, after the push and before the release is made. An address that is not 200 stops the steps here, and a document commit repairs it.
+7. The GitHub release `v<VERSION>`, with the four assets of the REL run and with the changelog entry of the version as its text, as in "PUB", step 8.
+8. The compare of the SHA-256 of each published asset with the REL record, as in "PUB", step 9.
+9. A second run of the install command on the release build, with the new version, in a new tart guest (row KS8 of the guest rows, `test/acceptance/m5/guest/`): exit 0, `lba version` prints the new version, the registration file does not change, and the next session works.
 
 ## A release with a new protocol version
 

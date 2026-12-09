@@ -84,6 +84,8 @@ LBA cannot stop a program that runs as you. Such a program can read the secrets 
 
 Chrome shows some bubbles and dialogs of its own, outside the page, for example "Save password?" after a `type_secret` (from general knowledge of Chrome). LBA does not see them, and the agent cannot answer them. LBA never hides a dialog or a bubble of Chrome, and it never changes a Chrome setting to hide one. LBA does not see a native permission prompt of Chrome either, for example for the camera or the location. The agent can give such a tab to you with `hand_over`.
 
+A prompt of Chrome for the camera, the location, notifications, or printing is answered by you in Chrome, and LBA gives no hand-over for it.
+
 ## The debugger bar
 
 While LBA controls a tab, Chrome shows its debugger bar (from general knowledge of Chrome). Chrome shows one such bar at a time, and Cancel on the debugger bar can wait behind the bar "Continue where you left off" until you close that bar (from the Chromium source, and a test run of LBA on Chrome 156 on 2026-11-07). LBA cannot see the bars of Chrome, so it gives no sign for a held bar. Stop works without the bar.
