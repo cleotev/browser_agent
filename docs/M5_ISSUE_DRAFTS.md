@@ -7511,12 +7511,13 @@ The snapshot part of UC25 is in #490 (AM19). This issue has the text part.
 - `test/acceptance/M5.md`: a check that each gate step of plan 10.3 and 14.4 has its part.
 - One test of each relative link of `README.md` and `docs/user/*.md`. The test also fails for a link to a private path, so that it passes in the public tree (AM37).
 - The M4 gate records T23R, P, and HOST2 of spec 17.5, and the sentence "Not run: P." of `test/acceptance/M4.md`: each gets its run of 2026-12-06 (plan 4.6, Q10).
+- The path of the VM share with the account name of the author in the public files: the name becomes `<account>`, and `TestPublicTree` fails on such a path (the answer of the person of 2026-12-08; step 18).
 
 **Out:**
 - The public suffix list refresh. It is in #490, so that the published build has the new snapshot (AM19).
 - The records of S1 and INV-G. Each gate step writes its own in `test/acceptance/M5.md` (AM19, AM59, AM71). The values of each other gate record (the orchestrator, after each step).
 - Spec section 17.6 itself and its tables (#480), and the dated decisions that an issue adds with its change: the parts of `lba doctor` (#487) and of `lba uninstall` (#488) with their line forms and texts (AM55), the start of the host (#494), `file_upload` (#496), and the three spec texts of TMS-31 (#509).
-- `release/private.txt`, the target `make public-tree`, `TestPublicTree`, the target `make vulncheck`, and `docs/RELEASE.md` (#484). This issue reads `release/private.txt` and names the others.
+- `release/private.txt`, the target `make public-tree`, `TestPublicTree`, the target `make vulncheck`, and `docs/RELEASE.md` (#484). This issue reads `release/private.txt` and names the others. The one exception is the check of step 18 in `TestPublicTree`.
 - The value of each fixed address. The owner of the shipped file sets it (#484, #486, #489, #505, #506). This issue lists the addresses and tests them.
 - A run of `make check-addresses` that passes. The addresses open only after gate step PUB, and PUB runs the target (AM38).
 - The investigation records (#482) and the guest kit (#512).
@@ -7642,6 +7643,8 @@ Line numbers are for a672bd5. #479 gives the corrections, also for the lines tha
 
 17. **The three M4 gate records that `main` states as not run (plan 4.3, row 34; plan 4.6, Q10).** In `BROWSER_AGENT_SPEC.md`, section 17.5, the part "Gate records", the rows T23R, P, and HOST2 have the status `not run` (`:2144-2146`), and the items 7 to 9 below the table say "not run" (`:2155-2157`). `test/acceptance/M4.md` has the three runs of 2026-12-06 (UTC), each with the result pass (the parts "T23R" at `:532`, "P" at `:627`, and "HOST2" at `:818`), and its part "Run of record" still says "Not run: P." (`:1103`). Set the status of each of the three rows to `verified`, and write the record of each run in its item, in the place of the words "not run": the date, the commit, and the result, each copied from its part of `test/acceptance/M4.md`. In `test/acceptance/M4.md`, correct only the sentence at `:1103`, so that it names the run of P. This is the change of a status that the rule of the table orders, and it removes no first text of a decision. Write no value that the parts of `test/acceptance/M4.md` do not have.
 
+18. **The path of the VM share in the public files (the answer of the person of 2026-12-08).** #484 wrote the home of the author as `~` in the public gate records (plan 4.1, item 6; AM62). The public files still name the folder of the author as the VM of the agents mounts it: `/Volumes/My Shared Files/` and then the account name of the author. `git grep -n 'My Shared Files'` over the public files (each tracked file that `release/private.txt` does not name) gives the list on the merged tree. On `project/15` at 6e5003b it has 26 lines, in `BROWSER_AGENT_SPEC.md`, `docs/RELEASE.md`, `test/acceptance/M1.md`, `test/acceptance/M3.md`, `test/acceptance/M4.md`, `test/acceptance/m3/base.md`, `test/acceptance/m3/spikes.md`, and `test/investigate/m4/README.md`. In each such path, write `<account>` in the place of the account name, and change no other word of the line. A line that has no account name after the share (for example `/Volumes/My Shared Files/...`, or a line that names the search itself) stays. `TestPublicTree` (`cmd/lba/build_test.go`, #484) gets one more check: a public file with `/Volumes/My Shared Files/` and then a name that is not `<account>` and not `...` fails the test, with the file and the line. The search by hand of the part "PUB" of `docs/RELEASE.md` stays. This is the rule of AM62 for one more form of the same path. It changes no value of a record.
+
 ## Blocked by
 - #479
 - #480, #481, #482, #483, #484, #485, #486, #487, #488, #489, #490, #491, #492, #493, #494, #496
@@ -7677,8 +7680,9 @@ Proves: UC25
 - [ ] `go test -count=1 ./cmd/lba/ -run 'TestFixedAddresses'` passes. With one line taken out of `release/addresses.txt`, it fails and names the address and the shipped file. With one line added that no shipped file holds, it fails and names the line. With `FAULT_GUIDE_URL` of the extension changed to another file name, it fails. The test opens no network connection.
 - [ ] `make -n check-addresses` prints the `curl -fsI` line, and `make test` does not run the target. One run of `make check-addresses` before gate step PUB exits with a code that is not 0 and prints the code and the first address.
 - [ ] Each fact that no run and no source shows is marked "unverified" or "from general knowledge".
-- [ ] `git diff --stat m5 -- cmd internal schema extension ':!cmd/lba/docs_test.go'` is empty: this issue changes no public suffix list file and no code.
+- [ ] `git diff --stat m5 -- cmd internal schema extension ':!cmd/lba/docs_test.go' ':!cmd/lba/build_test.go'` is empty: this issue changes no public suffix list file and no code. In `cmd/lba/build_test.go` it changes only `TestPublicTree`, for the check of step 18.
 - [ ] In spec section 17.5, "Gate records", the rows T23R, P, and HOST2 have the status `verified`, the items 7 to 9 have the runs of 2026-12-06 with the values of `test/acceptance/M4.md`, and `rg -n 'Not run: P' test/acceptance/M4.md` returns no match (plan 4.6, Q10).
+- [ ] `git grep -n -E '/Volumes/My Shared Files/[^<.]'` over the public files returns no match, and `TestPublicTree` fails when one public file gets a path of the share with an account name: the pull request shows that failed run (the answer of the person of 2026-12-08).
 - [ ] `make test` passes.
 
 ## Test strategy
