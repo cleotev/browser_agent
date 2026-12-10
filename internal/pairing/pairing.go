@@ -203,6 +203,21 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// Locked runs fn while this process holds the write lock of the pairing file. The
+// audit cap uses it, so that two daemons that start at one time do not both rename
+// the log (spec 17.6, S17). It returns the error of the lock (ErrLockBusy at the
+// time limit, or the error of ctx) and does not run fn then. Else it returns the
+// error of fn. fn must not call Upsert or Confirm: flock excludes a second open
+// file description of the same process too, so that call waits to the time limit.
+func (s *Store) Locked(ctx context.Context, fn func() error) error {
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
 // flockWait polls for flock on fd. It returns the error of ctx, ErrLockBusy after
 // lockLimit, or an error of flock that a new try cannot fix.
 func flockWait(ctx context.Context, fd int) error {

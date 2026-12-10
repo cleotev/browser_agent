@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/policy"
 	"github.com/cleotev/browser_agent/internal/proto"
@@ -59,7 +61,7 @@ func listsOf(t *testing.T, e proto.Envelope) proto.Lists {
 	return lists
 }
 
-// policyOf returns the six policy values of a browser_status block, and fails
+// policyOf returns the eight policy values of a browser_status block, and fails
 // unless each is there.
 func policyOf(t *testing.T, block map[string]any) policyStatus {
 	t.Helper()
@@ -78,10 +80,11 @@ func policyOf(t *testing.T, block map[string]any) policyStatus {
 		User: policy.Status(user), Organization: policy.Status(org),
 		UserRules: count("user_policy_rules"), UserSkipped: count("user_policy_skipped"),
 		OrganizationRules: count("organization_policy_rules"), OrganizationSkipped: count("organization_policy_skipped"),
+		UserTools: count("user_policy_tools"), OrganizationTools: count("organization_policy_tools"),
 	}
 }
 
-// wantEndPolicy fails unless an audit end line has the six policy keys with the
+// wantEndPolicy fails unless an audit end line has the eight policy keys with the
 // values of want.
 func wantEndPolicy(t *testing.T, end map[string]any, want policyStatus) {
 	t.Helper()
@@ -90,6 +93,8 @@ func wantEndPolicy(t *testing.T, end map[string]any, want policyStatus) {
 		"user_policy_rules": float64(want.UserRules), "user_policy_skipped": float64(want.UserSkipped),
 		"organization_policy_rules":   float64(want.OrganizationRules),
 		"organization_policy_skipped": float64(want.OrganizationSkipped),
+		"user_policy_tools":           float64(want.UserTools),
+		"organization_policy_tools":   float64(want.OrganizationTools),
 	} {
 		if got, ok := end[key]; !ok || got != v {
 			t.Errorf("end line: %s = %v (present %v), want %v", key, got, ok, v)
@@ -155,7 +160,7 @@ func TestHelloUserThenOrganization(t *testing.T) {
 	const text = "## Block\n- %[1]s.example\n## Ask names\n- %[1]s name\n## Ask autocomplete\n- %[1]s-token\n" +
 		"## Ask paths\n- %[1]s-path\n## Block categories\n- adult\n## Category piracy\n- %[1]s-site.example\n"
 	parse := func(who string, source proto.ErrorSource) policy.File {
-		f := policy.Parse([]byte(strings.ReplaceAll(text, "%[1]s", who)), source)
+		f := policy.Parse([]byte(strings.ReplaceAll(text, "%[1]s", who)), source, nil)
 		if f.Status != policy.StatusOK || f.Rules != 6 {
 			t.Fatalf("%s: status %s, rules %d", who, f.Status, f.Rules)
 		}
@@ -222,8 +227,8 @@ func writeProfiles(t *testing.T, n int) {
 func setPolicy(h *testDaemon, user, organization string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.policy = newPolicyState(policy.Parse([]byte(user), proto.SourceUser),
-		policy.Parse([]byte(organization), proto.SourceOrganization))
+	h.policy = newPolicyState(policy.Parse([]byte(user), proto.SourceUser, nil),
+		policy.Parse([]byte(organization), proto.SourceOrganization, nil))
 }
 
 // TestHelloTooLargeSendsEmptyLists: a user file with the status ok and a long
@@ -474,7 +479,7 @@ func TestBrowserStatusPolicyStates(t *testing.T) {
 	}
 }
 
-// TestBrowserLaunchResultHasPolicy: statusOf gives browser_launch the same six
+// TestBrowserLaunchResultHasPolicy: statusOf gives browser_launch the same eight
 // values as browser_status.
 func TestBrowserLaunchResultHasPolicy(t *testing.T) {
 	h := startDaemon(t, withUserPolicy(t, countSample))
@@ -488,15 +493,15 @@ func TestBrowserLaunchResultHasPolicy(t *testing.T) {
 		t.Fatalf("result %s: %v", o.Result, err)
 	}
 	if result["user_policy"] != "ok" || result["user_policy_rules"] != 6.0 || result["user_policy_skipped"] != 4.0 ||
-		result["organization_policy"] != "none" || result["started"] != true {
+		result["organization_policy"] != "none" || result["user_policy_tools"] != 0.0 || result["started"] != true {
 		t.Errorf("result = %v", result)
 	}
 }
 
 // TestAuditStatusPolicyKeys reads the audit file. The end line of a
-// browser_status call has the two status keys and the four counts, also for a
+// browser_status call has the two status keys and the six counts, also for a
 // call that returns no_browser, and each count is there when it is 0. The end
-// line of a tab_list call has none of the six.
+// line of a tab_list call has none of the eight.
 func TestAuditStatusPolicyKeys(t *testing.T) {
 	h, cs := startMCPDaemon(t, withUserPolicy(t, countSample))
 	wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeNoBrowser, proto.SourceBuiltin)
@@ -523,7 +528,7 @@ func TestAuditStatusPolicyKeys(t *testing.T) {
 }
 
 // TestAuditStatusPolicyKeysOfRefusedCall: a browser_status call that ends before
-// its handler has the six keys on its end line too, for bad arguments and for
+// its handler has the eight keys on its end line too, for bad arguments and for
 // the refusal of the loop breaker.
 func TestAuditStatusPolicyKeysOfRefusedCall(t *testing.T) {
 	_, cs := startMCPDaemon(t, withUserPolicy(t, countSample))
@@ -546,4 +551,64 @@ func TestAuditStatusPolicyKeysOfRefusedCall(t *testing.T) {
 	}
 	wantRefusal(t, mcpCall(t, cs, "browser_status", ""), proto.CodeRepeatedFailure, proto.SourceBuiltin)
 	lastEnd(proto.CodeRepeatedFailure)
+}
+
+// TestMCPToolBan is the hand-on of the ## Chain of issue 491. The only input is the
+// text of policy.md in the config folder, with only the section "## Block tools".
+// The tool list of a real session has no navigate, a call of it returns
+// tool_blocked with the source user and no line reaches the fake host, and
+// browser_status and its audit end line count the tool. The end line of the refused
+// call has the code and no source key (AM46). A user file that is unsafe gives no
+// ban.
+func TestMCPToolBan(t *testing.T) {
+	const text = "## Block tools\n- navigate\n"
+	// listed returns the names of tools/list, sorted.
+	listed := func(t *testing.T, cs *mcp.ClientSession) []string {
+		t.Helper()
+		list, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, tool := range list.Tools {
+			names = append(names, tool.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	off := []string{"browser_launch", "screenshot", "record_gif", "network_read", "console_read", "eval_js"}
+
+	t.Run("a safe user file", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, withUserPolicy(t, text))
+		f := h.connect(t, "b1")
+		if got, want := listed(t, cs), toolsWithout(append(off, "navigate")...); !slices.Equal(got, want) {
+			t.Errorf("tools = %v, want %v", got, want)
+		}
+		block := mcpCall(t, cs, "navigate", `{"tab_id":12,"url":"http://127.0.0.1:8765/a"}`)
+		wantToolBlocked(t, block, "navigate", proto.SourceUser)
+		h.wantNoLines(t, f)
+		_, end := wantLastPair(t, "navigate")
+		wantEnd(t, end, proto.CodeToolBlocked, nil)
+		if got := slices.Sorted(maps.Keys(end)); !slices.Equal(got, endKeys) {
+			t.Errorf("end keys = %v, want %v", got, endKeys)
+		}
+
+		want := policyStatus{User: policy.StatusOK, Organization: policy.StatusNone, UserTools: 1}
+		if got := policyOf(t, callStatus(t, cs, f, "b1")); got != want {
+			t.Errorf("status = %+v, want %+v", got, want)
+		}
+		_, end = wantLastPair(t, "browser_status")
+		wantEndPolicy(t, end, want)
+	})
+	t.Run("an unsafe user file", func(t *testing.T) {
+		h, cs := startMCPDaemon(t, daemonOpts{before: func(string) { writeUserPolicy(t, text, 0o664) }})
+		f := h.connect(t, "b1")
+		if got, want := listed(t, cs), toolsWithout(off...); !slices.Equal(got, want) {
+			t.Errorf("tools = %v, want %v", got, want)
+		}
+		want := policyStatus{User: policy.StatusUnsafe, Organization: policy.StatusNone}
+		if got := policyOf(t, callStatus(t, cs, f, "b1")); got != want {
+			t.Errorf("status = %+v, want %+v", got, want)
+		}
+	})
 }

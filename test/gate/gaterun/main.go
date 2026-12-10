@@ -1,8 +1,9 @@
 //go:build lbatest
 
-// Command gaterun runs a gate table: the table of M2.2, the rows of M3, or the table of
-// M4. The table is a folder of JSON files, and each row of it is data: the calls, the
-// steps of a person, and the checks. Only a build with the tag lbatest has the command.
+// Command gaterun runs a gate table: the table of M2.2, the rows of M3, the table of
+// M4, or the table of M5. The table is a folder of JSON files, and each row of it is
+// data: the calls, the steps of a person, and the checks. Only a build with the tag
+// lbatest has the command.
 //
 // Usage:
 //

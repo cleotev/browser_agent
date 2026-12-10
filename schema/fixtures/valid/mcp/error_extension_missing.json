@@ -1,0 +1,1 @@
+{"events":[],"code":"extension_missing","message":"no extension connected from this profile","fix":"Ask the user to install the LBA extension in this Chrome profile and to run `lba register`.","source":"builtin"}

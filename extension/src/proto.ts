@@ -1,7 +1,7 @@
 // Envelope types of the inner links, written by hand from
 // schema/messages.schema.json. The tests in test/ compare them with the schema.
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const ERROR_CODES = [
   "no_browser",
@@ -41,6 +41,8 @@ export const ERROR_CODES = [
   "script_off",
   "not_recording",
   "clipboard_denied",
+  "tool_blocked",
+  "file_access_off",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -380,6 +382,7 @@ export interface EventHelloHost extends EventBase {
   name: "hello";
   from: "host";
   protocol_version: number;
+  lba_version: string;
   host_pid: number;
 }
 
@@ -392,10 +395,13 @@ interface EventHelloDaemonBase extends EventBase {
   name: "hello";
   from: "daemon";
   protocol_version: number;
+  lba_version: string;
   client_name: string;
   client_path: string;
   lists: Lists;
   profiles?: Profile[];
+  // macOS refused the read of Local State, and profiles is then [] (spec 17.6, S19).
+  profiles_error?: "no_access";
 }
 
 // The schema has dependentRequired on these three: all present or all absent.

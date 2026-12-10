@@ -2,12 +2,15 @@
 // organization (spec 17.4, Policy files and block lists). A file adds rules to the
 // built-in lists of the extension, and each rule carries the source of its file.
 // The daemon reads both files once at start and sends the rules in its hello.
+// The section "## Block tools" bans tools by name. Its items never travel: the
+// daemon enforces them alone (spec 17.6, S15).
 //
 // A file is Markdown with "## " sections and "- " items. Each other line is
 // ignored. Parse holds the item forms, and file.go holds the file checks.
 package policy
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,7 +23,7 @@ type Status string
 
 const (
 	StatusNone     Status = "none"      // No file.
-	StatusOK       Status = "ok"        // The file passed its checks. Rules holds what it gave.
+	StatusOK       Status = "ok"        // The file passed its checks. Rules and Tools hold what it gave.
 	StatusUnsafe   Status = "unsafe"    // A failed owner or mode check, or a file that cannot be read.
 	StatusTooLarge Status = "too_large" // Over a limit.
 )
@@ -32,9 +35,9 @@ const (
 	MaxFileBytes = 1 << 20 // The whole file.
 )
 
-// Summary is the six policy values of browser_status and of its audit end line
-// (spec 17.4, Policy files, item 8). Both write it with these keys, so the two
-// cannot differ. A value names no file, no path, and no item.
+// Summary is the eight policy values of browser_status and of its audit end line
+// (spec 17.4, Policy files, item 8, and spec 17.6, S15). Both write it with these
+// keys, so the two cannot differ. A value names no file, no path, and no item.
 type Summary struct {
 	User                Status `json:"user_policy"`
 	Organization        Status `json:"organization_policy"`
@@ -42,15 +45,24 @@ type Summary struct {
 	UserSkipped         int    `json:"user_policy_skipped"`
 	OrganizationRules   int    `json:"organization_policy_rules"`
 	OrganizationSkipped int    `json:"organization_policy_skipped"`
+	// The count of the tools that "## Block tools" of each file bans. A tool item is
+	// in no _rules count, and a drop of the lists of a file keeps its count (AM10).
+	UserTools         int `json:"user_policy_tools"`
+	OrganizationTools int `json:"organization_policy_tools"`
 }
 
 // File is the result of one policy file. A status other than StatusOK has no
-// list, no count, and no line.
+// list, no tool, no count, and no line.
 type File struct {
 	Status  Status
-	Rules   int         // The items that the reader took.
+	Rules   int         // The items that the reader took, but the tool items (Tools).
 	Skipped int         // The item lines that it left out.
 	Lists   proto.Lists // Each item has the source of the file.
+
+	// Tools holds the tool names of "## Block tools" that the reader took, in file
+	// order, each one time. They never travel: the daemon enforces them alone (spec
+	// 17.6, S15).
+	Tools []string
 
 	// SkippedLines holds the 1-based line of the first items that were left out,
 	// maxSkippedLines at most, for the log. A log line names a line number and
@@ -67,6 +79,7 @@ const (
 	kindPaths               // ## Ask paths
 	kindCategories          // ## Block categories
 	kindCategory            // ## Category <name>
+	kindTools               // ## Block tools
 )
 
 const (
@@ -84,8 +97,11 @@ var categories = map[string]bool{"financial": true, "adult": true, "piracy": tru
 // Parse reads the text of a policy file and gives each item this source. It
 // returns StatusOK or StatusTooLarge. The limits count only the items of the
 // known sections: an item under an unknown section, or before the first section,
-// is left out and counted, and it never travels.
-func Parse(data []byte, source proto.ErrorSource) File {
+// is left out and counted, and it never travels. tools holds the names that a
+// "## Block tools" item can have. An item with another name is left out and
+// counted, as an item that does not fit its section, so with a nil tools each item
+// of that section is left out.
+func Parse(data []byte, source proto.ErrorSource, tools map[string]bool) File {
 	if len(data) > MaxFileBytes {
 		return File{Status: StatusTooLarge}
 	}
@@ -111,7 +127,12 @@ func Parse(data []byte, source proto.ErrorSource) File {
 			if items++; items > MaxItems || len(text) > MaxItemBytes {
 				return File{Status: StatusTooLarge}
 			}
-			taken = plainText(text) && addItem(&f.Lists, kind, category, text, source)
+			if kind == kindTools && f.addTool(text, tools) {
+				// A tool item that is taken is no rule, because it never travels
+				// (AM10). len(f.Tools) is the count of the tools.
+				continue
+			}
+			taken = kind != kindTools && plainText(text) && addItem(&f.Lists, kind, category, text, source)
 		}
 		if taken {
 			f.Rules++
@@ -187,6 +208,8 @@ func sectionOf(name string) (kind int, category string) {
 		return kindPaths, ""
 	case "block categories":
 		return kindCategories, ""
+	case "block tools":
+		return kindTools, ""
 	}
 	if c, ok := strings.CutPrefix(name, categoryPrefix); ok && categories[c] {
 		return kindCategory, c
@@ -236,6 +259,20 @@ func addItem(l *proto.Lists, kind int, category, text string, source proto.Error
 			return false
 		}
 		l.BlockCategories = append(l.BlockCategories, proto.BlockCategoryItem{Category: name, Source: source})
+	}
+	return true
+}
+
+// addTool takes one item of "## Block tools". The name is made lower case, as the
+// items of the other token sections. A name that is not ASCII, or not in tools,
+// stays out. A second item with one name is taken and adds nothing.
+func (f *File) addTool(text string, tools map[string]bool) bool {
+	name, ok := lowerASCII(text)
+	if !ok || !tools[name] {
+		return false
+	}
+	if !slices.Contains(f.Tools, name) {
+		f.Tools = append(f.Tools, name)
 	}
 	return true
 }

@@ -1,6 +1,6 @@
 # Developer setup
 
-These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The sections after it are for later use: the config file, the site permissions, the policy file, the secrets file, the handover, the page scripts, the recordings, the limits of M2.2 and of M4, Stop and Resume, the faults of the M2.2 and M4 tools, a new build, and a move or a removal.
+This guide is for a developer who builds LBA from this repository. A person who only uses LBA reads `README.md` and the files of `docs/user/`, and needs no step of this guide. These steps set up a development copy of the LBA extension in Chrome. The first release is macOS arm64 and Google Chrome only. They also register the program and add the MCP client entry. Do the sections in order, through "MCP client entry". The sections after it are for later use: the config file, the site permissions, the policy file, the secrets file, the handover, the page scripts, the recordings, the limits of M2.2 and of M4, Stop and Resume, the faults of the M2.2 and M4 tools, a new build, and a move or a removal.
 
 ## Extension ID
 
@@ -10,12 +10,14 @@ Extension ID: `agmbedgicndepfbaimjnlidgbflgijio`
 
 ## Clone
 
-The repository is private, so you need a GitHub account with access. The M4 issues merge into the branch `project/14`, `project/14` then goes into `m4`, and the merge of `m4` into `main` stays with the person (plan D1 of `docs/M4_PROJECT_PLAN.md`). On 2026-12-04 `m4` was still at `defc0be`, the start of the board, so until `project/14` goes into `m4`, use `--branch project/14` in the command below. M2.2 and M3 are merged into `main`.
+From the release 0.5.0, development is in the private repository `cleotev/browser_agent-dev`, on the branch `m5`, so you need a GitHub account with access to it (plan AM37 of `docs/M5_PROJECT_PLAN.md`). The M5 issues merge into the branch `project/15`, `project/15` then goes into `m5`, and the work of milestone M-C stays on `m5`. On 2026-12-08 `m5` was still at `8ebb7a7`, the start of the board, so until `project/15` goes into `m5`, use `--branch project/15` in the command below. M2.2, M3, and M4 are merged into `main`. The public repository `cleotev/browser_agent` gets one commit for each release, and document commits. No branch of the private repository goes to the public repository, so the merge of `m5` into `main` is not the release path, and that merge stays with the person (plan D23 of M5). Before gate step PUB, the private repository still has the name `cleotev/browser_agent`: until PUB, use that name in the command below, and the folder is `browser_agent`.
 
 ```sh
-git clone --branch m4 https://github.com/cleotev/browser_agent.git
-cd browser_agent
+git clone --branch m5 https://github.com/cleotev/browser_agent-dev.git
+cd browser_agent-dev
 ```
+
+`docs/RELEASE.md` has the steps of a release (plan AM54 of M5).
 
 Run the commands in this file from this folder.
 
@@ -44,13 +46,15 @@ make vet
 
 `make test` runs all the Go tests and the extension tests. During the work on one issue, use `make test-fast`, which runs only the unit tests of `internal/`, with and without the tag `lbatest`, and of the extension. `make test` then runs one time before a merge (spec 10.1, rule 5). The gate runs are not part of either target.
 
+`make package` removes `extension/dist/`, builds, and writes the extension zip of a release, `release/lba-extension-<VERSION>.zip`, which git ignores (spec 17.6, **Extension package**).
+
 ## The extension key (one time, already done)
 
 The key was made on 2026-11-04. The private key is at `~/.config/lba/extension-key.pem`, with mode 600, in a directory with mode 700. It is not in git, and it must stay out of git. There is no backup of this file. Do not copy it into the repository. `TestNoPrivateKeyTracked` fails if a key file is tracked.
 
 A new clone does not make a key. The public part in `manifest.json` is sufficient to build and load the extension.
 
-If the private key is lost, do not make a new key. The build, the load step, and the extension ID use only the public part in `manifest.json`, and no code in this repository reads the private file. So every step in this file still works. A packed `.crx` with this ID needs the private key (from general knowledge, unverified). M1 to M4 use "load unpacked", so they pack nothing.
+If the private key is lost, do not make a new key. The build, the load step, and the extension ID use only the public part in `manifest.json`, and no code in this repository reads the private file. So every step in this file still works. A packed `.crx` with this ID needs the private key (from general knowledge, unverified). M1 to M4 use "load unpacked", so they pack nothing. M5 also uses "load unpacked": `make package` makes a zip of the folder, and no `.crx` (plan AM65 and AM67 of M5).
 
 **Do not make a new key.** A new key changes the extension ID, and a new ID breaks `allowed_origins` in the native messaging registration file.
 
@@ -73,6 +77,8 @@ This record shows the recipe that made the key. It refuses to overwrite a key th
 The ID is the first 32 hex digits of the SHA-256 of the public key in DER form, with the digits 0 to f changed to the letters a to p.
 
 ## Load unpacked
+
+Decision of 2026-12-06 (ruling P9 of the person, plan AM65 of M5): the submittal to the Chrome Web Store is waived for now, so a person who only uses LBA installs the extension from the release zip `lba-extension-<VERSION>.zip` with "load unpacked", as `README.md` says. The steps below for a developer do not change.
 
 1. Open `chrome://extensions`.
 2. Turn on Developer mode.
@@ -142,7 +148,7 @@ The file has the form `{"mcpServers": {"lba": {"command": "<full path>", "args":
 - The spike command read stdin from `/dev/null`: with no stdin from a pipe, a `-p` run waits 3 seconds and warns on stderr (`spikes.md`, "The base command of R1"). Add `< /dev/null` to the command above when it runs with no pipe on stdin.
 - The M3 templates are in `test/acceptance/m3/clients/claude/`: `client.json` (the command), `mcp.json` (the entry on a scratch Chrome), and `mcp-real.json` (the entry in the real profile).
 
-To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped`), and `label` and `profile` are `null` for an unpaired browser. In M4, `protocol_version` is 4 (#398; it was 3 in M2.2), and `permissions` is still `"site permissions (M2.2)"` (`internal/daemon/tool_status.go`). The section "Policy file" explains the six policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
+To check the entry, start a new client session, open Chrome in one profile that has the extension, and ask the client to call `browser_status`. The result has a `browser` key (`name`, `label`, `os`, `host`, `profile`, `chrome_version`) and a `result` key (`paired`, `protocol_version`, `extension_version`, `lba_version`, `host_version`, `group`, `permissions`, `user_policy`, `organization_policy`, `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, `organization_policy_skipped`, `user_policy_tools`, and `organization_policy_tools`), and `label` and `profile` are `null` for an unpaired browser. In M5, `protocol_version` is 5 (#480; it was 4 in M4), `lba_version` is the release version of the program, `host_version` is the `lba_version` of the native host of the link, or `null` when the host sent none, and `permissions` is `"site permissions"` (`internal/daemon/tool_status.go`). The section "Policy file" explains the eight policy keys. While the agent is stopped, `result` also has `stopped: true` (see "Stop and Resume"). An unpaired browser still runs the tools.
 
 - `no_browser`: no connected browser. Check that Chrome is open in a profile that has the extension, and that you did "Register the program" and "Restart Chrome".
 - `ambiguous_browser`: two connected browsers and no choice. Follow the `fix` text. With two unpaired browsers, it says to close the windows of the other profile.
@@ -277,7 +283,7 @@ Other prompts:
 
 ## Policy file
 
-A policy file adds rules to the built-in rules of the extension. It can block a site or a category, add sites to a category, and add names, `autocomplete` values, and path segments that ask before an action. It only adds rules: it cannot turn off a site prompt or a protected-action prompt.
+A policy file adds rules to the built-in rules of the extension. It can block a site or a category, ban a tool, add sites to a category, and add names, `autocomplete` values, and path segments that ask before an action. It only adds rules: it cannot turn off a site prompt or a protected-action prompt.
 
 - Your file is `~/.config/lba/policy.md`, or `$LBA_HOME/policy.md` with `LBA_HOME` set. The file of the organization is `/Library/Application Support/lba/policy.md`. A missing file is normal.
 - The daemon reads both files at its start only, so an edit counts from the next client session (spec section 6, item 3).
@@ -296,6 +302,7 @@ The file is Markdown (D43):
 | `## Ask paths` | One path segment, with no `/`. |
 | `## Block categories` | `financial`, `adult`, or `piracy`. |
 | `## Category financial`, `## Category adult`, `## Category piracy` | Sites to add to that category. |
+| `## Block tools` | A tool name, in any case, such as `eval_js`. `docs/user/GUIDE.md`, "Block a tool", explains it. |
 
 A sample:
 
@@ -326,7 +333,7 @@ Limits (D44, A6; spec 17.4, Policy files, item 7):
 - 2,000 items, 100 bytes for each item, and 1 MiB for the file. The bytes of an item count after the cut of a scheme and of the spaces at its two ends.
 - The limits count each item of a known section, also an item that the reader leaves out. They do not count an item under an unknown section or before the first section.
 - Over any limit, the whole file is `too_large` and gives no rule. One item of 101 bytes in a known section is enough.
-- If the hello to the browser is still too large, the daemon drops your lists first, and your file shows `too_large` with the counts 0 and 0.
+- If the hello to the browser is still too large, the daemon drops your lists first, and your file shows `too_large` with the counts `_rules` and `_skipped` 0. It keeps its `_tools` count and its tool bans (see "The six counts").
 
 `user_policy` and `organization_policy` each show `none` (no file), `ok`, `unsafe`, or `too_large`. Only `ok` gives rules (D44).
 
@@ -357,13 +364,15 @@ These are the forms of ruling R4 and of spec 17.4, Policy files, item 5, as the 
 
 A left-out item gives no error. The status of the file stays `ok`, and the count `_skipped` has the item. The stderr of `lba mcp` names only the line numbers of the left-out items, never their text, for example `lba mcp: user policy: left out 4 items, at lines 3, 4, 14, 16`.
 
-### The four counts
+### The six counts
 
-Beside `user_policy` and `organization_policy`, the result of `browser_status` has `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped` (spec 17.4, Policy files, item 8).
+Beside `user_policy` and `organization_policy`, the result of `browser_status` has `user_policy_rules`, `user_policy_skipped`, `organization_policy_rules`, and `organization_policy_skipped` (spec 17.4, Policy files, item 8), and `user_policy_tools` and `organization_policy_tools` (spec 17.6, S15).
 
 - `_rules` is the count of the items that the reader took. `_skipped` is the count of the items that it left out. A line that is no item is in neither count.
-- A file whose status is not `ok` (`none`, `unsafe`, or `too_large`) gives no rule and has the counts 0 and 0.
-- The audit `end` line of each `browser_status` call has the same six values. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
+- `_tools` is the count of the tools that the section `## Block tools` of the file bans. A tool item is in no `_rules` count. An unknown tool name counts in `_skipped`, and so does `browser_status`, which cannot be banned. A name that comes two times counts one time. `docs/user/GUIDE.md`, "Block a tool", explains the section `## Block tools`.
+- A file whose status is not `ok` at the read (`none`, `unsafe`, or `too_large`) gives no rule and no ban, and its counts `_rules`, `_skipped`, and `_tools` are 0.
+- When the hello is still too large and the daemon drops the lists of a file (the limits above), the file shows `too_large` with `_rules` and `_skipped` 0, but it keeps its `_tools` count and its bans, because a ban does not travel in the hello (spec 17.6, S15; plan AM10 of M5).
+- The audit `end` line of each `browser_status` call has the same eight values: the two statuses and the six counts. The audit log is `~/Library/Application Support/lba/audit.jsonl`.
 
 For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4`. The reader leaves out `*.example.com`, `a b.example`, `news`, and `other.example`.
 
@@ -389,7 +398,7 @@ For example, this file gives `user_policy_rules: 6` and `user_policy_skipped: 4`
 ### Check a rule after an edit
 
 1. Start a new client session, because the daemon reads the file only at its start.
-2. Let the agent call `browser_status`. Read `user_policy` and the two counts of your file: the status must be `ok`, and `user_policy_skipped` must be 0. Else compare your items with the forms above.
+2. Let the agent call `browser_status`. Read `user_policy` and the counts of your file: the status must be `ok`, and `user_policy_skipped` must be 0. Else compare your items with the forms above.
 3. Let the agent open a tab and `navigate` to one blocked site. Expect `site_blocked` with `source: user`, and the message "This site is blocked (source: user)." The block check comes before any request (spec 17.4, Policy files and block lists, item 9), and it comes before the site check (spec 17.4, Order of the checks), so no site prompt shows.
 
 ### The limit
@@ -493,11 +502,11 @@ With `dev_tools` on, `record_gif` records the steps of a task in one tab: `op: s
 
 ## Limits of M2.2
 
-These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has more limits of the code. It also has the two items below on the date of the public suffix list snapshot (item 16; ruling R18; spec 17.4, Secrets, item 16) and on the memory of sent secret values for each daemon (item 17; ruling R7 (2); spec 17.4, Secrets, items 8 and 10).
+The limits for a person who uses LBA are in `docs/user/LIMITS.md`. These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 17.4, Recorded limits, has more limits of the code. It also has the two items below on the date of the public suffix list snapshot (item 16; ruling R18; spec 17.4, Secrets, item 16) and on the memory of sent secret values for each daemon (item 17; ruling R7 (2); spec 17.4, Secrets, items 8 and 10).
 
 - A tab that an agent tab opens: the extension checks its first URL against the block lists, and on a match it closes the tab. The first request of such a tab is not under the session rules, so a redirect of that first request can load a blocked site one time (R13). The redirect case is inferred from the rule, not tested live.
 - A tab that an agent tab opens, and a `tab_add` tab, have no tree read at their load. So the sticky match and the CAPTCHA check have no first read for them (R13).
-- A reload or an update of the extension leaves a held download paused with no prompt. End it on the downloads page of Chrome, `chrome://downloads` (the address is from general knowledge). Until M5 the extension is loaded unpacked, and a Reload on `chrome://extensions` (step 1 of "After a new build") is such a reload (R18).
+- A reload or an update of the extension leaves a held download paused with no prompt. End it on the downloads page of Chrome, `chrome://downloads` (the address is from general knowledge). Until M5 the extension is loaded unpacked, and a Reload on `chrome://extensions` (step 1 of "After a new build") is such a reload (R18). From M5 the extension of a release is loaded unpacked too, from the release zip, so the reload of an upgrade is such a reload (plan AM65 of M5).
 - The same reload drops the masked nodes while a field can still hold its secret (R18). Then only the memory of the daemon that typed the value (values of 6 or more characters, R7 (2)) hides it in a result, and `screenshot` is not refused. This is inferred from the rules, not tested live.
 - The snapshot of the public suffix list has a date: 2026-11-23 (`PSL_VERSION = "2026-11-23_11-59-57_UTC"` in `extension/src/psl_data.ts`). Refresh it at each milestone: fetch `public_suffix_list.dat` by hand from `https://publicsuffix.org/list/public_suffix_list.dat`, run `node extension/scripts/gen_psl.mjs <public_suffix_list.dat>`, and commit the new `psl_data.ts` and the new snapshot date in `NOTICE` (R18, #251). A suffix that is newer than the snapshot can make two sites of one host provider count as one site. That consequence is inferred from the site rule (D20), not tested live. M4 refreshed the snapshot (see "Limits of M4").
 - The side panel shows no policy state (R4; see "Policy file", "The limit").
@@ -505,10 +514,10 @@ These are recorded limits of M2.2, each with its ruling of plan section 8. Spec 
 
 ## Limits of M4
 
-These are recorded limits of M4 that a person meets. Spec 17.5, Recorded limits, holds the product limits of M4 in full. An item below with an item number comes from that list. The other items come from the plan or the records that the item names.
+The limits for a person who uses LBA are in `docs/user/LIMITS.md`. These are recorded limits of M4 that a person meets. Spec 17.5, Recorded limits, holds the product limits of M4 in full. An item below with an item number comes from that list. The other items come from the plan or the records that the item names.
 
 - `file_upload` refuses each path in a folder of keys, passwords, or LBA with `path_blocked` (see "Faults of the M2.2 and M4 tools"). It does not see a hard link to a file inside a refused folder, or a change of the file between the check of the daemon and the read of Chrome. A client with a shell can read these files with no LBA, so these limits give a page no new path (item 1; plan D22 of M4). A second name of the secrets file or of `accounts.md`, and a second name of a refused folder, such as the firmlink `/System/Volumes/Data/Users/<user>`, still get `path_blocked` (#404).
-- `file_upload` works through the debugger only when the extension has the Chrome setting "Allow access to file URLs". An unpacked extension has it by default, so `file_upload` works with "load unpacked" until M5. A packed install needs the person to turn the setting on, and M5 handles that setting (plan section 2.7 of M4; `docs/M4_RESEARCH_NOTES.md`, item 10 of the Chrome APIs, from the Chrome source and docs, verified 2026-11-25). No run used a packed extension.
+- `file_upload` works through the debugger only when the extension has the Chrome setting "Allow access to file URLs". An unpacked extension has it by default, so `file_upload` works with "load unpacked" until M5. A packed install needs the person to turn the setting on, and M5 handles that setting (plan section 2.7 of M4; `docs/M4_RESEARCH_NOTES.md`, item 10 of the Chrome APIs, from the Chrome source and docs, verified 2026-11-25). No run used a packed extension. M5 keeps "load unpacked" (plan AM65 and AM69 of M5), and `file_upload` returns `file_access_off` with a fix that names the setting when the setting is off (spec 17.6, S16; #496).
 - A restart of the extension worker, also at a reload of the extension, ends the network list of each tab and each recording, with no file. The next `network_read` starts a new list and returns `listening: true`, and a `stop` returns `not_recording` (item 3; plan D20 and D38 of M4).
 - The paste chord and `clipboard` use the system pasteboard of macOS, which you share with the agent (plan D35 of M4; INV J3 in spec 17.5, Investigation records). A `clipboard` `write`, a copy chord, or a cut chord replaces the text that you copied. After your allow, a paste chord puts the text that you copied into the page, and a `clipboard` `read` gives it to the agent.
 - `clipboard` reads and writes text only. No gate row has clipboard data that is not text, such as an image or a file (item 2; plan section 2.7 of M4).
@@ -518,6 +527,7 @@ These are recorded limits of M4 that a person meets. Spec 17.5, Recorded limits,
 - In a tab that is not shown, `file_upload` on a control that stands for no single file input opens no file chooser. The call gets `bad_args` with the fix "The tab is not shown, so Chrome opened no file chooser. Ask the user to show the tab, or use hand_over." Show the tab, or do the step when the agent hands the tab over (item 9; #554).
 - Spec 17.5, Recorded limits, has two more items: the time of the GIF encode, which the `stop` call waits for (item 5), and a step back of the system clock (item 6).
 - The snapshot of the public suffix list has a new date: 2026-12-03 (`PSL_VERSION = "2026-12-03_12-11-11_UTC"` in `extension/src/psl_data.ts`; commit 2913d06 of #424; ruling R18 of M2.2, plan D42 of M4). `NOTICE` has the same date. The refresh steps are those of "Limits of M2.2".
+- M5 refreshed the snapshot (2026-12-08, #490): `PSL_VERSION = "2026-12-08_20-45-04_UTC"`, from the upstream commit `46320cb23b6d1c992705ca025e47ff1ec3e2e3a5`. `NOTICE` and the line `Public suffix list snapshot:` of `docs/user/LIMITS.md` have the same date, and an extension test fails when that line differs from `psl_data.ts`.
 - Open issues of the tests and of the harness, filed for the person and not fixed on 2026-12-04: #536 (the test `TestAuditM22StartLines` of `internal/daemon` is flaky: it fails when a random audit id holds `SMS`), #555 (the test `TestBindPickTwoDaemonsOneRecord` is flaky under load in `make test`), and #564 (`gaterun`: a wait for a control with `gone: true` passes when its scope is missing).
 
 ## Stop and Resume
@@ -572,6 +582,12 @@ Each failure has a `fix` text. Follow it. M2.1 added codes such as `stale_ref`, 
 
 ## After a new build
 
+`lba version` prints the version of the build, its commit, its protocol version, and its Go toolchain, one on each line (spec 17.6, S8):
+
+```sh
+./lba version
+```
+
 Do these steps after each `make build` of a new version, for example the first build of M2.2 on a computer that ran M2.1, or the first build of M4 on a computer that ran M3:
 
 1. Open `chrome://extensions` in each profile that has the extension, and click Reload on the card of Local Browser Agent. Chrome then runs the new `extension/dist/`.
@@ -582,9 +598,11 @@ Do these steps after each `make build` of a new version, for example the first b
 2. Restart Chrome, as in "Restart Chrome". Chrome then starts the native host from the new `lba`.
 3. Start a new session of each MCP client. The client then starts the new `lba mcp`.
 
-The protocol version of M4 is 4, that of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`, and the message has both numbers (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
+The protocol version of M5 is 5, that of M4 is 4, that of M2.2 is 3, that of M2.1 is 2, and that of M1 is 1. The daemon `lba mcp` checks the version of the native host and of the extension, and the extension checks the version of the daemon. Until all three have the new build, each tool call returns `protocol_mismatch`: the message has the release version and the protocol number of both sides, and the `fix` names the older side (spec section 17.1, Protocol mismatch). Follow its `fix` text. A new `make build` in this folder keeps the path of `lba`, so it needs no new `./lba register`.
 
 ## After a move, or to remove LBA
+
+For a fault, run `./lba doctor` first. It only reads: it checks the platform, Chrome, the registration file, the extension in each profile, the folders of LBA, and the policy files, prints `ok`, `note`, or `fault` for each check with a `fix:` line under each fault, and exits 1 on a fault (spec 17.6, S9). `docs/user/FAULTS.md` has each fault.
 
 The extension ID stays the same after a move, because it comes from the `key` field. The path of the program does not. After you move this folder or the program:
 
@@ -601,4 +619,6 @@ To remove the registration:
 
 It prints `removed <file>`, or `not registered: <file>` if there is no file.
 
-This removes only the registration. A client with an entry still starts `lba mcp`, so also remove the client entry (`claude mcp remove --scope user lba` for Claude Code). Then remove the extension in `chrome://extensions` in each profile.
+This removes only the registration. A client with an entry still starts `lba mcp`, so also remove the client entry (`claude mcp remove --scope user lba` for Claude Code). Then remove the extension in `chrome://extensions` in each profile. The gate harness calls `./lba unregister`, so the mode stays (plan D8 of M5).
+
+To remove LBA, run `./lba uninstall` (spec 17.6, S10). It removes the registration file, the socket folder, and the pairing files, asks before it removes the audit log and the recordings, and prints each part that stays: the extension, the entry of each MCP client, the program file, the config folder, and the policy file of an organization. While a client that uses LBA runs, it removes nothing and exits 1, and `--force` goes on. `--remove-logs` and `--keep-logs` answer the question in advance. `docs/user/UNINSTALL.md` has the step for each part that stays.

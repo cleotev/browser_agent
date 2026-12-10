@@ -10,6 +10,7 @@ import {
   ensureBrowserId,
   markAllGone,
   setHostError,
+  setHostTrying,
 } from "./store.js";
 
 export const HOST_NAME = "lba.host";
@@ -17,6 +18,9 @@ export const RETRY_ALARM = "lba-reconnect";
 export const ALARM_PERIOD_MINUTES = 0.5;
 export const RETRY_DELAY_MS = 1_000;
 export const HOOK_LIMIT_MS = 2_000;
+// The quiet time after a pressed try. Chrome has no signal that a port opened (see
+// runTeardown), so a port that is still open after this time counts as connected.
+export const TRY_WAIT_MS = 2_000;
 
 // `stop` is the Stop of the person (spec 17.3, Stop). The stop of #138 calls
 // detachAll with it, and runTeardown never passes it.
@@ -33,6 +37,8 @@ let port: chrome.runtime.Port | null = null;
 let connecting: Promise<void> | null = null;
 let settled: Promise<void> = Promise.resolve();
 let retrySpent = false;
+// The wait of the newest pressed try (retryNow).
+let tryTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function onTeardown(hook: TeardownHook): void {
   teardownHooks.push(hook);
@@ -131,6 +137,42 @@ export async function alarmTick(): Promise<void> {
   if (port === null) return connect();
   retrySpent = false;
   await clearHostError();
+}
+
+// The page message of the button "Try again". It is not on the wire, so the schema has no
+// form for it.
+export interface HostRetryMessage {
+  type: "host_retry";
+}
+
+function isHostRetryMessage(message: unknown): message is HostRetryMessage {
+  const { type } = (message ?? {}) as Partial<Record<keyof HostRetryMessage, unknown>>;
+  return type === "host_retry";
+}
+
+// "Try again" of the block "LBA program" (plan 7.2, rule E11): one connect now, not at the
+// next alarm. A failed try needs no code here: linkLost stores the new fault, which drops
+// `trying`. A worker that stops inside the wait keeps `trying` for a time (spec 17.6,
+// Recorded limits, item 8).
+export async function retryNow(): Promise<void> {
+  clearTimeout(tryTimer); // The timer of an older press must not end this try.
+  await setHostTrying(true); // First, so the panel shows H4 while the try runs.
+  await connect();
+  const tried = port;
+  clearTimeout(tryTimer); // The timer of a press that ran beside this one.
+  tryTimer = setTimeout(() => {
+    // Only the port of this try has been open for the whole wait. A port that the alarm
+    // opened inside it is the case of alarmTick.
+    const ended = tried !== null && port === tried ? clearHostError() : setHostTrying(false);
+    ended.catch(console.error);
+  }, TRY_WAIT_MS);
+}
+
+// The onMessage handler of the button "Try again". A message of another form changes
+// nothing. It returns nothing, because a sendMessage waits on a listener that returns true.
+export function handleHostMessage(message: unknown): void {
+  if (!isHostRetryMessage(message)) return;
+  retryNow().catch(console.error);
 }
 
 export function sendEvent(event: OutboundEvent): boolean {

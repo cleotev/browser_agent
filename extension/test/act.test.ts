@@ -4738,6 +4738,31 @@ test("D35 a point on an icon with its own name inside Buy now gives pattern and 
   assert.deepEqual(moves(run), []);
 });
 
+// #620 (spec 17.4, Protected actions, item 16): a type with a point clicks the point, so the click
+// rules run on the hit node and its nearest named parent before the click, as for a key with a
+// point (A4). The span inside "Buy now" (11) has contenteditable, so it passes the field checks.
+test("#620 a type with a point on a contenteditable span inside Buy now gives the protected prompt with pattern and no Input command before the answer, and after a decline no click and no key go out", async (t) => {
+  const page = protectedPage();
+  page.docs.top.nodes[2].attrs = { contenteditable: "true" };
+  const run = await bootProtected(t, { extra: TYPE_ROW }, page);
+  const typed = { action: "type", point: { x: 110, y: 110 }, text: "hi" };
+  const input = () => sent(run).filter(({ method }) => method.startsWith("Input."));
+
+  const prompt = promptOf(await act(run, "type-1", typed));
+
+  assert.deepEqual({ ...prompt, id: "id" }, { id: "id", ...PROTECTED_GRANT });
+  assert.deepEqual(promptRecords(run), [{ key: `protected:${TAB}::11`, show: { action: "type", name: "Buy now" } }]);
+  assert.deepEqual(input(), [], "no Input command before the answer");
+  assert.deepEqual(sent(run, FOCUS).map(({ params }) => params).at(-1), { enabled: false }, "focus emulation is off at the prompt");
+
+  await answer(run, prompt.id, "decline");
+  const again = await act(run, "type-2", typed);
+
+  assert.deepEqual(again.error, PROTECTED_DECLINED);
+  assert.deepEqual(records(run), [], "the kept decline, with no new prompt");
+  assert.deepEqual(input(), [], "no click and no key");
+});
+
 test("drag asks for a match at either end, and hover sends no DOMSnapshot.captureSnapshot and asks nothing", async (t) => {
   const run = await bootProtected(t, { row: DRAG_ROW });
 

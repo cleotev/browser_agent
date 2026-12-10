@@ -206,7 +206,7 @@ const updateHooks: ClientUpdateHook[] = [];
 const observers: CallObserver[] = [];
 
 // A hello version belongs to a link, and the daemon sends hello on every link.
-const helloVersions = new Map<string, number>();
+const helloVersions = new Map<string, { protocol: number; release: string }>();
 const tabChains = new Map<number, Promise<unknown>>();
 const openRequests = new Map<ToolCall, OpenRequest>();
 const actionEnds = new Map<number, number>();
@@ -263,12 +263,20 @@ export function resetLink(): void {
   helloVersions.clear();
 }
 
-export function mismatchError(daemon: number, extension: number): ProtocolError {
-  const older = daemon > extension ? "the extension" : "lba";
+// The fix of each older side, word for word as the daemon gives them (spec 17.6, Error codes;
+// AM68). A stranger cannot rebuild a side, so each names the step of the person.
+const EXTENSION_OLDER_FIX =
+  "Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome.";
+const DAEMON_OLDER_FIX = "Ask the user to run the LBA install command again, then to start the MCP client again.";
+
+// The refusal of a daemon with another protocol (spec 17.6, protocol_mismatch). `release`
+// is the lba_version of the daemon hello (daemonRelease of #480), or "" for a daemon that sent none (E9).
+export function mismatchError(daemon: number, release: string, extension: number): ProtocolError {
+  const mine = chrome.runtime.getManifest().version;
   return {
     code: "protocol_mismatch",
-    message: `daemon protocol ${daemon}, extension protocol ${extension}`,
-    fix: `Rebuild ${older}, then restart the client.`,
+    message: `version mismatch: the extension ${mine} (protocol ${extension}), the daemon ${release || "unknown"} (protocol ${daemon})`,
+    fix: daemon > extension ? EXTENSION_OLDER_FIX : DAEMON_OLDER_FIX,
     source: "builtin",
   };
 }
@@ -436,7 +444,13 @@ function emit(event: CallEvent): void {
 // that client still can (spec 17.1, Protocol mismatch).
 function daemonVersion(frame: Record<string, unknown>, client: string): number {
   const v = versionOf(frame.v);
-  return v === PROTOCOL_VERSION ? (helloVersions.get(client) ?? v) : v;
+  return v === PROTOCOL_VERSION ? (helloVersions.get(client)?.protocol ?? v) : v;
+}
+
+// The lba_version of the last daemon hello of this client: "" with no hello, or with
+// none or no string in it, as from a build of protocol 4 or less (spec 17.6, S3 and E9).
+export function daemonRelease(client: string): string {
+  return helloVersions.get(client)?.release ?? "";
 }
 
 // One promise chain for each key. A failed step rejects for its caller and does
@@ -808,7 +822,7 @@ function handleRequest(frame: Record<string, unknown>, send: Send): void {
 
   const daemon = daemonVersion(frame, client);
   if (daemon !== PROTOCOL_VERSION) {
-    flight.finish({ error: mismatchError(daemon, PROTOCOL_VERSION) });
+    flight.finish({ error: mismatchError(daemon, daemonRelease(client), PROTOCOL_VERSION) });
     return;
   }
 
@@ -871,10 +885,16 @@ function handleControl(frame: Record<string, unknown>, send: Send): void {
   void runControl({ id, client, name, args: objectOf(frame.args) }, handler, flight);
 }
 
+// The versions are read first, before any other field of the hello, so a hello of a
+// later build with a new or changed field still gives protocol_mismatch (spec 17.6, S3).
 function handleHello(frame: Record<string, unknown>, client: string): void {
-  helloVersions.set(client, versionOf(frame.protocol_version));
+  const versions = { protocol: versionOf(frame.protocol_version), release: text(frame.lba_version) };
+  helloVersions.set(client, versions);
   for (const hook of helloHooks) runHook(hook, { client, lists: frame.lists });
-  upsertClient(client, frame as unknown as EventHelloDaemon)
+  // The record gets the versions of this one read, so the panel shows a skew for each
+  // hello whose calls the check refuses, also one with a malformed protocol_version.
+  const hello = { ...frame, protocol_version: versions.protocol, lba_version: versions.release };
+  upsertClient(client, hello as unknown as EventHelloDaemon)
     .then((update) => {
       for (const hook of updateHooks) runHook(hook, update);
     })

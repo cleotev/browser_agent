@@ -57,7 +57,7 @@ type callRecord struct {
 	Joined  bool
 	Site    string
 
-	// Policy is the six policy values. Only a browser_status call has it: newRecord
+	// Policy is the eight policy values. Only a browser_status call has it: newRecord
 	// sets it, and the handler gives the same values in its result.
 	Policy *policyStatus
 
@@ -218,7 +218,10 @@ func (d *Daemon) observeClient(req mcp.Request) {
 // and a cancelled call neither counts nor clears, because the client drops its
 // result. Two identical calls in flight can pass together, because the count goes
 // up at the end of a call. A stopped answer does not count, because the user ended
-// the call and the same call passes after Resume (spec 17.3, Stop, item 5).
+// the call and the same call passes after Resume (spec 17.3, Stop, item 5). A tool
+// that a policy file bans gets tool_blocked, before the check for a known name and
+// before the argument checks, so the ban holds for each call by name, also of a
+// tool that a setting turned off (spec 17.6, S15 and E10).
 func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		call, ok := callOf(method, req)
@@ -233,7 +236,10 @@ func (d *Daemon) breakLoop(next mcp.MethodHandler) mcp.MethodHandler {
 
 		var res mcp.Result
 		var err error
-		if _, known := d.tools[call.Params.Name]; known {
+		name := call.Params.Name
+		if source, blocked := d.blockedTool(name); blocked {
+			res = d.respond(ctx, "", failed(toolBlocked(name, source)))
+		} else if _, known := d.tools[name]; known {
 			res, err = next(ctx, method, req)
 		} else {
 			res = d.respond(ctx, "", failed(unknownTool(d.toolNames())))
@@ -298,7 +304,15 @@ func repeatedFailure() proto.Error {
 }
 
 // unknownTool returns the refusal of a tool name that is not in names. It does not
-// echo the name. With launch false, names has no browser_launch.
+// echo the name. With launch false, names has no browser_launch, and names has no
+// tool that a policy file bans.
 func unknownTool(names []string) proto.Error {
 	return fieldRefusal("unknown tool", "Call one of these tools: "+strings.Join(names, ", ")+".")
+}
+
+// toolBlocked returns the refusal of a tool that a policy file bans (spec 17.6, S15).
+// name is a name of the tool table, so the message can hold it.
+func toolBlocked(name string, source proto.ErrorSource) proto.Error {
+	return proto.MustError(proto.CodeToolBlocked, "the tool "+name+" is blocked",
+		"Ask the user. A policy blocks this tool.", source)
 }

@@ -1,1 +1,1 @@
-{"v":4,"type":"event","name":"hello","from":"daemon","client":"<pid>","protocol_version":4,"client_name":"claude-code","client_path":"/path/to/claude","lists":{},"profiles":[{"directory":"Default","name":"Person 1"},{"directory":"Profile 1","name":"Work"}]}
+{"v":5,"type":"event","name":"hello","from":"daemon","client":"<pid>","protocol_version":5,"lba_version":"0.5.0","client_name":"claude-code","client_path":"/path/to/claude","lists":{},"profiles":[{"directory":"Default","name":"Person 1"},{"directory":"Profile 1","name":"Work"}]}

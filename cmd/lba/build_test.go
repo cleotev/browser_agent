@@ -1,18 +1,30 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cleotev/browser_agent/internal/doctor"
+	"github.com/cleotev/browser_agent/internal/paths"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 // These tests run from cmd/lba, so the repository root is two levels up.
@@ -22,7 +34,15 @@ const (
 	skipTsc = "skip: extension/package.json not found, no tsc step"
 	skipNpm = "skip: extension/package.json not found, no npm test"
 
-	goBuildCall   = "go CGO_ENABLED=0 build -o lba ./cmd/lba"
+	// bedVersion is the text of VERSION in a make bed. A bed is in no git tree, so its
+	// commit is none.
+	bedVersion = "9.8.7"
+
+	goBuildCall = "go CGO_ENABLED=0 build -ldflags -X github.com/cleotev/browser_agent/internal/version.Release=" +
+		bedVersion + " -X github.com/cleotev/browser_agent/internal/version.Commit=none -o lba ./cmd/lba"
+	// setVersionCall is the stamp step of build, in a bed with the extension.
+	setVersionCall = "node extension/scripts/set_version.mjs " + bedVersion
+
 	goTestCall    = "go CGO_ENABLED=0 test -count=1 ./..."
 	goTagTestCall = "go CGO_ENABLED=0 test -count=1 -tags lbatest ./internal/... ./test/gate/... ./test/acceptance/..."
 	goVetCall     = "go CGO_ENABLED=0 vet ./..."
@@ -66,6 +86,16 @@ func readRepoFile(t *testing.T, name string) string {
 	return string(b)
 }
 
+// trackedFiles returns the tracked files of the repository, or those below the paths.
+func trackedFiles(t *testing.T, paths ...string) []string {
+	t.Helper()
+	out := runInRoot(t, "git", append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if out == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+}
+
 // runInRoot runs a tool from the repository root with cgo off, as make does.
 func runInRoot(t *testing.T, name string, args ...string) string {
 	t.Helper()
@@ -82,9 +112,10 @@ func runInRoot(t *testing.T, name string, args ...string) string {
 func TestGoModPins(t *testing.T) {
 	needTool(t, "go")
 	var mod struct {
-		Module  struct{ Path string }
-		Go      string
-		Require []struct{ Path, Version string }
+		Module    struct{ Path string }
+		Go        string
+		Toolchain string
+		Require   []struct{ Path, Version string }
 	}
 	if err := json.Unmarshal([]byte(runInRoot(t, "go", "mod", "edit", "-json")), &mod); err != nil {
 		t.Fatal(err)
@@ -94,6 +125,10 @@ func TestGoModPins(t *testing.T) {
 	}
 	if want := "1.27"; mod.Go != want {
 		t.Errorf("go = %q, want %q", mod.Go, want)
+	}
+	// make release builds with this toolchain by name (spec 17.6, D3).
+	if want := "go1.27."; !strings.HasPrefix(mod.Toolchain, want) {
+		t.Errorf("toolchain = %q, want a line that starts with %s", mod.Toolchain, want)
 	}
 	pinned := map[string]string{}
 	for _, r := range mod.Require {
@@ -118,8 +153,16 @@ func TestSpikeOutOfBuild(t *testing.T) {
 	if strings.Contains(out, "research") {
 		t.Errorf("go list has a research package:\n%s", out)
 	}
-	first, _, _ := strings.Cut(readRepoFile(t, "research/go_middleware_spike.go"), "\n")
-	if first != "//go:build ignore" {
+	// The public tree has no research/ (release/private.txt), so the spike is read only
+	// where it exists.
+	spike, err := os.ReadFile(filepath.Join(repoRoot, "research/go_middleware_spike.go"))
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _, _ := strings.Cut(string(spike), "\n"); first != "//go:build ignore" {
 		t.Errorf("spike first line = %q, want the ignore tag", first)
 	}
 }
@@ -329,6 +372,223 @@ func TestNoticeMatchesLockfile(t *testing.T) {
 	}
 }
 
+// noticeSeparator is the line between two parts of NOTICE.
+var noticeSeparator = strings.Repeat("-", 70)
+
+// noticeBlocks returns the entries of a NOTICE text, each as its lines. An entry starts at
+// a line Module:, Package:, or Component:, and it ends before the next line of 70 -, or
+// before the next entry line, so two entries with no separator between them are still two
+// (#490).
+func noticeBlocks(notice string) [][]string {
+	var blocks [][]string
+	var block []string
+	for line := range strings.Lines(notice) {
+		line = strings.TrimSuffix(line, "\n")
+		entry := strings.HasPrefix(line, "Module: ") || strings.HasPrefix(line, "Package: ") ||
+			strings.HasPrefix(line, "Component: ")
+		if line == noticeSeparator || entry {
+			if block != nil {
+				blocks = append(blocks, block)
+			}
+			block = nil
+		}
+		if entry || block != nil {
+			block = append(block, line)
+		}
+	}
+	if block != nil {
+		blocks = append(blocks, block)
+	}
+	return blocks
+}
+
+// noticeBlock returns the one entry of NOTICE whose first line is first, or a problem.
+func noticeBlock(notice, first string) ([]string, string) {
+	var found [][]string
+	for _, b := range noticeBlocks(notice) {
+		if b[0] == first {
+			found = append(found, b)
+		}
+	}
+	if len(found) != 1 {
+		return nil, fmt.Sprintf("NOTICE has %d entries %q, want 1", len(found), first)
+	}
+	return found[0], ""
+}
+
+// foldSpace turns each run of white space into one space, as the tie of the public suffix
+// list does (extension/test/site_key.test.ts).
+func foldSpace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+const goStdlibEntry = "Component: Go standard library and runtime, embedded in every lba program"
+
+// goVersionProblem checks the line Version: of the NOTICE entry of the Go standard library,
+// which each lba program holds, against the toolchain of go.mod, which make release builds
+// with (spec 17.6, D3). It returns "" when they agree.
+func goVersionProblem(notice, toolchain string) string {
+	block, problem := noticeBlock(notice, goStdlibEntry)
+	if problem != "" {
+		return problem
+	}
+	var versions []string
+	for _, line := range block {
+		if v, ok := strings.CutPrefix(line, "Version: "); ok {
+			versions = append(versions, v)
+		}
+	}
+	if !slices.Equal(versions, []string{toolchain}) {
+		return fmt.Sprintf("the NOTICE entry of the Go standard library has the Version: lines %q, want one line Version: %s, the toolchain of go.mod",
+			versions, toolchain)
+	}
+	return ""
+}
+
+// Hole 1 of PNN-17 (#490): a change of the pinned toolchain fails this test until NOTICE
+// names the new version.
+func TestNoticeNamesGoVersion(t *testing.T) {
+	needTool(t, "go")
+	var mod struct{ Toolchain string }
+	if err := json.Unmarshal([]byte(runInRoot(t, "go", "mod", "edit", "-json")), &mod); err != nil {
+		t.Fatal(err)
+	}
+	if mod.Toolchain == "" {
+		t.Fatal("go.mod has no toolchain line")
+	}
+	if p := goVersionProblem(readRepoFile(t, "NOTICE"), mod.Toolchain); p != "" {
+		t.Error(p)
+	}
+	head := goStdlibEntry + "\nLicense: BSD-3-Clause\n"
+	for name, notice := range map[string]string{
+		"no entry":        "Component: other\nLicense: BSD-3-Clause\nVersion: " + mod.Toolchain + "\n",
+		"no Version line": head,
+		"another version": head + "Version: go1.0.0\n",
+		"two lines":       head + "Version: " + mod.Toolchain + "\nVersion: " + mod.Toolchain + "\n",
+	} {
+		if goVersionProblem(notice, mod.Toolchain) == "" {
+			t.Errorf("%s: goVersionProblem found no problem", name)
+		}
+	}
+}
+
+const (
+	keyTablesFile  = "extension/src/keys.ts"
+	keyTablesEntry = "Component: key tables of the extension, in " + keyTablesFile
+)
+
+// keyTablesProblems checks that NOTICE has one entry of the key tables, and that it names
+// the two projects and the two files that the tables come from.
+func keyTablesProblems(notice string) []string {
+	block, problem := noticeBlock(notice, keyTablesEntry)
+	if problem != "" {
+		return []string{problem}
+	}
+	text := foldSpace(strings.Join(block, "\n"))
+	var problems []string
+	for _, want := range []string{"Puppeteer", "Playwright", "USKeyboardLayout.ts", "macEditingCommands.ts"} {
+		if !strings.Contains(text, want) {
+			problems = append(problems, "the NOTICE entry of the key tables does not name "+want)
+		}
+	}
+	return problems
+}
+
+// Hole 2 of PNN-17 (#490): the key tables of the extension are code of Puppeteer and
+// Playwright, so their NOTICE entry and the header of the file name each other. The model
+// is the tie of the public suffix list (extension/test/site_key.test.ts).
+func TestNoticeKeyTables(t *testing.T) {
+	notice := readRepoFile(t, "NOTICE")
+	for _, p := range keyTablesProblems(notice) {
+		t.Error(p)
+	}
+	var lines []string
+	for line := range strings.Lines(readRepoFile(t, keyTablesFile)) {
+		if !strings.HasPrefix(line, "//") {
+			break
+		}
+		lines = append(lines, strings.TrimPrefix(line, "//"))
+	}
+	header := foldSpace(strings.Join(lines, " "))
+	for _, want := range []string{"USKeyboardLayout.ts", "macEditingCommands.ts", "See NOTICE"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("the header of %s does not name %s", keyTablesFile, want)
+		}
+	}
+	if len(keyTablesProblems(strings.Replace(notice, keyTablesEntry, "Component: other", 1))) == 0 {
+		t.Error("keyTablesProblems found no problem in a NOTICE with no entry of the key tables")
+	}
+}
+
+// licenseTexts gives, for the first license of a License: line, the texts of which an
+// entry must hold one (white space folded). A license with no row fails, so a new license
+// needs a row here. The Apache-2.0 terms are the file LICENSE of this repository, or the
+// entry above (the last entry of NOTICE, the tsc program of typescript).
+var licenseTexts = map[string][]string{
+	"MIT":          {"Permission is hereby granted"},
+	"BSD-3-Clause": {"Redistribution and use in source and binary forms"},
+	"MPL-2.0":      {"Mozilla Public License"},
+	"Apache-2.0":   {"file LICENSE of this repository", "entry above applies"},
+}
+
+// licenseTextProblems checks that the line after each entry line is License: <license>,
+// and that the entry holds the text of the first license of that line.
+func licenseTextProblems(notice string) []string {
+	blocks := noticeBlocks(notice)
+	if len(blocks) == 0 {
+		return []string{"NOTICE has no entry"}
+	}
+	var problems []string
+	for _, b := range blocks {
+		var first string
+		if len(b) > 1 {
+			if rest, ok := strings.CutPrefix(b[1], "License: "); ok {
+				if fields := strings.Fields(rest); len(fields) > 0 {
+					first = strings.TrimRight(fields[0], ",;")
+				}
+			}
+		}
+		texts, ok := licenseTexts[first]
+		body := foldSpace(strings.Join(b[2:], "\n"))
+		switch {
+		case first == "":
+			problems = append(problems, b[0]+": the next line is not License: <license>")
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s: the license %s has no row in licenseTexts", b[0], first))
+		case !slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(body, s) }):
+			problems = append(problems, fmt.Sprintf("%s: the entry holds none of the texts %q of %s", b[0], texts, first))
+		}
+	}
+	return problems
+}
+
+// Hole 3 of PNN-17 (#490): each entry of NOTICE has its license line and its license text.
+func TestNoticeEntriesHaveLicenseText(t *testing.T) {
+	const mit = "Package: a 1.0.0\nLicense: MIT\nPermission is hereby granted\n"
+	for _, tc := range []struct {
+		name, notice string
+		problems     int
+	}{
+		{"NOTICE", readRepoFile(t, "NOTICE"), 0},
+		{"a good entry", mit, 0},
+		{"folded text and a second license", "Package: a 1.0.0\nLicense: MIT, and ISC\nPermission is\n  hereby granted\n", 0},
+		{"no entry", "Third-party software\n", 1},
+		{"no License line", "Package: a 1.0.0\nPermission is hereby granted\n", 1},
+		{"an empty License line", "Package: a 1.0.0\nLicense: \nPermission is hereby granted\n", 1},
+		{"a license with no row", "Package: a 1.0.0\nLicense: ISC\nPermission to use\n", 1},
+		{"no license text", "Package: a 1.0.0\nLicense: MIT\nCopyright\n", 1},
+		{"the text past the separator", "Package: a 1.0.0\nLicense: MIT\n" + noticeSeparator + "\nPermission is hereby granted\n", 1},
+		{"a second entry with no separator", mit + "Module: b v1.0.0\nCopyright\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := licenseTextProblems(tc.notice)
+			if len(problems) != tc.problems {
+				t.Errorf("problems = %q, want %d", problems, tc.problems)
+			}
+		})
+	}
+}
+
 // privateKeyMarker is split so that this file does not match its own check.
 const privateKeyMarker = "PRIVATE " + "KEY-----"
 
@@ -368,7 +628,7 @@ func TestPrivateKeyMark(t *testing.T) {
 
 func TestNoPrivateKeyTracked(t *testing.T) {
 	needGitTree(t)
-	names := strings.Split(strings.TrimRight(runInRoot(t, "git", "ls-files", "-z"), "\x00"), "\x00")
+	names := trackedFiles(t)
 	if len(names) < 2 {
 		t.Fatalf("git ls-files found %d files", len(names))
 	}
@@ -394,6 +654,68 @@ func TestMakefileHasNoOsusergo(t *testing.T) {
 	}
 }
 
+// scriptValues returns the value of each line of a shell script that starts with
+// name=, in the order of the lines.
+func scriptValues(text, name string) []string {
+	var values []string
+	for line := range strings.Lines(text) {
+		if v, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), name+"="); ok {
+			values = append(values, v)
+		}
+	}
+	return values
+}
+
+// install.sh holds copies of values of VERSION and of the Go code, and a shell script has
+// no unit test layer here (spec 10.1, rule 7). So this test reads the script and compares
+// each copy with its source, and the rows of test/acceptance/m5/rows/a10.json run it.
+func TestInstallScript(t *testing.T) {
+	// make test runs this package with no tag, and there paths.ChromePath is the
+	// constant. A run by hand with -tags lbatest gives the fake Chrome of LBA_TEST_ROOT,
+	// so the test clears it, and paths.ChromePath is the constant there too.
+	t.Setenv("LBA_TEST_ROOT", "")
+	script := readRepoFile(t, "install.sh")
+	for _, tc := range []struct{ name, want string }{
+		{"LBA_VERSION", fmt.Sprintf("%q", repoVersion(t))},
+		{"MIN_MACOS", fmt.Sprint(doctor.MinMacOS)},              // plan AM27
+		{"ARCHIVE", `"lba-${LBA_VERSION}-darwin-arm64.tar.gz"`}, // spec 17.6, S12
+		{"CHROME", fmt.Sprintf("%q", paths.ChromePath())},
+		{"GUIDE", fmt.Sprintf("%q", version.QuickStart)}, // plan AM38
+		{"DEFAULT_BASE", `"https://github.com/cleotev/browser_agent/releases/download/v${LBA_VERSION}"`},
+	} {
+		if got := scriptValues(script, tc.name); !slices.Equal(got, []string{tc.want}) {
+			t.Errorf("install.sh has the lines %s=%q, want one line %s=%s", tc.name, got, tc.name, tc.want)
+		}
+	}
+	if strings.Contains(script, "sudo") {
+		t.Error("install.sh names sudo")
+	}
+	// curl | sh runs each line that it has read, so a download cut short must run no step.
+	body := strings.TrimSpace(script)
+	if last := body[strings.LastIndex(body, "\n")+1:]; last != `main "$@"` {
+		t.Errorf("the last line of install.sh is %q, want main \"$@\"", last)
+	}
+	// The script changes no shell file (plan AM8). It prints one line for zsh, which names
+	// ~/.zprofile (plan AM49).
+	shellFile := regexp.MustCompile(`\.(zshrc|zprofile|zshenv|zlogin|bash_profile|bashrc|profile)\b`)
+	var named []string
+	for line := range strings.Lines(script) {
+		if shellFile.MatchString(line) {
+			named = append(named, strings.TrimSpace(line))
+		}
+	}
+	const pathLine = `echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile"`
+	if !slices.Equal(named, []string{pathLine}) {
+		t.Errorf("the lines of install.sh that name a shell file are %q, want only %q", named, pathLine)
+	}
+	for _, sh := range []string{"sh", "dash"} {
+		t.Run(sh+" -n", func(t *testing.T) {
+			needTool(t, sh)
+			runInRoot(t, sh, "-n", "install.sh")
+		})
+	}
+}
+
 func TestGitignoreRules(t *testing.T) {
 	needGitTree(t)
 
@@ -411,6 +733,12 @@ func TestGitignoreRules(t *testing.T) {
 		"test/gate/bin/uidrive":        true,
 		"test/gate/bin/scratch":        true,
 		"test/gate/uidrive/main.swift": false,
+		// The folder release/ holds the built files of make release beside its tracked
+		// text files.
+		"release/lba-0.5.0-darwin-arm64.tar.gz": true,
+		"release/lba":                           true,
+		"release/lba-extension-0.5.0.zip":       true,
+		"release/private.txt":                   false,
 	} {
 		// --no-index applies the rules to tracked files too. Without it,
 		// an unanchored "lba" rule would pass on cmd/lba/main.go.
@@ -462,6 +790,7 @@ type bedOptions struct {
 	goFail      stubFail
 	npmFail     stubFail // on arg ci, npm stops before it clears anything
 	tscFail     stubFail
+	tscAfter    string // the shell text that the local tsc runs after its log line
 	swiftFail   stubFail
 }
 
@@ -471,6 +800,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	b := &makeBed{dir: t.TempDir(), bin: t.TempDir()}
 	b.log = filepath.Join(b.bin, "calls.log")
 	writeFile(t, filepath.Join(b.dir, "Makefile"), readRepoFile(t, "Makefile"), 0o644)
+	writeFile(t, b.path("VERSION"), bedVersion+"\n", 0o644)
 
 	writeStub(t, filepath.Join(b.bin, "go"), `go CGO_ENABLED=$CGO_ENABLED`, opts.goFail, "")
 	// npm ci empties node_modules, as real npm does, so no stamp from before
@@ -481,8 +811,10 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 	// A tsc from PATH is the wrong compiler, so it stays in the log as a bad call.
 	writeStub(t, filepath.Join(b.bin, "tsc"), `tsc from PATH:`, stubFail{}, "")
 	const localTsc = `local tsc in ${PWD##*/}:`
-	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, "")
+	writeStub(t, filepath.Join(b.bin, "local-tsc"), localTsc, opts.tscFail, opts.tscAfter)
 	writeStub(t, filepath.Join(b.bin, "swiftc"), "swiftc", opts.swiftFail, "")
+	// The stamp step of build. The stub writes no file.
+	writeStub(t, filepath.Join(b.bin, "node"), "node", stubFail{}, "")
 	// A test reaches this stub with GATE_BIN=<b.bin> on the make line.
 	writeStub(t, filepath.Join(b.bin, "scratch"), "scratch", stubFail{}, "")
 	// The display hold of a live gate target. The stub starts no caffeinate, and it leaves
@@ -499,7 +831,7 @@ func newMakeBed(t *testing.T, opts bedOptions) *makeBed {
 			b.setTime(t, lockPath, inputs)
 		}
 		if opts.nodeModules {
-			writeStub(t, b.path("extension/node_modules/.bin/tsc"), localTsc, opts.tscFail, "")
+			writeStub(t, b.path("extension/node_modules/.bin/tsc"), localTsc, opts.tscFail, opts.tscAfter)
 			writeFile(t, b.path(stampPath), "", 0o644)
 			b.setTime(t, stampPath, inputs.Add(30*time.Minute))
 		}
@@ -558,24 +890,33 @@ func writeStub(t *testing.T, path, label string, fail stubFail, after string) {
 	writeFile(t, path, script+after, 0o755)
 }
 
+// makeEnv is the environment with no make variable, so that an outer make test does
+// not leak flags into a make that a test runs.
+func makeEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "MAKEFLAGS" && name != "MFLAGS" && name != "MAKELEVEL" {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
 // make runs the targets. The stubs come first on PATH, and the rest of PATH stays
 // for make and sh. CGO_ENABLED=1 shows that the Makefile value wins, and the
-// make variables are dropped so that an outer make test does not leak flags in.
+// make variables are dropped so that an outer make test does not leak flags in. git
+// does not look above the bed for a tree, so the commit of each bed is none.
 func (b *makeBed) make(t *testing.T, targets ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("make", targets...)
 	cmd.Dir = b.dir
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if name != "MAKEFLAGS" && name != "MFLAGS" && name != "MAKELEVEL" {
-			cmd.Env = append(cmd.Env, kv)
-		}
-	}
-	cmd.Env = append(cmd.Env,
+	cmd.Env = append(makeEnv(),
 		"PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CGO_ENABLED=1",
 		"STUB_BIN="+b.bin,
 		"STUB_LOG="+b.log,
+		"GIT_CEILING_DIRECTORIES="+filepath.Dir(b.dir),
 	)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -654,7 +995,7 @@ func TestMakeDefaultGoalIsBuild(t *testing.T) {
 		want      []string
 	}{
 		{"no extension", false, []string{goBuildCall}},
-		{"extension", true, []string{goBuildCall, tscCall}},
+		{"extension", true, []string{goBuildCall, setVersionCall, tscCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: tc.extension, nodeModules: tc.extension})
@@ -688,22 +1029,22 @@ func TestMakeRunsExtensionSteps(t *testing.T) {
 		prepare      func(*testing.T, *makeBed)
 		want         []string
 	}{
-		{"build runs npm ci", "build", false, nil, []string{goBuildCall, npmCiCall, tscCall}},
-		{"build keeps node_modules", "build", true, nil, []string{goBuildCall, tscCall}},
+		{"build runs npm ci", "build", false, nil, []string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
+		{"build keeps node_modules", "build", true, nil, []string{goBuildCall, setVersionCall, tscCall}},
 		{"test runs npm ci", "test", false, nil, []string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"test keeps node_modules", "test", true, nil, []string{goTestCall, goTagTestCall, npmTestCall}},
 		{"build reinstalls after a lockfile change", "build", true, changed(lockPath),
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"test reinstalls after a lockfile change", "test", true, changed(lockPath),
 			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"build reinstalls after a package.json change", "build", true, changed(packagePath),
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"build repairs a cut-off install", "build", true, noStamp,
-			[]string{goBuildCall, npmCiCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, npmCiCall, tscCall}},
 		{"test repairs a cut-off install", "test", true, noStamp,
 			[]string{goTestCall, goTagTestCall, npmCiCall, npmTestCall}},
 		{"build keeps a stamp as old as the lockfile", "build", true, sameTime,
-			[]string{goBuildCall, tscCall}},
+			[]string{goBuildCall, setVersionCall, tscCall}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newMakeBed(t, bedOptions{extension: true, nodeModules: tc.nodeModules})
@@ -732,7 +1073,7 @@ func TestMakeInstallsOnce(t *testing.T) {
 			t.Fatalf("make build: %v\n%s", err, out)
 		}
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goBuildCall, tscCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, tscCall, goBuildCall, setVersionCall, tscCall)
 }
 
 // Under -j, two targets must share one install, in the order they were named.
@@ -741,7 +1082,7 @@ func TestMakeParallelTargetsInstallOnce(t *testing.T) {
 	if out, err := b.make(t, "-j2", "build", "test"); err != nil {
 		t.Fatalf("make: %v\n%s", err, out)
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, tscCall, goTestCall, goTagTestCall, npmTestCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, tscCall, goTestCall, goTagTestCall, npmTestCall)
 }
 
 func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
@@ -749,7 +1090,7 @@ func TestMakeFailedInstallLeavesNoStamp(t *testing.T) {
 		target  string
 		goCalls []string
 	}{
-		{"build", []string{goBuildCall}},
+		{"build", []string{goBuildCall, setVersionCall}},
 		{"test", []string{goTestCall, goTagTestCall}},
 	} {
 		t.Run(tc.target, func(t *testing.T) {
@@ -780,7 +1121,7 @@ func TestMakeRetriesAfterFailedUpdate(t *testing.T) {
 			t.Fatal("the failed update removed the old stamp")
 		}
 	}
-	b.wantCalls(t, goBuildCall, npmCiCall, goBuildCall, npmCiCall)
+	b.wantCalls(t, goBuildCall, setVersionCall, npmCiCall, goBuildCall, setVersionCall, npmCiCall)
 }
 
 func TestMakeFailsWithoutLockfile(t *testing.T) {
@@ -789,8 +1130,8 @@ func TestMakeFailsWithoutLockfile(t *testing.T) {
 		goCalls     []string
 		nodeModules bool
 	}{
-		{"build", []string{goBuildCall}, false},
-		{"build", []string{goBuildCall}, true}, // a stamp must not hide the loss
+		{"build", []string{goBuildCall, setVersionCall}, false},
+		{"build", []string{goBuildCall, setVersionCall}, true}, // a stamp must not hide the loss
 		{"test", []string{goTestCall, goTagTestCall}, false},
 		{"test", []string{goTestCall, goTagTestCall}, true},
 	} {
@@ -839,11 +1180,11 @@ func TestMakeTestFailsOnGoFailure(t *testing.T) {
 func TestMakeBuildFailsOnTscFailure(t *testing.T) {
 	t.Run("tsc fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}}
-		wantMakeFails(t, opts, "build", 5, goBuildCall, tscCall)
+		wantMakeFails(t, opts, "build", 5, goBuildCall, setVersionCall, tscCall)
 	})
 	t.Run("npm ci fails", func(t *testing.T) {
 		opts := bedOptions{extension: true, npmFail: stubFail{"ci", 4}}
-		wantMakeFails(t, opts, "build", 4, goBuildCall, npmCiCall)
+		wantMakeFails(t, opts, "build", 4, goBuildCall, setVersionCall, npmCiCall)
 	})
 }
 
@@ -1255,10 +1596,685 @@ func TestMakeTestRunsGatePackages(t *testing.T) {
 }
 
 // The skip branch must not be able to fire in the real repository, and npm ci
-// needs the lockfile.
+// needs the lockfile. Each file of the extension zip is tracked, and each other tracked
+// file of extension/ is a source, a test, a script, or a build file, so no file that
+// Chrome loads stays out of the zip (#490: offscreen.html came after the first list).
 func TestExtensionFilesTracked(t *testing.T) {
 	needGitTree(t)
-	for _, name := range []string{packagePath, lockPath, "extension/manifest.json"} {
-		runInRoot(t, "git", "ls-files", "--error-unmatch", name)
+	tracked := trackedFiles(t, "extension")
+	for _, name := range []string{packagePath, lockPath} {
+		if !slices.Contains(tracked, name) {
+			t.Errorf("%s is not tracked", name)
+		}
 	}
+	build := []string{"package.json", "package-lock.json", "tsconfig.json"}
+	var loaded []string
+	for _, path := range tracked {
+		rel := strings.TrimPrefix(path, "extension/")
+		if top, _, _ := strings.Cut(rel, "/"); top != "src" && top != "test" && top != "scripts" && !slices.Contains(build, rel) {
+			loaded = append(loaded, rel)
+		}
+	}
+	if want := slices.Sorted(slices.Values(packageFiles)); !slices.Equal(loaded, want) {
+		t.Errorf("the tracked files of extension/ but the sources, the tests, the scripts, and the build files:\n got %q\nwant %q, the files of the zip (packageFiles)", loaded, want)
+	}
+}
+
+// versionForm is MAJOR.MINOR.PATCH (spec 17.6, S1).
+var versionForm = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// repoVersion returns the one line of the file VERSION, which must have the form
+// MAJOR.MINOR.PATCH and a newline at its end.
+func repoVersion(t *testing.T) string {
+	t.Helper()
+	text := readRepoFile(t, "VERSION")
+	v, ok := strings.CutSuffix(text, "\n")
+	if !ok || !versionForm.MatchString(v) {
+		t.Fatalf("VERSION = %q, want one line MAJOR.MINOR.PATCH", text)
+	}
+	return v
+}
+
+// VERSION is the one source of the version (spec 17.6, S1). The stamp step of make build
+// writes it into the three extension files, into the default of version.Release, and into
+// the line LBA_VERSION= of install.sh (#489), so after a change of VERSION with no make
+// build this test fails. This test program has no stamp, so version.Release is the
+// default here.
+func TestVersionFiles(t *testing.T) {
+	want := repoVersion(t)
+	var manifest, pkg struct{ Version string }
+	var lock struct {
+		Version  string
+		Packages map[string]lockedPackage
+	}
+	for name, v := range map[string]any{"extension/manifest.json": &manifest, packagePath: &pkg, lockPath: &lock} {
+		if err := json.Unmarshal([]byte(readRepoFile(t, name)), v); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for place, got := range map[string]string{
+		"extension/manifest.json":             manifest.Version,
+		packagePath:                           pkg.Version,
+		lockPath:                              lock.Version,
+		lockPath + `, packages[""]`:           lock.Packages[""].Version,
+		"version.Release of internal/version": version.Release,
+	} {
+		if got != want {
+			t.Errorf("%s has the version %q, VERSION has %q: run make build", place, got, want)
+		}
+	}
+	if got := scriptValues(readRepoFile(t, "install.sh"), "LBA_VERSION"); !slices.Equal(got, []string{fmt.Sprintf("%q", want)}) {
+		t.Errorf("install.sh has the lines LBA_VERSION=%q, VERSION has %q: run make build", got, want)
+	}
+
+	// The two fixed addresses of the program (plan AM38).
+	if want := "https://github.com/cleotev/browser_agent/blob/main/docs/user/"; version.DocsBase != want {
+		t.Errorf("version.DocsBase = %q, want %q", version.DocsBase, want)
+	}
+	if want := "https://github.com/cleotev/browser_agent#quick-start"; version.QuickStart != want {
+		t.Errorf("version.QuickStart = %q, want %q", version.QuickStart, want)
+	}
+}
+
+// Each version has its entry in the changelog (docs/RELEASE.md, "Before a release"). No
+// build step writes it, so it is not a part of TestVersionFiles, which make build alone
+// must make pass.
+func TestChangelogHasTheVersion(t *testing.T) {
+	want := repoVersion(t)
+	for line := range strings.Lines(readRepoFile(t, "CHANGELOG.md")) {
+		if rest, ok := strings.CutPrefix(line, "## "+want); ok && (rest == "\n" || strings.HasPrefix(rest, " ")) {
+			return
+		}
+	}
+	t.Errorf("CHANGELOG.md has no line that starts with ## %s", want)
+}
+
+// makefileVar returns the value of a := variable of the Makefile.
+func makefileVar(t *testing.T, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^` + name + ` := (\S+)$`).FindStringSubmatch(readRepoFile(t, "Makefile"))
+	if m == nil {
+		t.Fatalf("the Makefile has no line %s := <value>", name)
+	}
+	return m[1]
+}
+
+// The stamp must reach the program: the test reads the variable names from the
+// Makefile and the values from the output of the built program. The program has no tag,
+// and lba version reads and writes no file, so this run touches nothing of the user.
+func TestVersionStamp(t *testing.T) {
+	needTool(t, "go")
+	dir := t.TempDir()
+	// printed builds ./cmd/lba with the flags and returns what lba version prints.
+	printed := func(name string, flags ...string) string {
+		bin := filepath.Join(dir, name)
+		runInRoot(t, "go", slices.Concat([]string{"build"}, flags, []string{"-o", bin, "./cmd/lba"})...)
+		return wantOK(t, exec.Command(bin, "version"))
+	}
+
+	stamp := "-X " + makefileVar(t, "VERSION_VAR") + "=9.8.7 -X " + makefileVar(t, "COMMIT_VAR") + "=abc123"
+	if got, want := printed("stamped", "-ldflags", stamp), versionText("9.8.7", "abc123"); got != want {
+		t.Errorf("with the stamp %q: lba version printed %q, want %q", stamp, got, want)
+	}
+	if got, want := printed("plain"), versionText(repoVersion(t), "none"); got != want {
+		t.Errorf("with no stamp: lba version printed %q, want %q", got, want)
+	}
+}
+
+// The form of the release archive and of its checksum file (spec 17.6, S12; plan AM55),
+// which install.sh and the gate archives use, and the copy of install.sh (#489). The bed
+// has the real tar, shasum, cp, chmod, and touch behind its stubs. Two beds whose files
+// have other times must give the same archive bytes.
+func TestMakeReleaseArchive(t *testing.T) {
+	needTool(t, "tar")
+	needTool(t, "shasum")
+	const archive = "lba-" + bedVersion + "-darwin-arm64.tar.gz"
+	// pack runs the target in a new bed, whose three files have the time when, and
+	// returns the release folder.
+	pack := func(t *testing.T, when time.Time) string {
+		t.Helper()
+		b := newMakeBed(t, bedOptions{})
+		dir := t.TempDir()
+		// The modes are not those of the archive, so the recipe must set them.
+		for path, mode := range map[string]os.FileMode{
+			filepath.Join(dir, "lba"): 0o700, b.path("LICENSE"): 0o600, b.path("NOTICE"): 0o664,
+		} {
+			writeFile(t, path, "the file "+filepath.Base(path)+"\n", mode)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// install.sh is no member of the archive: the recipe copies it beside it.
+		writeFile(t, b.path("install.sh"), "the file install.sh\n", 0o755)
+		if out, err := b.make(t, "release-archive", "RELEASE_DIR="+dir); err != nil {
+			t.Fatalf("make release-archive: %v\n%s", err, out)
+		}
+		b.wantCalls(t)
+		return dir
+	}
+	dir := pack(t, time.Now().Add(-time.Hour))
+
+	var names []string
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"install.sh", "lba", archive, archive + ".sha256"}; !slices.Equal(names, want) {
+		t.Errorf("the release folder holds %q, want %q", names, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "install.sh")); err != nil || string(got) != "the file install.sh\n" {
+		t.Errorf("the release folder has install.sh %q, %v, want the file of the bed", got, err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !zr.ModTime.IsZero() {
+		t.Errorf("the gzip header has the time %v, want none", zr.ModTime)
+	}
+	// The bytes of each member are those of the file of the bed, so the archive holds the
+	// LICENSE and NOTICE of the tree that made it (#490).
+	type member struct {
+		name, owner, group string
+		uid, gid           int
+		mode               int64
+		when               time.Time
+		body               string
+	}
+	var got []member
+	for tr := tar.NewReader(zr); ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, member{h.Name, h.Uname, h.Gname, h.Uid, h.Gid, h.Mode, h.ModTime.UTC(), string(body)})
+	}
+	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	want := []member{
+		{"lba", "root", "wheel", 0, 0, 0o755, fixed, "the file lba\n"},
+		{"LICENSE", "root", "wheel", 0, 0, 0o644, fixed, "the file LICENSE\n"},
+		{"NOTICE", "root", "wheel", 0, 0, 0o644, fixed, "the file NOTICE\n"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the archive members:\n got %v\nwant %v", got, want)
+	}
+
+	// One line: the 64 hex digits, two spaces, and the name with no folder, as
+	// shasum -a 256 -c reads it.
+	sum, err := os.ReadFile(filepath.Join(dir, archive+".sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x  %s\n", sha256.Sum256(data), archive); string(sum) != want {
+		t.Errorf("the checksum file = %q, want %q", sum, want)
+	}
+
+	other, err := os.ReadFile(filepath.Join(pack(t, time.Now().Add(-48*time.Hour)), archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, other) {
+		t.Error("two beds with other file times gave other archive bytes")
+	}
+}
+
+// packageFiles are the files of the extension zip beside dist/, LICENSE, and NOTICE (spec
+// 17.6, Extension package): PACKAGE_FILES of the Makefile, with the files of its folder
+// icons.
+var packageFiles = []string{
+	"manifest.json", "panel.html", "prompt.html", "offscreen.html", "lba.css", "icon128.png",
+	"icons/icon16.png", "icons/icon48.png", "icons/icon128.png",
+}
+
+// bedManifest is the manifest of a package bed, with a key and the icons key.
+const bedManifest = `{
+  "name": "the bed",
+  "key": "the key of the bed",
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
+`
+
+// packageBed runs make package in a new bed and returns the bed and the release folder.
+// The bed files have the time when and the mode mode. The bed has the LICENSE and NOTICE of
+// the repository, bedManifest, one line for each other package file, and the stale file
+// dist/guard.js of a module that is gone (research PNN-18). Its local tsc writes
+// dist/worker.js. The bed has the real zip, unzip, cmp, find, and touch behind its stubs.
+func packageBed(t *testing.T, when time.Time, mode os.FileMode) (*makeBed, string) {
+	t.Helper()
+	needTool(t, "zip")
+	needTool(t, "unzip")
+	b := newMakeBed(t, bedOptions{extension: true, nodeModules: true,
+		tscAfter: "mkdir -p dist && echo 'the worker' > dist/worker.js\n"})
+	files := map[string]string{
+		"LICENSE":                 readRepoFile(t, "LICENSE"),
+		"NOTICE":                  readRepoFile(t, "NOTICE"),
+		"extension/dist/guard.js": "the module that is gone\n",
+	}
+	for _, name := range packageFiles {
+		files["extension/"+name] = "the file " + name + "\n"
+	}
+	files["extension/manifest.json"] = bedManifest
+	for rel, body := range files {
+		writeFile(t, b.path(rel), body, mode)
+		b.setTime(t, rel, when)
+	}
+	dir := t.TempDir()
+	out, err := b.make(t, "package", "RELEASE_DIR="+dir)
+	if err != nil {
+		t.Fatalf("make package: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "skip:") {
+		t.Errorf("output has a skip line:\n%s", out)
+	}
+	b.wantCalls(t, goBuildCall, setVersionCall, tscCall)
+	return b, dir
+}
+
+// readZip opens a zip until the end of the test. The reader is an fs.FS, so fs.ReadFile
+// reads a member.
+func readZip(t *testing.T, path string) *zip.ReadCloser {
+	t.Helper()
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { zr.Close() })
+	return zr
+}
+
+// The extension zip of spec 17.6, S14 (plan AM7 as AM67 has it). The chain hop of #490:
+// the zip hands on the manifest with its key, so an unpacked copy has the extension ID that
+// the registration file accepts (AM66). Two beds whose files have other times and modes
+// must give the same zip bytes.
+func TestMakePackage(t *testing.T) {
+	const name = "lba-extension-" + bedVersion + ".zip"
+	b, dir := packageBed(t, time.Now().Add(-time.Hour), 0o644)
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if !slices.Equal(names, []string{name}) {
+		t.Errorf("the release folder holds %q, want only %s", names, name)
+	}
+
+	zr := readZip(t, filepath.Join(dir, name))
+	var members []string
+	fixed := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, f := range zr.File {
+		members = append(members, f.Name)
+		if f.Mode() != 0o644 || !f.Modified.Equal(fixed) || len(f.Extra) != 0 {
+			t.Errorf("%s has the mode %v, the time %v, and %d bytes of extra fields, want 0644, %v, and none",
+				f.Name, f.Mode(), f.Modified, len(f.Extra), fixed)
+		}
+	}
+	// dist/guard.js is not there: make package removes dist/ before tsc.
+	want := slices.Sorted(slices.Values(append([]string{"LICENSE", "NOTICE", "dist/worker.js"}, packageFiles...)))
+	if !slices.Equal(members, want) {
+		t.Errorf("the zip lists:\n got %q\nwant %q", members, want)
+	}
+
+	manifest, err := fs.ReadFile(zr, "manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(manifest) != bedManifest {
+		t.Errorf("the manifest of the zip is\n%s\nwant the manifest of the bed\n%s", manifest, bedManifest)
+	}
+	var parsed struct{ Key string }
+	if err := json.Unmarshal(manifest, &parsed); err != nil || parsed.Key != "the key of the bed" {
+		t.Errorf("the manifest of the zip has the key %q (%v), want the key of the bed", parsed.Key, err)
+	}
+	if got, err := os.ReadFile(b.path("extension/manifest.json")); err != nil || string(got) != bedManifest {
+		t.Errorf("after make package the bed manifest is %q (%v), want it unchanged", got, err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files of the second bed have an execute bit, which the zip must not keep.
+	_, other := packageBed(t, time.Now().Add(-48*time.Hour), 0o755)
+	if again, err := os.ReadFile(filepath.Join(other, name)); err != nil || !bytes.Equal(data, again) {
+		t.Errorf("two beds with other file times and modes gave other zip bytes (%v)", err)
+	}
+
+	// A failed build prints the line of the target and leaves no zip of an earlier run.
+	failed := newMakeBed(t, bedOptions{extension: true, nodeModules: true, tscFail: stubFail{"-p", 5}})
+	writeFile(t, filepath.Join(other, name), "the zip of an earlier run\n", 0o644)
+	if out := failed.wantFails(t, "package", 1, "RELEASE_DIR="+other); !strings.Contains(out, "make package: the build failed") {
+		t.Errorf("make package with a failed build printed no line make package: the build failed\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(other, name)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("after a failed build the release folder still holds %s (%v)", name, err)
+	}
+}
+
+// Hole 4 of PNN-17 (#490; plan UC18): each shipped artifact, the extension zip and the
+// release archive, holds LICENSE and NOTICE of the tree that made it, and its recipe
+// checks them. The zip of a package bed holds the files of the repository
+// (TestMakeReleaseArchive reads the bytes of the archive). Then a cmp that finds each file
+// different stands for an artifact with other notices: make package and release-archive
+// each print the line of the check, exit 1, and leave no artifact. make release runs
+// release-archive, and gate step REL runs make release itself.
+func TestArtifactsHoldNotices(t *testing.T) {
+	needTool(t, "tar")
+	b, dir := packageBed(t, time.Now().Add(-time.Hour), 0o644)
+	zr := readZip(t, filepath.Join(dir, "lba-extension-"+bedVersion+".zip"))
+	for _, name := range []string{"LICENSE", "NOTICE"} {
+		if got, err := fs.ReadFile(zr, name); err != nil || string(got) != readRepoFile(t, name) {
+			t.Errorf("%s of the zip differs from the file of the repository (%v)", name, err)
+		}
+	}
+
+	writeFile(t, filepath.Join(b.bin, "cmp"), "#!/bin/sh\nexit 1\n", 0o755)
+	writeFile(t, filepath.Join(dir, "lba"), "the program\n", 0o755)
+	writeFile(t, b.path("install.sh"), "the file install.sh\n", 0o755)
+	for target, artifact := range map[string]string{
+		"package":         "lba-extension-" + bedVersion + ".zip",
+		"release-archive": "lba-" + bedVersion + "-darwin-arm64.tar.gz",
+	} {
+		out := b.wantFails(t, target, 1, "RELEASE_DIR="+dir)
+		if want := "make " + target + ": " + filepath.Join(dir, artifact) + " has no LICENSE of this tree"; !strings.Contains(out, want) {
+			t.Errorf("make %s printed no line %q:\n%s", target, want, out)
+		}
+		if _, err := os.Stat(filepath.Join(dir, artifact)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("after the failed check of make %s the release folder still holds %s (%v)", target, artifact, err)
+		}
+	}
+	if !strings.Contains(readRepoFile(t, "Makefile"), "\n\t@$(MAKE) -s --no-print-directory release-archive ") {
+		t.Error("the recipe of release does not run release-archive")
+	}
+}
+
+// make vulncheck runs one exact version of govulncheck, never latest (plan AM43). The
+// stub go runs nothing: the real run sends module names to vuln.go.dev, so no test makes
+// it. TestMakeTestRunsGatePackages pins the calls of make test, which has no such call.
+func TestMakeVulncheck(t *testing.T) {
+	b := newMakeBed(t, bedOptions{})
+	if out, err := b.make(t, "vulncheck"); err != nil {
+		t.Fatalf("make vulncheck: %v\n%s", err, out)
+	}
+	pin := makefileVar(t, "GOVULNCHECK_VERSION")
+	if !regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(pin) {
+		t.Errorf("GOVULNCHECK_VERSION = %q, want an exact version v<digits>.<digits>.<digits>", pin)
+	}
+	b.wantCalls(t, "go CGO_ENABLED=0 run golang.org/x/vuln/cmd/govulncheck@"+pin+" ./cmd/lba")
+}
+
+// privateLines is the private list of the public tree (plan AM37). release/private.txt
+// must have the same lines.
+var privateLines = []string{
+	"research/",
+	"prototypes/",
+	"SPEC_SUMMARY.html",
+	"docs/M*_PROJECT_PLAN.md",
+	"docs/M*_ISSUE_DRAFTS.md",
+	"docs/M*_RESEARCH_NOTES.md",
+	"docs/M*_REVIEW_NOTES.md",
+	"docs/M*_CONTRACT_APPENDIX.md",
+}
+
+// publicDocs is the public list for the folder docs/. A tracked path of docs/ that is in
+// neither list needs a decision before it can go out.
+var publicDocs = []string{"docs/DEV_SETUP.md", "docs/RELEASE.md", "docs/user/*"}
+
+// listed reports whether a line of the list matches the slash path. A line that ends
+// with / is a folder with each file below it, and a * is each run of characters with
+// no /, also in a folder line. This is the match code of the test, which is not the one
+// of the recipe.
+func listed(t *testing.T, list []string, path string) bool {
+	t.Helper()
+	for _, line := range list {
+		// A folder line matches one of the folders above the file.
+		name, folder := strings.CutSuffix(line, "/")
+		target := path
+		if folder {
+			target = pathpkg.Dir(path)
+		}
+		for ; target != "."; target = pathpkg.Dir(target) {
+			ok, err := pathpkg.Match(name, target)
+			if err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+			if ok {
+				return true
+			}
+			if !folder {
+				break
+			}
+		}
+	}
+	return false
+}
+
+// treeFiles returns each file and each link below dir as a slash path, with its bytes
+// (the target of a link). It leaves out the folder .git.
+func treeFiles(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir() && rel == ".git":
+			return filepath.SkipDir
+		case d.IsDir():
+			return nil
+		case d.Type()&os.ModeSymlink != 0:
+			target, err := os.Readlink(path)
+			files[filepath.ToSlash(rel)] = []byte(target)
+			return err
+		}
+		body, err := os.ReadFile(path)
+		files[filepath.ToSlash(rel)] = body
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// shareFolder is the folder of the shares of a tart guest. The VM of the agents mounts
+// the folder of the author there, under the account name of the author. The constant has
+// no slash at its end, so this file does not hold the form that the test looks for.
+const shareFolder = "/Volumes/My Shared Files"
+
+// shareName is the name after shareFolder and a slash: the run of the characters that a
+// macOS account name can have. So the mark <account> (the answer of the person of
+// 2026-12-08, #515) gives an empty name, and a quotation mark or a comma ends a name.
+var shareName = regexp.MustCompile(`^[A-Za-z0-9_.-]*`)
+
+// shareNames are the shares stage and out that the guest kits of gate steps S1 and INV-G
+// mount (#511, #512). They are no account name, so a public file may name them.
+var shareNames = []string{"stage", "out"}
+
+// sharePathProblems returns the file and the line of each line of tree that has
+// shareFolder, a slash, and then a name that is not one of shareNames and does not start
+// with an ellipsis.
+func sharePathProblems(tree map[string][]byte) []string {
+	var problems []string
+	prefix := shareFolder + "/"
+	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		if !bytes.Contains(tree[path], []byte(prefix)) {
+			continue
+		}
+		for n, line := range strings.Split(string(tree[path]), "\n") {
+			for _, part := range strings.Split(line, prefix)[1:] {
+				name := shareName.FindString(part)
+				if name != "" && !slices.Contains(shareNames, name) && !strings.HasPrefix(name, "...") {
+					problems = append(problems, fmt.Sprintf("%s:%d: the path of the share names %q, which can be an account name: write <account> in its place", path, n+1, name))
+				}
+			}
+		}
+	}
+	return problems
+}
+
+// publicTree runs the real make public-tree of the repository root with vars.
+func publicTree(t *testing.T, vars ...string) (string, error) {
+	t.Helper()
+	cmd := exec.Command("make", append([]string{"public-tree"}, vars...)...)
+	cmd.Dir = repoRoot
+	cmd.Env = makeEnv()
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// The public tree is what gate step PUB pushes, and a push cannot be undone (plan AM37).
+// The target reads HEAD, so this test sees a change only after its commit. It also passes
+// in the public tree itself: there the recipe finds no private path, and git ls-files
+// docs has only public paths.
+func TestPublicTree(t *testing.T) {
+	needGitTree(t)
+	needTool(t, "make")
+	needTool(t, "tar")
+	dir := t.TempDir()
+	if out, err := publicTree(t, "PUBLIC_DIR="+dir); err != nil {
+		t.Fatalf("make public-tree: %v\n%s", err, out)
+	}
+	tree := treeFiles(t, dir)
+	for _, name := range []string{"Makefile", "go.mod", "VERSION", "LICENSE", "docs/DEV_SETUP.md", "release/private.txt"} {
+		if _, ok := tree[name]; !ok {
+			t.Errorf("the public tree has no %s", name)
+		}
+	}
+
+	// (1) No private path, and the file of the tree has the private list of this test.
+	var lines []string
+	for line := range strings.Lines(string(tree["release/private.txt"])) {
+		if line = strings.TrimSuffix(line, "\n"); line != "" && !strings.HasPrefix(line, "#") {
+			lines = append(lines, line)
+		}
+	}
+	for _, line := range privateLines {
+		if !slices.Contains(lines, line) {
+			t.Errorf("release/private.txt has no line %s", line)
+		}
+	}
+	for _, line := range lines {
+		if !slices.Contains(privateLines, line) {
+			t.Errorf("release/private.txt has the line %s, which the private list of this test does not have", line)
+		}
+	}
+	for _, path := range slices.Sorted(maps.Keys(tree)) {
+		if listed(t, privateLines, path) {
+			t.Errorf("the public tree has the private path %s", path)
+		}
+	}
+
+	// (2) No file with the home path. Gate step REL runs on the computer of the author,
+	// so there this is the home path of the author. The path comes from the system, so
+	// this file holds no account name.
+	if home, err := os.UserHomeDir(); err != nil || len(home) < 2 {
+		t.Errorf("no home path to look for: %q, %v", home, err)
+	} else {
+		for _, path := range slices.Sorted(maps.Keys(tree)) {
+			if bytes.Contains(tree[path], []byte(home)) {
+				t.Errorf("%s holds the home path %s: write ~ in its place", path, home)
+			}
+		}
+	}
+
+	// (3) Each tracked path of docs/ is in one of the two lists.
+	for _, path := range trackedFiles(t, "docs") {
+		if !listed(t, privateLines, path) && !listed(t, publicDocs, path) {
+			t.Errorf("%s is in neither list. decide: public or private", path)
+		}
+	}
+
+	// (4) No path of the share with the account name of the author: the rule of (2) for
+	// the form that the VM of the agents mounts (the answer of the person of 2026-12-08,
+	// #515). The search by hand of the part "PUB" of docs/RELEASE.md stays.
+	for _, p := range sharePathProblems(tree) {
+		t.Error(p)
+	}
+	t.Run("a path of the share with an account name fails", func(t *testing.T) {
+		sample := map[string][]byte{
+			"ok.md":  []byte(shareFolder + "/<account>/repo, " + shareFolder + "/..., and '" + shareFolder + "/stage', " + shareFolder + "/<account>;\n"),
+			"bad.md": []byte("one line\nthe repository is in `" + shareFolder + "/someone/repo`\n"),
+		}
+		got := sharePathProblems(sample)
+		if len(got) != 1 || !strings.HasPrefix(got[0], `bad.md:2: the path of the share names "someone"`) {
+			t.Errorf("sharePathProblems = %q, want one problem for bad.md:2", got)
+		}
+	})
+
+	// A document commit (plan AM48): only the four names change, and only when VERSION of
+	// the folder is the one of HEAD.
+	docs := func(path string) bool {
+		return path == "README.md" || path == "SECURITY.md" || path == "CHANGELOG.md" || strings.HasPrefix(path, "docs/user/")
+	}
+	t.Run("DOCS_ONLY", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "VERSION"), string(tree["VERSION"]), 0o644)
+		writeFile(t, filepath.Join(dir, "other/kept.txt"), "kept\n", 0o644)
+		writeFile(t, filepath.Join(dir, "docs/user/OLD.md"), "a document that HEAD does not have\n", 0o644)
+		if out, err := publicTree(t, "PUBLIC_DIR="+dir, "DOCS_ONLY=1"); err != nil {
+			t.Fatalf("make public-tree DOCS_ONLY=1: %v\n%s", err, out)
+		}
+		// What the folder must hold: its two other files as they were, and each
+		// document of HEAD. docs/user/OLD.md must be gone.
+		want := map[string][]byte{"VERSION": tree["VERSION"], "other/kept.txt": []byte("kept\n")}
+		for path, body := range tree {
+			if docs(path) {
+				want[path] = body
+			}
+		}
+		if _, ok := want["CHANGELOG.md"]; !ok {
+			t.Error("HEAD has no CHANGELOG.md")
+		}
+		got := treeFiles(t, dir)
+		for _, path := range slices.Sorted(maps.Keys(got)) {
+			if body, ok := want[path]; !ok {
+				t.Errorf("the folder has %s after the document commit", path)
+			} else if !bytes.Equal(got[path], body) {
+				t.Errorf("%s is not as it must be after the document commit", path)
+			}
+		}
+		for path := range want {
+			if _, ok := got[path]; !ok {
+				t.Errorf("no %s after the document commit", path)
+			}
+		}
+	})
+	t.Run("DOCS_ONLY with another VERSION", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "VERSION"), "0.0.1\n", 0o644)
+		writeFile(t, filepath.Join(dir, "CHANGELOG.md"), "old\n", 0o644)
+		before := treeFiles(t, dir)
+		out, err := publicTree(t, "PUBLIC_DIR="+dir, "DOCS_ONLY=1")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !strings.Contains(out, "VERSION of HEAD differs") {
+			t.Errorf("make public-tree DOCS_ONLY=1: %v, want a failure that names VERSION\n%s", err, out)
+		}
+		if after := treeFiles(t, dir); !maps.EqualFunc(before, after, bytes.Equal) {
+			t.Errorf("the failed run changed the folder: %q", slices.Sorted(maps.Keys(after)))
+		}
+	})
 }

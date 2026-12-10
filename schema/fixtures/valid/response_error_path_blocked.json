@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "path_blocked", "message": "LBA does not upload files from this folder.", "fix": "Choose a file outside the folders of keys, passwords, and LBA.", "source": "builtin"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "error": {"code": "path_blocked", "message": "LBA does not upload files from this folder.", "fix": "Choose a file outside the folders of keys, passwords, and LBA.", "source": "builtin"}}

@@ -92,16 +92,42 @@ func Lookup(setting, topSite, frameSite, field string) (string, error) {
 	return find(parse(data), topSite, field)
 }
 
-// read returns the bytes of the file at path, after the checks of D47: the current
-// user owns the file, and neither it nor its folder has a group or other bit. The
-// folder must have the same owner. It follows a symbolic link.
-func read(path string) ([]byte, error) {
+// Check runs the checks of Lookup on the secrets file of setting, with no read of its
+// content: the path rule of Path and the checks of the open. It returns nil,
+// ErrNotFound for a missing file, or ErrUnsafe. So lba doctor and type_secret cannot
+// disagree on one file.
+func Check(setting string) error {
+	path, err := Path(setting)
+	if err != nil {
+		return err
+	}
+	f, err := open(path)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// open opens the file at path after the checks of D47: the current user owns the
+// file, and neither it nor its folder has a group or other bit. The folder must have
+// the same owner. It follows a symbolic link. A missing file gives ErrNotFound, and
+// each other failure ErrUnsafe.
+func open(path string) (*os.File, error) {
 	f, _, err := safefile.Open(path, safefile.Rule{Owner: geteuid(), Mask: privateBits, DirOwner: true})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, ErrUnsafe
+	}
+	return f, nil
+}
+
+// read returns the bytes of the file at path, after the checks of open.
+func read(path string) ([]byte, error) {
+	f, err := open(path)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(f)

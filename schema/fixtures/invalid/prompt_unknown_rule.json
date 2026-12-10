@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "site", "rules": ["site", "magic"], "source": "builtin", "site": "example.com"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "response", "ok": false, "prompt": {"id": "<prompt id>", "kind": "site", "rules": ["site", "magic"], "source": "builtin", "site": "example.com"}}

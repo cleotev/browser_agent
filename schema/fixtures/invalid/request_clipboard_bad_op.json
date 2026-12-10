@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "clipboard", "args": {"tab_id": 12, "op": "copy"}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "clipboard", "args": {"tab_id": 12, "op": "copy"}}

@@ -28,6 +28,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const (
@@ -191,6 +192,10 @@ type daemonOpts struct {
 	settings config.Settings
 	tune     func(*timings)    // Changes the test timings.
 	before   func(root string) // Runs after the root is made and before the daemon starts.
+	// root, if not empty, is the root of an earlier daemon of the test, and no new
+	// root is made. The two daemons have one socket path, and the later one takes the
+	// name, so such a test dials no host.
+	root string
 
 	serve func(context.Context, *Daemon) error // Replaces the stdin wait. stop then only waits for it.
 	outer mcp.Middleware                       // startMCPServer puts it around the server's middleware.
@@ -227,7 +232,12 @@ type testDaemon struct {
 // cleanup waits for run, so no test leaks into the next.
 func startDaemon(t *testing.T, opts daemonOpts) *testDaemon {
 	t.Helper()
-	root := testRoot(t)
+	root := opts.root
+	if root == "" {
+		root = testRoot(t)
+	} else {
+		t.Setenv("LBA_TEST_ROOT", root)
+	}
 	if opts.before != nil {
 		opts.before(root)
 	}
@@ -394,7 +404,13 @@ func (h *testDaemon) handshake(t *testing.T, f *fakeHost, id string) {
 // status. No hello follows the last answer, because the content did not change.
 func (f *fakeHost) start(t *testing.T, id string) {
 	t.Helper()
-	f.hello(t, proto.ProtocolVersion)
+	f.startWith(t, id, version.Release)
+}
+
+// startWith is start with a host hello of the release lba.
+func (f *fakeHost) startWith(t *testing.T, id, lba string) {
+	t.Helper()
+	f.helloAs(t, proto.ProtocolVersion, lba)
 	f.nextHello(t, "the daemon hello")
 	f.answerStatus(t, id)
 	f.nextHello(t, "the repeat hello")
@@ -488,19 +504,32 @@ func (f *fakeHost) send(t *testing.T, e proto.Envelope) {
 }
 
 // hello sends the host hello with this protocol version.
-func (f *fakeHost) hello(t *testing.T, version int) {
+func (f *fakeHost) hello(t *testing.T, protocol int) {
+	t.Helper()
+	f.helloAs(t, protocol, version.Release)
+}
+
+// helloAs sends the host hello with this protocol and the release lba. An empty
+// lba leaves lba_version out, as a host of protocol 4 does (E9).
+func (f *fakeHost) helloAs(t *testing.T, protocol int, lba string) {
 	t.Helper()
 	pid := os.Getpid()
-	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
-		From: proto.FromHost, ProtocolVersion: version, HostPID: &pid})
+	f.send(t, proto.Envelope{V: protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromHost, ProtocolVersion: protocol, LBAVersion: lba, HostPID: &pid})
 }
 
 // extHello sends the extension hello of browser id with this protocol version.
-func (f *fakeHost) extHello(t *testing.T, id string, version int) {
+func (f *fakeHost) extHello(t *testing.T, id string, protocol int) {
 	t.Helper()
-	ver := "0.1.0"
-	f.send(t, proto.Envelope{V: version, Type: proto.TypeEvent, Name: proto.EventHello,
-		From: proto.FromExtension, ProtocolVersion: version, BrowserID: id, ExtensionVersion: &ver})
+	f.extHelloAs(t, id, protocol, "0.1.0")
+}
+
+// extHelloAs sends the extension hello of browser id with this protocol and the
+// extension version ver.
+func (f *fakeHost) extHelloAs(t *testing.T, id string, protocol int, ver string) {
+	t.Helper()
+	f.send(t, proto.Envelope{V: protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: proto.FromExtension, ProtocolVersion: protocol, BrowserID: id, ExtensionVersion: &ver})
 }
 
 // ok sends an empty good answer to id.

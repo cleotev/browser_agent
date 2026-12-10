@@ -131,8 +131,9 @@ func (rr *rowRun) note(text string) {
 }
 
 // start makes the row ready for its first step: the home, the marks, the second
-// server, the files, the Chrome, and the clients. On an unpaired home the Chrome comes
-// first, with the pairing, and then the rest in that order.
+// server, the files, the Chrome, and the clients that start with the row. On an
+// unpaired home the Chrome comes first, with the pairing, and then the rest in that
+// order. On the home of a bare row (ChromeSpec.bare) that first start has no pairing.
 func (rr *rowRun) start() error {
 	e, r := rr.e, rr.row
 	c := r.Chrome
@@ -145,14 +146,14 @@ func (rr *rowRun) start() error {
 	case c.Off:
 		rr.h = e.homes[homePlain]
 	case c.OwnHome:
-		h, err := e.ensureHome(homeKey(r), c.Tap, !c.seeded(), []string{c.Profile})
+		h, err := e.ensureHome(homeKey(r), r.homeSpec(), []string{c.Profile})
 		if err != nil {
 			return fmt.Errorf("the home of the row: %w", err)
 		}
 		rr.h = h
 	default:
 		key := homeKey(r)
-		h, err := e.ensureHome(key, c.Tap, false, e.profilesOf(key))
+		h, err := e.ensureHome(key, homeSpec{tap: c.Tap}, e.profilesOf(key))
 		if err != nil {
 			return fmt.Errorf("the home %s: %w", key, err)
 		}
@@ -194,6 +195,10 @@ func (rr *rowRun) start() error {
 		rr.fresh, freshPort = server, port
 	}
 	rr.sc = liveScope(e.port, freshPort, rr.h.home, rr.h.root, e.repo, e.bin)
+	if !c.Off {
+		rr.sc.set("registration", rr.h.registration())
+		rr.sc.set("ext_id", rr.h.id)
+	}
 
 	for i := range r.Files {
 		if err := rr.writeFile(&r.Files[i]); err != nil {
@@ -207,12 +212,18 @@ func (rr *rowRun) start() error {
 		}
 	}
 
+	// A client with start: false waits for the do start of a step.
+	started := false
 	for _, key := range r.clientKeys() {
+		if !r.Clients[key].starts() {
+			continue
+		}
 		if err := rr.startClient(key); err != nil {
 			return err
 		}
+		started = true
 	}
-	if !c.Off && len(r.Clients) > 0 {
+	if !c.Off && started {
 		time.Sleep(settleTime)
 	}
 	if !c.Off && c.Panel == panelOpen {
@@ -229,32 +240,65 @@ func (rr *rowRun) setMarks() {
 	rr.marks = marks{audit: fileSize(rr.h.auditFile()), server: fileSize(rr.serverLog())}
 }
 
-// startChrome starts the scratch Chrome of the row and waits for its host link. On an
-// unpaired home this is the first normal start of the home: it pairs the browser
-// first, and it runs the seed only when the row names a host of the page server.
-func (rr *rowRun) startChrome() error {
-	e, h := rr.e, rr.h
+// startChrome starts the scratch Chrome of the row with the link value of the row.
+func (rr *rowRun) startChrome() error { return rr.chromeStart(rr.row.Chrome.links()) }
+
+// chromeStart starts the scratch Chrome of the row, and with link it waits for the host
+// link. With no link it waits for a window of the Chrome, so that a ui step can be the
+// next step. On an unpaired home this is the first normal start of the home: it pairs
+// the browser first, and it runs the seed only when the row names a host of the page
+// server. A bare row (ChromeSpec.bare) never pairs. Its first start waits for no link,
+// because the home can have no registration file yet, and a later ready loop names no
+// profile, as in pairHome, because the daemons of the home have no pairing record.
+func (rr *rowRun) chromeStart(link bool) error {
+	e, h, c := rr.e, rr.h, rr.row.Chrome
 	rr.scratch = true
-	profile := rr.row.Chrome.Profile
-	if err := e.acts.startChrome(h, profile, rr.ui); err != nil {
+	if err := e.acts.startChrome(h, c.Profile, rr.ui); err != nil {
 		return err
 	}
-	if h.unpaired {
-		if err := e.pairHome(h, profile, rr.ui, usesServer(rr.row)); err != nil {
+	flags := []string{"--profile", c.Profile}
+	switch {
+	case c.bare():
+		flags, link = nil, link && !h.unpaired
+	case h.unpaired:
+		if err := e.pairHome(h, c.Profile, rr.ui, usesServer(rr.row)); err != nil {
 			return fmt.Errorf("the pairing in the first start of the row: %w", err)
 		}
-		h.unpaired = false
 	}
-	return e.acts.waitReady(h, []string{"--profile", profile}, filepath.Join(rr.dir, "ready.err"))
+	h.unpaired = false
+	if !link {
+		return rr.ui.waitWindow()
+	}
+	return e.acts.waitReady(h, flags, filepath.Join(rr.dir, "ready.err"))
 }
 
 // startClient starts the daemon of one client and keeps its initialize result. Its
 // pid is the value of $client_<key>, the client tag of the host (AM49), so a do start
-// gives the name a new value.
+// gives the name a new value. A program of the client gets its references and the
+// check of gateProgram first, so a refused program starts no daemon.
 func (rr *rowRun) startClient(key string) error {
-	d, err := rr.e.launch.start(key, rr.row.Clients[key], rr.e.envOf(rr.h), filepath.Join(rr.dir, key+".err"))
+	c := rr.row.Clients[key]
+	if c.Program != "" {
+		path, err := expandText(c.Program, rr.sc)
+		if err == nil {
+			path, err = rr.gateProgram(path)
+		}
+		if err != nil {
+			return fmt.Errorf("client %s: %w", key, err)
+		}
+		c.Program = path
+	}
+	// A row with sandbox starts its daemons under the profile (#493).
+	profile := ""
+	if rr.row.Sandbox != "" {
+		profile = sandboxProfile(rr.e.repo, rr.row.Sandbox)
+	}
+	d, err := rr.e.launch.startUnder(profile, key, c, rr.e.envOf(rr.h), filepath.Join(rr.dir, key+".err"))
 	if err != nil {
 		return fmt.Errorf("client %s: %w", key, err)
+	}
+	if profile != "" {
+		rr.e.logf("client %s of %s: %s", key, rr.row.ID, strings.Join(d.cmd.Args, " "))
 	}
 	rr.daemons[key] = d
 	rr.sc.set(clientRef(key), float64(d.cmd.Process.Pid))
@@ -263,14 +307,38 @@ func (rr *rowRun) startClient(key string) error {
 	return nil
 }
 
-// writeFile writes one file of the row below the root.
+// gateProgram is the rule of AM2 for a program that a row starts in the place of
+// <bin>/lba: its clean path lies below --bin, the root, or the home of the row, and the
+// file has the tag lbatest. So a row never starts the program of the real home, and
+// never a build that ignores the scratch variables.
+func (rr *rowRun) gateProgram(path string) (string, error) {
+	path = filepath.Clean(path)
+	dirs := []string{rr.e.bin, rr.h.root, rr.h.home}
+	if !slices.ContainsFunc(dirs, func(dir string) bool { return under(path, dir) }) {
+		return "", fmt.Errorf("the program %s is outside the gate folders", path)
+	}
+	if err := needTag(path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// under reports whether a clean path lies below a folder. No path is under "", the
+// home of a row with no Chrome.
+func under(path, dir string) bool {
+	return dir != "" && strings.HasPrefix(path, filepath.Clean(dir)+string(filepath.Separator))
+}
+
+// writeFile writes one file of the row below the root, or the registration file of
+// the home of the row.
 func (rr *rowRun) writeFile(spec *FileSpec) error {
 	f, err := expandFields(spec, rr.sc)
 	if err != nil {
 		return err
 	}
 	path := filepath.Clean(f.Path)
-	if !strings.HasPrefix(path, filepath.Clean(rr.h.root)+string(filepath.Separator)) {
+	registration := !rr.row.Chrome.Off && path == rr.h.registration()
+	if !registration && !under(path, rr.h.root) {
 		return fmt.Errorf("the path %s is outside the root", path)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -793,14 +861,25 @@ func (rr *rowRun) saveStep(s *SaveStep) error {
 
 // cmdStep runs one command with no shell, from the repository root, and judges its
 // exit code and its output. The output goes to cmd-<nn>.out, or for a cleanup step to
-// cleanup-<nn>.out.
+// cleanup-<nn>.out. A program with the base name of an lba passes gateProgram first,
+// and a refused program does not run.
 func (rr *rowRun) cmdStep(n int, c *CmdStep) error {
+	if isLba(filepath.Base(c.Argv[0])) {
+		if _, err := rr.gateProgram(c.Argv[0]); err != nil {
+			return err
+		}
+	}
 	limit := c.timeout()
 	ctx, cancel := context.WithTimeout(rr.e.ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
 	cmd.Dir = rr.e.repo
+	// The entries of env come after the scratch variables, and os/exec keeps the last
+	// value of a name, so an entry takes the place of a variable of the run.
 	cmd.Env = rr.e.envOf(rr.h)
+	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
+		cmd.Env = append(cmd.Env, name+"="+c.Env[name])
+	}
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	file := fmt.Sprintf("cmd-%02d.out", n)
@@ -881,7 +960,11 @@ func (rr *rowRun) uiStep(s *UIStep) error {
 		if u.pid != 0 {
 			return fmt.Errorf("the scratch Chrome %d still runs", u.pid)
 		}
-		return rr.startChrome()
+		link := rr.row.Chrome.links()
+		if s.Link != nil {
+			link = *s.Link
+		}
+		return rr.chromeStart(link)
 	case "ungroup":
 		return u.ungroup(s.Name)
 	case "host_term":

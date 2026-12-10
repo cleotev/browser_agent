@@ -11,9 +11,14 @@ import (
 	"github.com/cleotev/browser_agent/internal/transport"
 )
 
-// readLoop handles messages until the link ends. A line that does not decode is
-// skipped, because the next line can still be good. It never logs a line, because
-// a line can hold page text.
+// readLoop handles messages until the link ends. A line that does not decode does
+// not end the link, because the next line can still be good. It never logs a line,
+// because a line can hold page text.
+//
+// The forward rule (spec 17.6, S3; AM13, AM40): a later build can add a field or
+// change its type, and its line must still give protocol_mismatch, not a bad line.
+// So the versions of a hello are read before the full decode, and v of another line
+// that does not decode is read after it.
 func (d *Daemon) readLoop(l *link) {
 	defer d.closeLink(l)
 	for {
@@ -24,13 +29,43 @@ func (d *Daemon) readLoop(l *link) {
 			}
 			return
 		}
-		e, err := proto.Decode(raw)
-		if err != nil {
-			d.logf("link %d: bad line: %v", l.seq, err)
-			continue
+		h, isHello := proto.PeekHello(raw)
+		skew := isHello && h.Protocol != proto.ProtocolVersion &&
+			(h.From == proto.FromHost || h.From == proto.FromExtension)
+		if skew {
+			d.markMismatch(l, *versionError(h.From, h.Protocol, sideRelease(h.From, h.LBA, h.Extension)))
 		}
-		d.inbound(l, e)
+		e, err := proto.Decode(raw)
+		switch {
+		case err == nil:
+			d.inbound(l, e)
+		case skew:
+			d.inbound(l, versionsOnly(h))
+		default:
+			if v, ok := proto.PeekV(raw); ok && v != proto.ProtocolVersion {
+				d.markMismatch(l, *versionError(proto.FromExtension, v, d.extVersionOf(l)))
+			} else {
+				d.logf("link %d: bad line: %v", l.seq, err)
+			}
+		}
 	}
+}
+
+// extVersionOf returns the extension release that l knows, "" with none. It takes
+// d.mu apart from markMismatch, which takes it too.
+func (d *Daemon) extVersionOf(l *link) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return l.extVersion
+}
+
+// sideRelease returns the release of a hello from the side from: the host sends
+// lba_version, and the extension sends extension_version (spec 17.6, S2).
+func sideRelease(from, lba, extension string) string {
+	if from == proto.FromExtension {
+		return extension
+	}
+	return lba
 }
 
 // inbound routes one message from a host. It never blocks, so a slow call cannot
@@ -119,10 +154,13 @@ func (d *Daemon) onResponse(l *link, e proto.Envelope) {
 	}
 }
 
-// onHostHello marks that the host has spoken, checks its version, and greets it.
+// onHostHello marks that the host has spoken, keeps its release, checks its
+// version, and greets it. Each host hello replaces the release, and a hello with
+// none leaves it empty (E9).
 func (d *Daemon) onHostHello(l *link, e proto.Envelope) {
 	d.mu.Lock()
 	l.hostHello = true
+	l.hostVersion = e.LBAVersion
 	d.mu.Unlock()
 	d.checkVersion(l, e)
 	d.spawn(func() { d.greet(l) })
@@ -145,9 +183,25 @@ func (d *Daemon) onExtensionHello(l *link, e proto.Envelope) {
 	d.spawn(func() { d.greet(l) })
 }
 
+// versionsOnly is the hello of h for the hello handlers, for a hello of another
+// version that did not decode. It holds only what PeekHello read. The browser_id is
+// not read, so the table learns the browser from the inner status.
+func versionsOnly(h proto.HelloVersions) proto.Envelope {
+	e := proto.Envelope{V: h.Protocol, Type: proto.TypeEvent, Name: proto.EventHello,
+		From: h.From, ProtocolVersion: h.Protocol, LBAVersion: h.LBA}
+	if h.Extension != "" {
+		e.ExtensionVersion = &h.Extension
+	}
+	return e
+}
+
 // checkVersion marks l if the hello e has another version.
 func (d *Daemon) checkVersion(l *link, e proto.Envelope) {
-	if m := versionError(e.From, cmp.Or(e.ProtocolVersion, e.V)); m != nil {
+	var ext string
+	if e.ExtensionVersion != nil {
+		ext = *e.ExtensionVersion
+	}
+	if m := versionError(e.From, cmp.Or(e.ProtocolVersion, e.V), sideRelease(e.From, e.LBAVersion, ext)); m != nil {
 		d.markMismatch(l, *m)
 	}
 }

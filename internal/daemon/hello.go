@@ -8,18 +8,24 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/launch"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
+
+// profilesNoAccess is the value of the hello key profiles_error when macOS or the
+// file mode refused the read of Local State (spec 17.6, S19).
+const profilesNoAccess = "no_access"
 
 // helloFields is the content of a daemon hello.
 type helloFields struct {
-	name     string
-	path     string
-	known    bool // The browser is known, so label, dir, and paired go out.
-	label    string
-	dir      string
-	paired   bool
-	profiles []proto.Profile // Goes out on every form.
-	lists    json.RawMessage // The policy lists, with all six keys. Goes out on every form.
+	name          string
+	path          string
+	known         bool // The browser is known, so label, dir, and paired go out.
+	label         string
+	dir           string
+	paired        bool
+	profiles      []proto.Profile // Goes out on every form.
+	profilesError string          // profilesNoAccess or "", from the read of profiles. "" leaves the key out.
+	lists         json.RawMessage // The policy lists, with all six keys. Goes out on every form.
 }
 
 // sendHello sends the daemon hello on l if the host has said hello and the content
@@ -50,15 +56,17 @@ func (d *Daemon) sendHello(l *link) {
 		return
 	}
 	b := d.browserOf(l)
+	profiles, profilesError := profileList()
 	f := helloFields{
-		name:     d.cfg.Identity.Name(),
-		path:     d.cfg.Identity.Path(),
-		known:    b.ID != "",
-		label:    b.Label,
-		dir:      b.ProfileDirectory,
-		paired:   b.Paired,
-		profiles: profileList(),
-		lists:    d.policyNow().lists,
+		name:          d.cfg.Identity.Name(),
+		path:          d.cfg.Identity.Path(),
+		known:         b.ID != "",
+		label:         b.Label,
+		dir:           b.ProfileDirectory,
+		paired:        b.Paired,
+		profiles:      profiles,
+		profilesError: profilesError,
+		lists:         d.policyNow().lists,
 	}
 	m, err := d.seal(helloEnvelope(f))
 	if errors.Is(err, proto.ErrWriteTooLarge) && d.sealsWithNoList(f) {
@@ -105,20 +113,24 @@ func (d *Daemon) sealsWithNoList(f helloFields) bool {
 	return err == nil
 }
 
-// profileList returns the profiles of Local State, sorted by directory. A failure,
-// also a missing file, gives an empty list, which encodes as [] (spec 17.3,
-// Profile pick, item 1).
-func profileList() []proto.Profile {
+// profileList returns the profiles of Local State, sorted by directory, and the
+// value of the hello key profiles_error. A failure, also a missing file, gives an
+// empty list, which encodes as [] (spec 17.3, Profile pick, item 1). A refused read
+// also gives profilesNoAccess (spec 17.6, S19), and every other result gives "".
+func profileList() ([]proto.Profile, string) {
 	p, err := launch.ReadProfiles()
 	if err != nil {
-		return []proto.Profile{}
+		if launch.Refused(err) {
+			return []proto.Profile{}, profilesNoAccess
+		}
+		return []proto.Profile{}, ""
 	}
 	entries := p.Entries()
 	list := make([]proto.Profile, len(entries))
 	for i, e := range entries {
 		list[i] = proto.Profile(e)
 	}
-	return list
+	return list, ""
 }
 
 // helloEnvelope returns the hello of f. The schema needs label, profile_directory,
@@ -131,10 +143,12 @@ func helloEnvelope(f helloFields) proto.Envelope {
 		Name:            proto.EventHello,
 		From:            proto.FromDaemon,
 		ProtocolVersion: proto.ProtocolVersion,
+		LBAVersion:      version.Release,
 		ClientName:      f.name,
 		ClientPath:      &f.path,
 		Lists:           f.lists,
 		Profiles:        f.profiles,
+		ProfilesError:   f.profilesError,
 	}
 	if f.known {
 		e.Label = pairedText(f.label, f.paired)

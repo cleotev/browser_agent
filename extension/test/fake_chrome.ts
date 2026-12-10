@@ -38,6 +38,7 @@ export const EXTENSION_ORIGIN = "chrome-extension://lba-test-extension";
 const DIST_URL = `${pathToFileURL(join(EXT_DIR, "dist")).href}/`;
 const MANIFEST = readJson(join(EXT_DIR, "manifest.json"));
 export const EXTENSION_NAME: string = MANIFEST.name;
+export const EXTENSION_VERSION: string = MANIFEST.version;
 const TIMER_APIS = { apis: ["setTimeout"] } as const;
 // With `clock`, Date runs on the fake clock as well, for a time in a result (waited_ms).
 const CLOCK_APIS = { apis: ["setTimeout", "Date"] } as const;
@@ -1138,6 +1139,13 @@ export function fakeChrome(options: FakeChromeOptions = {}) {
     connects: [] as string[], // The host name of each connectNative call.
     badFrames: [] as unknown[],
     listenersAtFirstStorage: () => listenersAtFirstStorage,
+    // "Allow access to file URLs" of the extension (#496), on as for an unpacked copy.
+    extension: {
+      fileAccess: true, // A test sets false for a copy with the switch off.
+      async isAllowedFileSchemeAccess() {
+        return chrome.extension.fileAccess;
+      },
+    },
     runtime: {
       lastError: undefined as { message: string } | undefined,
       onInstalled: new FakeEvent(),

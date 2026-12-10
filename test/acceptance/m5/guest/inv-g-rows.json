@@ -1,0 +1,111 @@
+[
+  {
+    "id": "KS4",
+    "order": 1,
+    "title": "The removal of the unpacked extension on the Extensions page",
+    "question": "What does the removal of the unpacked extension with \"Remove\" on `chrome://extensions` remove from `chrome.storage.local`, from the profile files, and from the disk, and does a copy of the same folder that is loaded again get a new bind prompt and a new site prompt?",
+    "research": "CIC-G6: whether an uninstall of the extension removes `chrome.storage.local` (`browser_id`, `site_always`, `category_allow`) is Chrome behavior, and the repository has no record of it. Row K10 of gate step INV found the store of `chrome.storage.local` in `Default/Local Extension Settings/<ID>/`, with 5 files. Row K12 of INV found the entry `extensions.settings.<ID>` of an unpacked copy in `Default/Secure Preferences` and not in `Default/Preferences`, and after a removal on `chrome://extensions` the entry was `{}` with no `path`. Plan W7 (14.6): KS4 also loads the folder again and records the bind prompt and the site prompt.",
+    "before": "The copy from the zip, loaded from `~/lba-extension` and paired, with a saved \"Always allow\" answer for `127.0.0.1:8765` from the first call, and the page server.",
+    "expected": [
+      "Chrome removes the folder `Default/Local Extension Settings/agmbedgicndepfbaimjnlidgbflgijio` with the extension (from general knowledge, not from a run).",
+      "Chrome does not remove the folder `~/lba-extension` (from general knowledge, not from a run).",
+      "The entry `extensions.settings.agmbedgicndepfbaimjnlidgbflgijio` of `Default/Secure Preferences` has no `path` after the removal, as row K12 of INV found on a scratch Chrome.",
+      "`pairing.json` of the program still has the old record.",
+      "A copy of the same folder that is loaded again has the ID `agmbedgicndepfbaimjnlidgbflgijio`. It gets the bind prompt again, because it has a new `browser_id`, and the site prompt again, because `site_always` is gone (from general knowledge, not from a run)."
+    ],
+    "decides": [
+      {"status": "verified", "outcome": "As expected", "goes": "The record is the proof of the statement of `docs/user/UNINSTALL.md`, part \"3. Remove the extension\" (#506), and of the same statement of `docs/user/PRIVACY.md` (#507, contract E5) (AM56)."},
+      {"status": "failed", "outcome": "A stored value stays after the removal", "goes": "To the person. The gate files a defect issue with the label `found-by:UC10`, which corrects both statements (AM71), and a new issue through Phase 5.5 adds the step that removes the value."},
+      {"status": "failed", "outcome": "Each other record that differs from one of the two statements", "goes": "The gate files the same defect issue with the label `found-by:UC10`, and that issue corrects the statement."}
+    ],
+    "owner": "#506, #507"
+  },
+  {
+    "id": "KS6",
+    "order": 2,
+    "title": "A tool ban from an organization `policy.md` that root owns",
+    "question": "Does the release build obey a tool ban of an organization `policy.md` that root owns (AM15, claim CC5)?",
+    "research": "On the host an organization file is never accepted (spec 17.4, Policy files, item 12), so the host rows `CC5-min` and `CC5-full` of #502 use the user file and the source `user` (AM15). The file is `/Library/Application Support/lba/policy.md` (`orgPolicyFile` in `internal/paths/paths.go`), and `orgRule` of `internal/policy/file.go` wants the owner root for the file and for its folder, no group or other write bit, and no link. The base image has `sudo` with no password (research, STE-6). The section `## Block tools` is contract S15 (AM10).",
+    "before": "The copy from the zip, paired, with the saved \"Always allow\" answer for `127.0.0.1:8765`, the page server, and no file `/Library/Application Support/lba/policy.md`.",
+    "expected": [
+      "The tool list of the session has no `navigate`.",
+      "`browser_status` shows `organization_policy` `ok` and `organization_policy_tools` 1.",
+      "The `navigate` call returns `tool_blocked` with the message \"the tool navigate is blocked\", the fix \"Ask the user. A policy blocks this tool.\", and the source `organization`.",
+      "The server log has no request with `ks6=1`.",
+      "After the removal of the file, the tool list of a new session has `navigate` again."
+    ],
+    "decides": [
+      {"status": "verified", "outcome": "As expected", "goes": "The record is the release proof of the source `organization` of CC5 (UC20)."},
+      {"status": "failed", "outcome": "The tool is in the list, the call loads the page, the source is `user`, or `browser_status` reports the file as unsafe", "goes": "To the person, and a new issue through Phase 5.5 for #491."},
+      {"status": "failed", "outcome": "A record that differs from a statement of a user document", "goes": "The gate files a defect issue with the label `found-by:UC20`, and that issue corrects the statement (AM56, AM71)."}
+    ],
+    "owner": "#491, #502"
+  },
+  {
+    "id": "KS7",
+    "order": 3,
+    "title": "A session under `sandbox-exec` with the profile of #493",
+    "question": "Does a session of the release build run under `sandbox-exec` with the profile `no-network.sb` of #493, and does the same profile end a program that does connect (AM16, D17, claim CC7)?",
+    "research": "A plain deny rule of `sandbox-exec` writes no line that `log show` finds, so the profile ends a process at a denied network operation, and a control step shows that it ends a program that does connect (AM16). Row K6 of gate step INV ran a session of the `lbatest` build under the profile: each call passed, the pids of the daemon and of the host stayed, `nc` under the profile exited with 137, and `nc` with no profile with 0. The host rows `A14-sandbox` (#493) and `CC7-session` (#504) use the `lbatest` build (AM2). A daemon under the profile would start Chrome under it, so the call list has no `browser_launch` (`test/gate/README.md`, \"The sandbox profiles\").",
+    "before": "The copy from the zip, paired, the page server, and the profile `no-network.sb` of the stage (the file `test/gate/sandbox/no-network.sb` of #493). If row K6 of INV failed, #493 made no profile: the row is `blocked`, and the limit of AM16 stands.",
+    "expected": [
+      "The `nc` under the profile exits with code 137, and the plain `nc` exits with code 0.",
+      "Each call of `inv-sandbox.json` passes, with the daemon and the host under the profile.",
+      "No `lba` process ends: the last `browser_status` passes, `probe` reports no `child_exit`, and the pid of the host is the same before the first call and after the last."
+    ],
+    "decides": [
+      {"status": "verified", "outcome": "As expected", "goes": "The record is the release proof of CC7 (UC12)."},
+      {"status": "failed", "outcome": "A call that fails only under the profile, or an `lba` process that ends", "goes": "To the person, and a new issue through Phase 5.5 for #493."},
+      {"status": "blocked", "outcome": "A control that does not exit with 137", "goes": "The profile proves nothing in the guest, so the row is `blocked` with that fact, to the person."},
+      {"status": "blocked", "outcome": "Row K6 of INV failed, so #493 made no profile", "goes": "The row is `blocked`, and the limit of AM16 stands, to the person."},
+      {"status": "failed", "outcome": "A record that differs from a statement of a user document", "goes": "The gate files a defect issue with the label `found-by:UC12`, and that issue corrects the statement (AM56, AM71)."}
+    ],
+    "owner": "#493, #504"
+  },
+  {
+    "id": "KS8",
+    "order": 4,
+    "title": "A second run of the install command with the same version 0.5.0, and then the upgrade steps of the copy from the zip",
+    "question": "Does a second run of the install command on the release build, with the same version 0.5.0, exit with code 0, leave the registration file as it is, and leave a next session that works? Do the upgrade steps of the README for the copy from the zip, with the same version, keep the bind and the saved answers, and leave an empty session state (AM17, AM68, AM70, AM71, plan 14.6, claim CC3, contract E6)?",
+    "research": "The proof of a version change is CC3 on the host (the row `CC3-upgrade` of #500, with the gate archives 0.5.0 and 0.5.1 of #481 and the `lbatest` build, AM2). Contract E6: the rename of `install.sh` leaves the old program open for each process that runs it, a new client session starts the new daemon, and the host stays old until Chrome starts again. TMS-23: a reload of the extension empties `chrome.storage.session`, which holds the Stop state, each `session` answer, the grants, and each `ask_each` mode, and `chrome.storage.local` holds `browser_id` and `site_always`. Chrome never updates an unpacked copy (contract E12, AM68), so the part \"Upgrade\" of the README is the one upgrade path of the extension, and it has no other run in M5 (plan W3).",
+    "before": "The state after KS7: the copy from the zip, paired, the program 0.5.0, a registration file that names `~/.local/bin/lba`, and, after a start of Chrome, Chrome with a host of 0.5.0.",
+    "expected": [
+      "The second run of the install command exits with code 0 and prints version 0.5.0, and `lba version` prints 0.5.0.",
+      "The live session still works: its `browser_status` after the install passes.",
+      "A new session works, and its `browser_status` shows `lba_version` `0.5.0` and `host_version` `0.5.0`.",
+      "After a new start of Chrome, `host_version` is `0.5.0`.",
+      "`lba doctor` prints no fault at each point.",
+      "The registration file does not change: its `path` and its SHA-256 are the same before and after.",
+      "The reloaded copy has the same ID, so no new bind prompt shows (from general knowledge of Chrome and research TMS-23, not from a run).",
+      "The saved \"Always allow\" answer of `127.0.0.1:8765` stays, so the `tab_open` of `inv-pair.json` passes with no site prompt (from general knowledge of Chrome and research TMS-23, not from a run).",
+      "The session state is empty after the reload: `stopped` of `browser_status` is true before the reload and false after it (from general knowledge of Chrome and research TMS-23, not from a run)."
+    ],
+    "decides": [
+      {"status": "verified", "outcome": "As expected, the first half", "goes": "The record is the release proof of CC3 (UC7) for a second run with the same version. The proof of a version change is CC3 on the host (#500), and the first later release repeats KS8 with its new version (the part \"A later release\" of `docs/RELEASE.md`, #484)."},
+      {"status": "failed", "outcome": "A new session with `no_browser`, a registration file that changed or that names a path that is gone, or a fault of `lba doctor`", "goes": "The gate files a defect issue with the label `found-by:UC7` (AM56, AM71)."},
+      {"status": "failed", "outcome": "A record that differs from a statement of a user document on the upgrade (the part \"Upgrade\" of `README.md`, #505, and the version parts of `docs/user/FAULTS.md`, #506)", "goes": "The gate files the same defect issue with the label `found-by:UC7`, and that issue corrects the statement."},
+      {"status": "verified", "outcome": "As expected, the second half", "goes": "The record is the proof of the statements of the part \"Upgrade\" of `README.md` (#505) and of `docs/user/LIMITS.md`, \"What ends when the extension updates or Chrome starts again\" (#507) (AM56)."},
+      {"status": "failed", "outcome": "A record of the second half that differs", "goes": "The gate files a defect issue with the label `found-by:UC7`, and that issue corrects the statement (plan 14.6)."}
+    ],
+    "owner": "#489, #500, #505, #507"
+  },
+  {
+    "id": "KS9",
+    "order": 5,
+    "title": "The unpacked copy when \"Developer mode\" goes off, and when its folder is gone",
+    "question": "What does the unpacked copy do when \"Developer mode\" goes off, and when its folder is gone, and does it work again after each (plan 14.6)?",
+    "research": "What Chrome does in both states is from general knowledge only (plan W2). The scratch setup of the gate turns on developer mode, with the comment \"A restart loads an unpacked extension only in developer mode\" (`test/gate/scratch/setup.go`, with no record of its own). The part \"The extension is not connected: no_browser and extension_missing\" of `docs/user/FAULTS.md` (#506) and step 3 of `README.md` (#505) say that \"Developer mode\" stays on and that the folder stays. `lba doctor` prints `<label> (<directory>), the folder of the extension is gone: <path>` for a profile whose entry names a folder with no `manifest.json` (#487, plan W2).",
+    "before": "The state after KS8: the copy from the zip, loaded from `~/lba-extension` and paired, \"Developer mode\" on, no Stop set, the program 0.5.0, and the page server.",
+    "expected": [
+      "Chrome turns off an unpacked copy when \"Developer mode\" is off (from general knowledge of Chrome only, not from a run).",
+      "Chrome cannot load a copy whose folder is gone (from general knowledge of Chrome only, not from a run). The call gives `extension_missing` or `no_browser`, and `lba doctor` names the folder that is gone.",
+      "The row has no pass rule for what Chrome shows. Its one pass rule: the copy works again at the end, so the last `inv-pair.json` passes."
+    ],
+    "decides": [
+      {"status": "verified", "outcome": "The copy works again at the end", "goes": "The record is the run behind the statements that \"Developer mode\" stays on and that the folder stays: the part \"The extension is not connected\" of `docs/user/FAULTS.md` (#506) and step 3 of `README.md` (#505)."},
+      {"status": "failed", "outcome": "The copy does not work again", "goes": "To the person with the facts."},
+      {"status": "failed", "outcome": "A record that differs from one of those statements", "goes": "The gate files a defect issue with the label `found-by:UC11`, and that issue corrects the statement (AM56, plan 14.6)."}
+    ],
+    "owner": "#505, #506"
+  }
+]

@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "network_read", "args": {"tab_id": 12, "max": 20}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "network_read", "args": {"tab_id": 12, "max": 20}}

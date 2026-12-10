@@ -1,0 +1,1 @@
+{"v":5,"type":"event","name":"hello","from":"daemon","client":"<pid>","protocol_version":5,"lba_version":"0.5.0","client_name":"claude-code","client_path":"/path/to/claude","lists":{},"profiles":[],"profiles_error":"denied"}

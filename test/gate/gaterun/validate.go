@@ -7,24 +7,30 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/cleotev/browser_agent/test/gate/scratch"
+	"github.com/cleotev/browser_agent/test/internal/repo"
 )
 
 var (
 	// A row id is a folder name of the evidence and a cell of the record.
 	rowIDForm = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	// An image name is a file name, and a cell of images.md.
-	imageNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	// An image name and a sandbox value (#493) are file names, with no extension. An
+	// image name is also a cell of images.md.
+	fileNameForm = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
 // reservedIDs are the names, in lower case, that a row can not have. A row starts with
 // the removal of <out>/<evidence>/<id>, so one of the fixed names of that folder as an
 // id would remove a file or a folder of the run. END is the last line of the record.
-var reservedIDs = []string{"end", "ext", "ext-tap", "images.md", "gaterun.log", "server.err"}
+var reservedIDs = []string{"end", "ext", "ext-tap", "ext-next", "images.md", "gaterun.log", "server.err"}
 
 // The values of in. A click can also be in the menu of the toolbar button.
 var (
@@ -69,6 +75,9 @@ func validate(t *Table) error {
 		if err := validateRow(r); err != nil {
 			return rowError(r, err)
 		}
+		if err := sandboxFile(r); err != nil {
+			return rowError(r, err)
+		}
 	}
 	last := map[string]*Row{}
 	for _, r := range t.Rows {
@@ -95,6 +104,9 @@ type rowCheck struct {
 	calls   map[string]*CallStep // The sent calls with an as.
 	cmds    map[string]bool      // The cmd steps with an as.
 	images  map[string]bool      // The names of the image checks.
+	// The clients that run at this step: those with no start: false, and those of an
+	// earlier do start.
+	started map[string]bool
 }
 
 func validateRow(r *Row) error {
@@ -125,18 +137,33 @@ func validateRow(r *Row) error {
 	if err := validateChrome(r); err != nil {
 		return err
 	}
-	for key, c := range r.Clients {
+	if err := validateSandbox(r); err != nil {
+		return err
+	}
+
+	v := &rowCheck{
+		row: r, sources: map[string]bool{}, saved: map[string]bool{}, calls: map[string]*CallStep{},
+		cmds: map[string]bool{}, images: map[string]bool{}, started: map[string]bool{},
+	}
+	for _, name := range builtinNames {
+		// $registration and $ext_id have a value only in a row with a Chrome.
+		v.sources[name] = !(r.Chrome.Off && slices.Contains(chromeNames, name))
+	}
+	// A fixed order gives the same message in each run.
+	for _, key := range r.clientKeys() {
+		c := r.Clients[key]
 		switch {
 		case !validName(key):
 			return fmt.Errorf("the client key %q has a character that is no letter, digit, or _", key)
 		case c.Name == "":
 			return fmt.Errorf("client %s has no name", key)
 		}
-	}
-
-	v := &rowCheck{row: r, sources: map[string]bool{}, saved: map[string]bool{}, calls: map[string]*CallStep{}, cmds: map[string]bool{}, images: map[string]bool{}}
-	for _, name := range builtinNames {
-		v.sources[name] = true
+		// A program names only built-in names: no step ran yet when a client starts
+		// with the row.
+		if err := v.refs(&c); err != nil {
+			return fmt.Errorf("client %s: program: %w", key, err)
+		}
+		v.started[key] = c.starts()
 	}
 	for i := range r.Files {
 		if err := v.file(&r.Files[i]); err != nil {
@@ -180,6 +207,61 @@ func validateChrome(r *Row) error {
 		return fmt.Errorf("chrome: unknown panel value %q, want open or closed", c.Panel)
 	case !c.seeded() && !c.OwnHome:
 		return errors.New("chrome: profile_seed: false needs own_home: true")
+	case c.Ext != extPlain && c.Ext != extNext:
+		return fmt.Errorf("chrome: unknown ext value %q, want plain or next", c.Ext)
+	// No call can pass on a home with no registration file or with the copy ext-next,
+	// so such a home is the home of one row, and the runner never pairs or seeds it.
+	case !c.Registered && (!c.OwnHome || c.seeded()):
+		return errors.New("chrome: registered: false needs own_home: true and profile_seed: false")
+	case c.Ext == extNext && (!c.OwnHome || c.seeded()):
+		return errors.New("chrome: ext: \"next\" needs own_home: true and profile_seed: false")
+	case c.Ext == extNext && c.Tap:
+		return errors.New("chrome: ext: \"next\" excludes tap: true")
+	}
+	return nil
+}
+
+// validateSandbox holds the rules of the row field sandbox that read only the row
+// (#493). The setup of the home writes the wrapper of the host into the registration
+// file, so the home is the home of this row alone and has that file. The tap copy sends
+// requests of its own, so a row with a profile runs on the plain copy.
+func validateSandbox(r *Row) error {
+	c := r.Chrome
+	switch {
+	case r.Sandbox == "":
+		return nil
+	case !fileNameForm.MatchString(r.Sandbox):
+		return fmt.Errorf("sandbox: the value %q is not a name of small letters, digits, and -", r.Sandbox)
+	case c.Off:
+		return errors.New("sandbox: needs a Chrome, and the row has chrome: false")
+	case !c.OwnHome:
+		return errors.New("sandbox: needs own_home: true")
+	case c.Tap:
+		return errors.New("sandbox: excludes tap: true")
+	case !c.Registered:
+		return errors.New("sandbox: excludes registered: false")
+	}
+	for _, key := range r.clientKeys() {
+		if r.Clients[key].Program != "" {
+			return fmt.Errorf("sandbox: client %s has a program, and a row with sandbox starts only <bin>/lba", key)
+		}
+	}
+	return nil
+}
+
+// sandboxFile is the rule of the field sandbox that reads the tree: the value names a
+// profile file of test/gate/sandbox. Only a row with the field looks for the repository
+// root, so a table with no such row reads from any folder.
+func sandboxFile(r *Row) error {
+	if r.Sandbox == "" {
+		return nil
+	}
+	dir, err := repo.Root()
+	if err != nil {
+		return fmt.Errorf("sandbox: %w", err)
+	}
+	if info, err := os.Stat(sandboxProfile(dir, r.Sandbox)); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("sandbox: no profile file %s/%s.sb", sandboxDir, r.Sandbox)
 	}
 	return nil
 }
@@ -197,9 +279,11 @@ func (v *rowCheck) file(f *FileSpec) error {
 	if err := v.refs(f); err != nil {
 		return err
 	}
+	// The registration file lies below $home, so a row can write one of its own.
+	underRoot := strings.HasPrefix(f.Path, "$root/") && len(f.Path) > len("$root/")
 	switch {
-	case !strings.HasPrefix(f.Path, "$root/") || len(f.Path) == len("$root/"):
-		return errors.New("the path must start with $root/")
+	case !underRoot && f.Path != "$registration":
+		return errors.New("the path must start with $root/, or be $registration")
 	case slices.Contains(strings.Split(f.Path, "/"), ".."):
 		return errors.New("the path has a .. part")
 	}
@@ -288,6 +372,15 @@ func (v *rowCheck) client(key string) error {
 	return nil
 }
 
+// live is the rule of a step that needs the daemon of a client: the client starts with
+// the row, or a do start of it comes before the step.
+func (v *rowCheck) live(key string) error {
+	if !v.started[key] {
+		return fmt.Errorf("client %s has start: false, and no do start of it comes before this step", key)
+	}
+	return nil
+}
+
 func isObject(raw json.RawMessage) bool {
 	return strings.HasPrefix(strings.TrimSpace(string(raw)), "{")
 }
@@ -310,9 +403,14 @@ func (v *rowCheck) call(c *CallStep) error {
 		if err := v.client(c.Client); err != nil {
 			return err
 		}
+		if err := v.live(c.Client); err != nil {
+			return err
+		}
 		switch {
 		case c.Tool == "":
 			return errors.New("no tool")
+		case c.Tool == "browser_launch" && v.row.Sandbox == sandboxNoNetwork:
+			return errors.New(`a row with sandbox: "no-network" has no browser_launch call`)
 		case c.Args != nil && !isObject(c.Args):
 			return errors.New("args is a JSON object")
 		case c.Expect == nil:
@@ -365,6 +463,11 @@ func (v *rowCheck) call(c *CallStep) error {
 		if err := v.client(c.Client); err != nil {
 			return err
 		}
+		if c.do() == doStart {
+			v.started[c.Client] = true
+		} else if err := v.live(c.Client); err != nil {
+			return err
+		}
 		v.clientSource(c.Client)
 	default:
 		return fmt.Errorf("unknown do value %q", c.Do)
@@ -413,7 +516,7 @@ func (r fieldRule) check(what string, has map[string]bool) error {
 		}
 	}
 	// The order of the names is fixed, so that the message is the same in each run.
-	for _, name := range []string{"as", "in", "name", "role", "keys", "url", "gone", "contains", "match", "ms", "timeout"} {
+	for _, name := range []string{"as", "in", "name", "role", "keys", "url", "gone", "contains", "match", "ms", "timeout", "link"} {
 		if has[name] && !slices.Contains(r.need, name) && !slices.Contains(r.may, name) {
 			return fmt.Errorf("%s takes no %s", what, name)
 		}
@@ -432,7 +535,7 @@ var uiRules = map[string]fieldRule{
 	"user_window":  {need: []string{"url"}, may: []string{"as"}},
 	"worker_stop":  {},
 	"chrome_quit":  {},
-	"chrome_start": {},
+	"chrome_start": {may: []string{"link"}},
 	"ungroup":      {need: []string{"name"}},
 	"host_term":    {},
 }
@@ -442,7 +545,7 @@ func (v *rowCheck) ui(u *UIStep) error {
 	if !ok {
 		return fmt.Errorf("unknown do value %q", u.Do)
 	}
-	has := map[string]bool{"in": u.In != "", "name": u.Name != "", "role": u.Role != "", "keys": u.Keys != "", "url": u.URL != "", "as": u.As != ""}
+	has := map[string]bool{"in": u.In != "", "name": u.Name != "", "role": u.Role != "", "keys": u.Keys != "", "url": u.URL != "", "as": u.As != "", "link": u.Link != nil}
 	if err := rule.check("do "+u.Do, has); err != nil {
 		return err
 	}
@@ -536,6 +639,9 @@ func (v *rowCheck) cmd(c *CmdStep) error {
 	case c.Expect != nil && (c.Expect.Exit < 0 || c.Expect.Exit > 255):
 		return errors.New("expect: exit is from 0 to 255")
 	}
+	if err := cmdEnv(c); err != nil {
+		return err
+	}
 	if c.As != "" {
 		if err := v.newAs(c.As); err != nil {
 			return err
@@ -543,6 +649,138 @@ func (v *rowCheck) cmd(c *CmdStep) error {
 		v.cmds[c.As] = true
 	}
 	return nil
+}
+
+// below reports whether the text of a path lies below one of the references, such as
+// $root: it starts with the reference and a /, has more after it, and has no .. part.
+func below(value string, refs ...string) bool {
+	if slices.Contains(strings.Split(value, "/"), "..") {
+		return false
+	}
+	return slices.ContainsFunc(refs, func(ref string) bool {
+		rest, ok := strings.CutPrefix(value, ref+"/")
+		return ok && rest != ""
+	})
+}
+
+// The names that the three rules of cmdEnv read. The rules compare installScript,
+// envProgram, and the base name of argv[0] with no case, because the file system of
+// macOS has none.
+const (
+	envHome        = "HOME"
+	envInstallBase = "LBA_INSTALL_BASE"
+	installScript  = "install.sh"
+	envProgram     = "/usr/bin/env"
+)
+
+// lbaNames are the base names of a program that is an lba: the tag rule of AM2 holds
+// for a cmd step that starts one.
+var lbaNames = []string{"lba", "lba-next"}
+
+// isLba reports whether the base name of a program is that of an lba, with no case.
+func isLba(base string) bool { return slices.Contains(lbaNames, strings.ToLower(base)) }
+
+// cmdEnv holds the rules of AM2 for one cmd step (#481), so that no command of a row
+// reaches the real account of the author. They read the text of the row, before the
+// references get values.
+//
+//  1. A scratch variable in env, or in an item NAME=value of /usr/bin/env, has a value
+//     below $root, and none changes the output folder of the run.
+//  2. A step that runs the install script gives it a HOME that is $home, or that lies
+//     below $home or $root, and it gives /usr/bin/env no option.
+//  3. A program with the base name lba or lba-next starts with $bin/, $root/, or
+//     $home/. The run checks its tag (rowRun.gateProgram).
+//
+// Rule 3 reads only argv[0], so it does not see an lba after /usr/bin/env or in the
+// text of a shell.
+func cmdEnv(c *CmdStep) error {
+	// A fixed order gives the same message in each run.
+	for _, name := range slices.Sorted(maps.Keys(c.Env)) {
+		if name == "" || strings.Contains(name, "=") {
+			return fmt.Errorf("env has the name %q, which is empty or has a =", name)
+		}
+		if err := scratchVar(name, c.Env[name]); err != nil {
+			return err
+		}
+	}
+	// An item NAME=value of /usr/bin/env takes the place of the entry of env with that
+	// name, so rule 1 holds for it too.
+	items, option := envItems(c)
+	for _, item := range items {
+		name, value, _ := strings.Cut(item, "=")
+		if err := scratchVar(name, value); err != nil {
+			return err
+		}
+	}
+
+	_, install := c.Env[envInstallBase]
+	for _, item := range c.Argv {
+		install = install || strings.Contains(strings.ToLower(item), installScript) || strings.Contains(item, envInstallBase)
+	}
+	if install {
+		// An option of env, such as -i or -u, takes the HOME of env and the scratch
+		// variables out of the environment of the script. The lba that the script
+		// installs and runs would then write to the real account.
+		if option {
+			return errors.New("install.sh takes no option of /usr/bin/env")
+		}
+		homes := envHomes(c, items)
+		outside := func(value string) bool { return value != "$home" && !below(value, "$home", "$root") }
+		if len(homes) == 0 || slices.ContainsFunc(homes, outside) {
+			return errors.New("install.sh needs a HOME below $root or $home")
+		}
+	}
+
+	if isLba(path.Base(c.Argv[0])) && !below(c.Argv[0], "$bin", "$root", "$home") {
+		return fmt.Errorf("the program %s must start with $bin/, $root/, or $home/", c.Argv[0])
+	}
+	return nil
+}
+
+// scratchVar is rule 1 of cmdEnv for one variable that a cmd step gives its command.
+func scratchVar(name, value string) error {
+	switch {
+	case name == scratch.EnvOut:
+		return fmt.Errorf("env.%s: a row can not change the output folder of the run", name)
+	case (name == scratch.EnvRoot || name == scratch.EnvHome) && !below(value, "$root"):
+		return fmt.Errorf("env.%s must be below $root", name)
+	}
+	return nil
+}
+
+// envItems returns the items NAME=value that /usr/bin/env gets before its command, and
+// whether an option of env stands among them. The read ends at the first item that is
+// no option and no NAME=value. With another argv[0] it returns nothing.
+func envItems(c *CmdStep) (items []string, option bool) {
+	if !strings.EqualFold(c.Argv[0], envProgram) {
+		return nil, false
+	}
+	for _, item := range c.Argv[1:] {
+		switch {
+		case strings.HasPrefix(item, "-"):
+			option = true
+		case strings.Contains(item, "="):
+			items = append(items, item)
+		default:
+			return items, option
+		}
+	}
+	return items, option
+}
+
+// envHomes returns each HOME value that a cmd step gives its command: the entry of
+// env, and each item HOME=<value> of /usr/bin/env (envItems).
+func envHomes(c *CmdStep, items []string) []string {
+	var homes []string
+	if value, ok := c.Env[envHome]; ok {
+		homes = append(homes, value)
+	}
+	for _, item := range items {
+		if value, ok := strings.CutPrefix(item, envHome+"="); ok {
+			homes = append(homes, value)
+		}
+	}
+	return homes
 }
 
 func oneOf(field, value string, list ...string) error {
@@ -690,6 +928,9 @@ func (v *rowCheck) check(c *CheckStep) error {
 		if err := v.client(k.Client); err != nil {
 			return err
 		}
+		if err := v.live(k.Client); err != nil {
+			return err
+		}
 		switch {
 		case k.Has == nil:
 			return errors.New("no has")
@@ -748,7 +989,7 @@ func (v *rowCheck) check(c *CheckStep) error {
 		switch {
 		case off:
 			return errors.New("a row with chrome: false has no image check")
-		case !imageNameForm.MatchString(k.Name):
+		case !fileNameForm.MatchString(k.Name):
 			return fmt.Errorf("the image name %q must have only a to z, 0 to 9, and -", k.Name)
 		case v.images[k.Name]:
 			return fmt.Errorf("the image name %q is two times in the row", k.Name)

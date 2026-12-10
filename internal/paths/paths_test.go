@@ -10,10 +10,13 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/cleotev/browser_agent/internal/install"
 )
 
 // These tests compute paths as strings only. No test opens, makes, or lists a
@@ -39,6 +42,7 @@ var errorPaths = map[string]func() (string, error){
 	"UserPolicyPath":  UserPolicyPath,
 	"AccountsPath":    AccountsPath,
 	"AuditPath":       AuditPath,
+	"AuditOldPath":    AuditOldPath,
 	"PairingPath":     PairingPath,
 	"PairingLockPath": PairingLockPath,
 	"RecordingsDir":   RecordingsDir,
@@ -121,6 +125,7 @@ func realLayout(t *testing.T) map[string]string {
 		"AccountsPath":    home + "/.config/lba/accounts.md",
 		"OrgPolicyPath":   "/Library/Application Support/lba/policy.md",
 		"AuditPath":       state + "/audit.jsonl",
+		"AuditOldPath":    state + "/audit.jsonl.1",
 		"PairingPath":     state + "/pairing.json",
 		"PairingLockPath": state + "/pairing.lock",
 		"RecordingsDir":   state + "/recordings",
@@ -469,5 +474,93 @@ func TestSeamStringsStayInTaggedFile(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("%s was not checked", tagged)
+	}
+}
+
+// TestPrivacyNamesEachFile reads the privacy statement (#507). Each path of this package is a
+// file or a folder that LBA writes or reads, so a new path fails this test until
+// docs/user/PRIVACY.md names it. Home is the home of the user and ChromePath is the Chrome
+// program: neither is a file of LBA. A socket name holds the pid of its daemon.
+func TestPrivacyNamesEachFile(t *testing.T) {
+	clearEnv(t)
+	want := map[string]string{
+		"the registration file":  filepath.Base(install.File(".")),
+		"the full OrgPolicyPath": OrgPolicyPath(),
+	}
+	for name, path := range allPaths(t) {
+		switch name {
+		case "Home", "ChromePath":
+		case "SocketPath":
+			want[name] = "<pid>" + socketSuffix
+		default:
+			want[name] = filepath.Base(path)
+		}
+	}
+	wantDocNames(t, "PRIVACY.md", want)
+}
+
+// TestUninstallGuideNamesEachFile reads the uninstall guide (#506). Each file and folder of
+// LBA must have its step in docs/user/UNINSTALL.md, so a new path of this package fails here
+// until the guide names it. A folder is named by its path from the home folder, because a
+// last part such as "lba" says nothing, and a moved folder must fail with the old path still
+// in the commands of the guide. Home, ChromePath, and LocalStatePath are no files of LBA, and
+// a socket goes with its folder. The organization file is outside the home folder, so the
+// guide names its full path.
+func TestUninstallGuideNamesEachFile(t *testing.T) {
+	clearEnv(t)
+	home := realHome(t)
+	want := map[string]string{
+		"the registration file":  filepath.Base(install.File(".")),
+		"the full OrgPolicyPath": OrgPolicyPath(),
+	}
+	for name, path := range allPaths(t) {
+		switch {
+		case name == "Home", name == "ChromePath", name == "LocalStatePath", name == "SocketPath":
+		case strings.HasSuffix(name, "Dir"):
+			want[name] = "~" + strings.TrimPrefix(path, home)
+		default:
+			want[name] = filepath.Base(path)
+		}
+	}
+	wantDocNames(t, "UNINSTALL.md", want)
+}
+
+// wantDocNames fails the test once for each value of want that docs/user/<doc> does not name
+// as a whole path part (namesPath), with its key in the message.
+func wantDocNames(t *testing.T, doc string, want map[string]string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	for _, name := range slices.Sorted(maps.Keys(want)) {
+		if !namesPath(text, want[name]) {
+			t.Errorf("docs/user/%s does not name %s (%q)", doc, name, want[name])
+		}
+	}
+}
+
+// namesPath reports whether doc names part as a whole path part: after a slash or a
+// backtick, and before a slash or a backtick. A plain substring match would pass "sock" on
+// the word "socket", "config" on "config folder", and "audit.jsonl" on "audit.jsonl.1".
+func namesPath(doc, part string) bool {
+	return regexp.MustCompile("[/`]" + regexp.QuoteMeta(part) + "[/`]").MatchString(doc)
+}
+
+func TestNamesPath(t *testing.T) {
+	for _, c := range []struct {
+		doc, part string
+		want      bool
+	}{
+		{"the socket folder", "sock", false},
+		{"`audit.jsonl.1`", "audit.jsonl", false},
+		{"the config folder", "config", false},
+		{"`~/Library/Application Support/lba/sock`", "sock", true},
+		{"`config`", "config", true},
+	} {
+		if got := namesPath(c.doc, c.part); got != c.want {
+			t.Errorf("namesPath(%q, %q) = %v, want %v", c.doc, c.part, got, c.want)
+		}
 	}
 }

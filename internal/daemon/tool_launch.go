@@ -159,11 +159,11 @@ func (d *Daemon) chooseTarget(ctx context.Context, v view, want string) (launchT
 	}
 	p, err := launch.ReadProfiles()
 	if err != nil {
-		return launchTarget{}, new(failed(localStateFailed()))
+		return launchTarget{}, new(failed(localStateFailed(launch.Refused(err))))
 	}
 	dir, ok := p.LastUsed()
 	if !ok {
-		return launchTarget{}, new(failed(localStateFailed()))
+		return launchTarget{}, new(failed(localStateFailed(false)))
 	}
 	return launchTarget{dir: dir, label: p.Label(dir)}, nil
 }
@@ -454,7 +454,7 @@ func otherDirOpen(label, dir string) proto.Error {
 // extensionMissing returns the refusal of a start with no browser to bind.
 func extensionMissing() proto.Error {
 	return proto.MustError(proto.CodeExtensionMissing, "no extension connected from this profile",
-		"Load the extension in this profile, and run `lba register`.", proto.SourceBuiltin)
+		"Ask the user to install the LBA extension in this Chrome profile and to run `lba register`.", proto.SourceBuiltin)
 }
 
 // bindDeclined returns the refusal of a browser that the user declined.
@@ -464,8 +464,14 @@ func bindDeclined() proto.Error {
 }
 
 // localStateFailed returns the refusal of a call that needs Chrome's profile data
-// and cannot read it.
-func localStateFailed() proto.Error {
+// and cannot read it. refused is true when macOS or the file mode refused the read,
+// and then the fix names Full Disk Access (spec 17.6, S20).
+func localStateFailed(refused bool) proto.Error {
+	if refused {
+		return proto.MustError(proto.CodeLaunchFailed, "macOS refused the read of the Chrome profile data",
+			"Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again.",
+			proto.SourceBuiltin)
+	}
 	return proto.MustError(proto.CodeLaunchFailed, "the Chrome profile data cannot be read",
 		"Set `profile` by hand.", proto.SourceBuiltin)
 }

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,16 +20,19 @@ import (
 	"time"
 
 	"github.com/cleotev/browser_agent/internal/install"
+	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 	"github.com/cleotev/browser_agent/test/fakeext"
 )
 
 // Safety rule: this package has no build tag, so an in-process run with register,
-// unregister, host, or an origin reaches the real Chrome folder or the real socket
-// folder. This also holds for a case that must fail: run(["register", "extra"])
-// writes the real folder if the argument check ever breaks, and a near-miss origin
-// does the same to the socket folder if the prefix check breaks. In-process run is
-// only for no arguments, nope, and mcp. Every other case runs the lbatest binary
-// through lbaCmd. Never run a release lba register or lba unregister from a test.
+// unregister, uninstall, host, or an origin reaches the real Chrome folder or the
+// real socket folder, and uninstall removes the real install of the person. This
+// also holds for a case that must fail: run(["register", "extra"]) writes the real
+// folder if the argument check ever breaks, and a near-miss origin does the same to
+// the socket folder if the prefix check breaks. In-process run is only for no
+// arguments, nope, and mcp. Every other case runs the lbatest binary through lbaCmd.
+// Never run a release lba register, lba unregister, or lba uninstall from a test.
 
 // binDir holds the lbatest binary, if a test built it.
 var binDir string
@@ -73,6 +78,91 @@ func TestRunNoArgs(t *testing.T) { wantUsage(t, nil) }
 
 func TestRunUnknownMode(t *testing.T) { wantUsage(t, []string{"nope"}) }
 
+// usageModes returns the first word of each line of the help text after its first line:
+// the modes, in their order.
+func usageModes() []string {
+	var modes []string
+	for _, line := range strings.Split(strings.TrimSuffix(usage, "\n"), "\n")[1:] {
+		modes = append(modes, strings.Fields(line)[0])
+	}
+	return modes
+}
+
+// The help text has one line for each mode (spec 17.6, S7).
+func TestUsageNamesEachMode(t *testing.T) {
+	if want := []string{"mcp", "register", "unregister", "version", "uninstall", "doctor", "host"}; !strings.HasPrefix(usage, "usage: lba <mode>\n") || !slices.Equal(usageModes(), want) {
+		t.Errorf("usage = %q, want the line usage: lba <mode> and one line for each of %q", usage, want)
+	}
+}
+
+// lba version prints four lines on stdout (spec 17.6, S8), and it takes no other
+// argument. TestVersionStamp has the values of a build with a stamp.
+func TestVersionCommand(t *testing.T) {
+	root := newRoot(t)
+	if got, want := wantOK(t, lbaCmd(t, root, "version")), versionText(version.Release, "none"); got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	wantCmdUsage(t, lbaCmd(t, root, "version", "x"))
+}
+
+// lba uninstall is wired into run, and it fills its paths from internal/paths: under a
+// test root, a register and then an uninstall leave no registration file, and the
+// output has the first line of what stays (spec 17.6, S10 and E5). A usage error is
+// one line and the exit code 2. The rules of the command have their table test in
+// internal/uninstall. This test is here for the exit code of the program and for the
+// two parts that the table test cannot reach (spec 10.1, rule 7).
+func TestUninstallCommand(t *testing.T) {
+	root := chromeRoot(t)
+	for _, args := range [][]string{{"uninstall", "x"}, {"uninstall", "--remove-logs", "--keep-logs"}} {
+		code, stdout, stderr := runLba(t, lbaCmd(t, root, args...))
+		if code != 2 || stdout != "" {
+			t.Errorf("lba %q: exit code = %d, stdout = %q, want 2 and no stdout", args, code, stdout)
+		}
+		wantOneLine(t, stderr, "uninstall")
+	}
+
+	file := regFile(root)
+	wantOK(t, lbaCmd(t, root, "register"))
+	stdout := wantOK(t, lbaCmd(t, root, "uninstall", "--keep-logs"))
+	wantMissing(t, file)
+	const head = "These parts stay. The uninstall guide has the step for each (" + version.DocsBase + "UNINSTALL.md):\n"
+	if !strings.HasPrefix(stdout, "removed "+file+"\n") || !strings.Contains(stdout, head) {
+		t.Errorf("stdout = %q, want the removed line of %s and the line %q", stdout, file, head)
+	}
+	if got, want := wantOK(t, lbaCmd(t, root, "uninstall")), "LBA is not installed for this user.\n"; got != want {
+		t.Errorf("second run: stdout = %q, want %q", got, want)
+	}
+}
+
+// lba doctor runs its checks as the mode doctor of the program, with the exit code of
+// a fault, and lba doctor x is a usage fault (spec 17.6, S7 and S9). An empty root
+// gives the fault of the registration file, and the run leaves the root empty.
+// internal/doctor has the table test of each line.
+func TestDoctorCommand(t *testing.T) {
+	root := newRoot(t)
+	wantCmdUsage(t, lbaCmd(t, root, "doctor", "x"))
+	code, stdout, stderr := runLba(t, lbaCmd(t, root, "doctor"))
+	if code != 1 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q, want 1 and no stderr", code, stderr)
+	}
+	for _, part := range []string{"ok program: lba " + version.Release + ", protocol ", "\nfault registration: no file at " + regFile(root) + "\n",
+		"\nThe fault guide has more steps: " + version.DocsBase + "FAULTS.md\n"} {
+		if !strings.Contains(stdout, part) {
+			t.Errorf("stdout = %q, want %q", stdout, part)
+		}
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Errorf("the root holds %v, %v after lba doctor, want nothing", entries, err)
+	}
+}
+
+// versionText is what lba version prints for a release version and a commit. The
+// program under test is a build of the toolchain that runs this test.
+func versionText(release, commit string) string {
+	return fmt.Sprintf("lba %s\ncommit %s\nprotocol %d\ngo %s\n",
+		release, commit, proto.ProtocolVersion, strings.TrimPrefix(runtime.Version(), "go"))
+}
+
 // lbaBin returns the path of the lbatest binary.
 func lbaBin(t *testing.T) string {
 	t.Helper()
@@ -92,6 +182,16 @@ func newRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	return root
+}
+
+// chromeRoot makes a test root with a fake Chrome program at <root>/bin/chrome, the path
+// that paths.ChromePath gives there, so lba register prints no warning. newRoot stays a
+// root with no Chrome program.
+func chromeRoot(t *testing.T) string {
+	t.Helper()
+	root := newRoot(t)
+	writeFile(t, chromePath(root), "", 0o755)
 	return root
 }
 
@@ -208,9 +308,8 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 		args []string
 	}{
 		{"host word", []string{"host"}},
-		{"origin", []string{"chrome-extension://abc/"}},
-		{"bare prefix", []string{"chrome-extension://"}},
-		{"origin with a trailing argument", []string{"chrome-extension://abc/", "--parent-window=0"}},
+		{"origin", []string{install.Origin}},
+		{"origin with a trailing argument", []string{install.Origin, "--parent-window=0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd, root := hostCmd(t, tc.args...)
@@ -243,7 +342,8 @@ func TestHostModeExitsOnStdinClose(t *testing.T) {
 	}
 }
 
-// An argument close to an origin must not start the host.
+// An argument close to an origin has no origin prefix. So it is a usage error with the
+// code 2, not a refused origin, and it must not start the host.
 func TestNearOriginIsUsage(t *testing.T) {
 	for _, arg := range []string{"chrome-extension:/abc/", "Chrome-Extension://abc/", "xchrome-extension://abc/", ""} {
 		t.Run(arg, func(t *testing.T) {
@@ -254,8 +354,35 @@ func TestNearOriginIsUsage(t *testing.T) {
 	}
 }
 
+// An origin that is not the origin of the LBA extension must not start the host: one
+// line on stderr, the code 1, and no folder (spec 17.6, S7).
+func TestOtherOriginIsRefused(t *testing.T) {
+	for _, arg := range []string{
+		"chrome-extension://abc/",
+		"chrome-extension://",
+		install.OriginPrefix + "fakeext/", // The origin of test/fakeext before #494.
+		install.OriginPrefix + strings.Repeat("a", 32) + "/",
+		strings.TrimSuffix(install.Origin, "/"), // Chrome gives the slash (row K13).
+	} {
+		t.Run(arg, func(t *testing.T) {
+			cmd, root := hostCmd(t, arg)
+			code, stdout, stderr := runLba(t, cmd)
+			if code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			if want := "lba host: this origin is not the LBA extension\n"; stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			wantMissing(t, filepath.Join(root, "state"))
+		})
+	}
+}
+
 func TestRegisterCommand(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	file := regFile(root)
 	stdout := wantOK(t, lbaCmd(t, root, "register"))
 	bin := lbaBin(t)
@@ -267,10 +394,42 @@ func TestRegisterCommand(t *testing.T) {
 	}
 }
 
+// With no Chrome program, lba register still writes the file and exits 0, and it prints
+// the warning of spec 17.6, S7, on stderr. The text is the contract, so the test has it
+// and not the constant.
+func TestRegisterWarnsWithoutChrome(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		root       func(*testing.T) string
+		wantStderr string
+	}{
+		{"no Chrome", newRoot, "lba register: warning: Google Chrome is not in /Applications. Install Google Chrome, then start it.\n"},
+		{"Chrome", chromeRoot, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := tc.root(t)
+			bin := lbaBin(t)
+			code, stdout, stderr := runLba(t, lbaCmd(t, root, "register"))
+			if code != 0 {
+				t.Errorf("exit code = %d, want 0", code)
+			}
+			if want := fmt.Sprintf("registered %s in %s\n", bin, regFile(root)); stdout != want {
+				t.Errorf("stdout = %q, want %q", stdout, want)
+			}
+			if stderr != tc.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr, tc.wantStderr)
+			}
+			if got := readHostFile(t, regFile(root)).Path; got != bin {
+				t.Errorf("path = %q, want %q", got, bin)
+			}
+		})
+	}
+}
+
 // The child can report the /private form of the temp folder, because exec.Cmd does
 // not set PWD when Env is set. So the test compares files, not strings.
 func TestRegisterFromRelativePath(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	bin := lbaBin(t)
 	dir := filepath.Dir(bin)
 	cmd := lbaCmd(t, root, "register")
@@ -294,7 +453,7 @@ func TestRegisterFromRelativePath(t *testing.T) {
 // target. The registered path must still name the program that ran. Go takes the
 // working folder from PWD if it is valid, so PWD must name the link to show this.
 func TestRegisterFromLinkedFolder(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	sub := filepath.Join(root, "data", "sub")
 	home := filepath.Join(root, "home")
 	for _, dir := range []string{sub, home} {
@@ -337,7 +496,7 @@ func wantSameFile(t *testing.T, got, want string) {
 // keeps working. TestRegisterKeepsSymlinkPath in internal/install does not run
 // os.Executable, so only this test covers the path that Chrome really gets.
 func TestRegisterFromSymlink(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	link := filepath.Join(root, "lba")
 	if err := os.Symlink(lbaBin(t), link); err != nil {
 		t.Fatal(err)
@@ -350,12 +509,15 @@ func TestRegisterFromSymlink(t *testing.T) {
 	}
 }
 
+// A scratch home runs the real Chrome, so a computer with no Chrome gets the warning.
 func TestRegisterScratchHome(t *testing.T) {
 	root := newRoot(t)
 	home := newRoot(t)
 	cmd := lbaCmd(t, root, "register")
 	cmd.Env = append(cmd.Env, "LBA_TEST_CHROME_HOME="+home) // The last value wins.
-	wantOK(t, cmd)
+	if code, _, stderr := runLba(t, cmd); code != 0 || (stderr != "" && stderr != registerNoChrome) {
+		t.Fatalf("exit code = %d, stderr = %q, want 0 and no stderr or the warning %q", code, stderr, registerNoChrome)
+	}
 
 	dir := filepath.Join(home, "Library", "Application Support", "Google", "Chrome", "NativeMessagingHosts")
 	if got, bin := readHostFile(t, install.File(dir)).Path, lbaBin(t); got != bin {
@@ -365,7 +527,7 @@ func TestRegisterScratchHome(t *testing.T) {
 }
 
 func TestUnregisterCommandTwice(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	file := regFile(root)
 	wantOK(t, lbaCmd(t, root, "register"))
 	for _, want := range []string{"removed " + file + "\n", "not registered: " + file + "\n"} {
@@ -419,7 +581,7 @@ func TestRegistrationFailureExitsOne(t *testing.T) {
 // The host takes path and allowed_origins from the file that register wrote, and
 // runs as Chrome runs it. A usage exit would fail here as an exit error.
 func TestRegisteredHostStartsLikeChrome(t *testing.T) {
-	root := newRoot(t)
+	root := chromeRoot(t)
 	wantOK(t, lbaCmd(t, root, "register"))
 	m := readHostFile(t, regFile(root))
 

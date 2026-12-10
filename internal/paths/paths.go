@@ -2,7 +2,7 @@
 // folders it owns. The one exception is the registration file: this package names
 // its folder, and internal/install names the file, because Chrome ties that file
 // name to the host name. The functions in this file do no filesystem work.
-// EnsureDir makes and checks a folder.
+// EnsureDir makes and checks a folder, and CheckDir only checks one.
 //
 // The home folder comes from user.Current, never from $HOME, because an MCP
 // client can pass a fake HOME. Do not build with the tag osusergo: with that tag,
@@ -22,9 +22,13 @@ import (
 	"strings"
 )
 
+// MaxSocketPath is the longest socket path in bytes: sun_path holds 104 bytes with the
+// NUL. lba doctor prints it.
+const MaxSocketPath = 103
+
 const (
 	chromeBinary  = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-	maxSocketPath = 103 // sun_path holds 104 bytes with the NUL.
+	maxSocketPath = MaxSocketPath
 	socketSuffix  = ".sock"
 	dirMode       = 0o700
 	orgPolicyFile = "/Library/Application Support/lba/policy.md"
@@ -107,6 +111,10 @@ func AccountsPath() (string, error) { return child(ConfigDir, "accounts.md") }
 // AuditPath returns the audit log file. It returns the error of Home.
 func AuditPath() (string, error) { return child(StateDir, "audit.jsonl") }
 
+// AuditOldPath returns the one old audit log file, which the cap of spec 17.6 (S17)
+// makes. It returns the error of Home.
+func AuditOldPath() (string, error) { return child(StateDir, "audit.jsonl.1") }
+
 // PairingPath returns the pairing file. It returns the error of Home.
 func PairingPath() (string, error) { return child(StateDir, "pairing.json") }
 
@@ -139,8 +147,8 @@ func LocalStatePath() (string, error) { return child(ChromeDataDir, "Local State
 func RegistrationDir() (string, error) { return child(ChromeDataDir, "NativeMessagingHosts") }
 
 // SocketPath returns the socket of the daemon with this pid. One pid always gives
-// the same path. It returns ErrSocketPathLong if the path is over 103 bytes, and
-// the error of Home.
+// the same path. A path over 103 bytes comes back with ErrSocketPathLong, so lba
+// doctor can print its length. It also returns the error of Home.
 //
 // Short-root rule: a test root must be at most 81 bytes, because
 // /state/sock/99999.sock is 22 bytes. t.TempDir passes for a short test name and
@@ -177,6 +185,17 @@ func ChromePath() string {
 	return chromeBinary
 }
 
+// ChromeAppPath returns the application folder of ChromePath, three levels up from
+// the executable: /Applications/Google Chrome.app. A scratch home runs the real
+// Chrome, so it gives the same folder. The fake Chrome of a test root has no
+// application folder, and it gives "".
+func ChromeAppPath() string {
+	if testChromePath() != "" {
+		return ""
+	}
+	return filepath.Dir(filepath.Dir(filepath.Dir(chromeBinary)))
+}
+
 // ChromeEnv returns the extra environment entries for Chrome. It is empty in a
 // release build.
 func ChromeEnv() []string { return testChromeEnv() }
@@ -197,7 +216,7 @@ func socketName(pid int) string { return strconv.Itoa(pid) + socketSuffix }
 func socketPathIn(dir string, pid int) (string, error) {
 	p := filepath.Join(dir, socketName(pid))
 	if len(p) > maxSocketPath {
-		return "", fmt.Errorf("%w: %s is %d bytes, the limit is %d",
+		return p, fmt.Errorf("%w: %s is %d bytes, the limit is %d",
 			ErrSocketPathLong, p, len(p), maxSocketPath)
 	}
 	return p, nil

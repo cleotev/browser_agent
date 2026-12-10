@@ -1020,7 +1020,9 @@ tap_badge_is() { [ "$(tap_badge)" = "$1" ]; }
 
 # tap_install changes only the copy: the tap goes first in the worker, and the manifest
 # names the page server, so a local request from the worker needs no prompt (general
-# knowledge, unverified). test/gate/README.md says why this seam exists.
+# knowledge, unverified). test/gate/README.md says why this seam exists. From #493 the
+# product manifest has connect-src 'none', which stops the fetch of the tap (row K7 of INV
+# of M5), so the copy loses the key content_security_policy.
 tap_install() {
   local dest=$1 tmp
   cp "$REPO/test/gate/tap/gate_tap.js" "$dest/dist/gate_tap.js" || return 1
@@ -1028,7 +1030,7 @@ tap_install() {
   { printf 'import "./gate_tap.js";\n' && cat "$dest/dist/worker.js"; } > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/dist/worker.js" || return 1
   tmp=$dest/manifest.json.tap
-  /usr/bin/jq --arg host "$BASE/*" '.host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
+  /usr/bin/jq --arg host "$BASE/*" 'del(.content_security_policy) | .host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/manifest.json"
 }
 

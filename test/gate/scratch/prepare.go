@@ -226,11 +226,13 @@ func (h *Harness) makeFolders(out string) error {
 func ExportLines(l Layout, out string) string {
 	var b strings.Builder
 	for _, kv := range [][2]string{{EnvHome, l.Home}, {EnvRoot, l.Root}, {EnvOut, out}} {
-		fmt.Fprintf(&b, "export %s=%s\n", kv[0], shellQuote(kv[1]))
+		fmt.Fprintf(&b, "export %s=%s\n", kv[0], ShellQuote(kv[1]))
 	}
 	return b.String()
 }
 
-func shellQuote(s string) string {
+// ShellQuote puts a text in single quotes for /bin/sh, so a space or a quote in a path
+// stays literal.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

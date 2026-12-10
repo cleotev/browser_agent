@@ -24,6 +24,7 @@ import (
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/pairing"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const schemaDir = "../../schema"
@@ -363,7 +364,7 @@ func TestComposeKeepsHTMLBytes(t *testing.T) {
 
 func TestComposeResultOverride(t *testing.T) {
 	o := okOutcome(t, `{"browser_id":"b"}`)
-	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite))
+	o.Result = json.RawMessage(fmt.Sprintf(`{"paired":true,"protocol_version":%d,"extension_version":"0.1.0","lba_version":%q,"host_version":null,"group":[],"permissions":%q}`, proto.ProtocolVersion, version.Release, permissionsSite))
 	block, sum := compose(o, nil, composeArgs{Host: "h"})
 	if sum.Code != "" {
 		t.Fatalf("failure: %s", block)
@@ -469,7 +470,8 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		unknownProfile([]string{"Default", "Profile 1"}),
 		extensionMissing(),
 		bindDeclined(),
-		localStateFailed(),
+		localStateFailed(false),
+		localStateFailed(true),
 		startFailed(),
 		pairingWriteFailed(),
 		asleep(),
@@ -479,8 +481,11 @@ func daemonRefusals(t *testing.T, launch bool) []proto.Error {
 		callCancelled(),
 		detached(),
 		badResponse(),
-		*versionError(proto.FromHost, proto.ProtocolVersion+1),
-		*versionError(proto.FromExtension, proto.ProtocolVersion+1),
+		*versionError(proto.FromHost, proto.ProtocolVersion+1, ""),
+		*versionError(proto.FromExtension, proto.ProtocolVersion+1, ""),
+		*versionError(proto.FromHost, proto.ProtocolVersion-1, ""),
+		*versionError(proto.FromExtension, proto.ProtocolVersion-1, ""),
+		toolBlocked("navigate", proto.SourceUser),
 	}
 	if launch { // Only browser_launch can reach it, and its fix names that tool.
 		list = append(list, otherDirOpen("Work", "Profile 1"))

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { FAULT_ANCHORS, FAULT_GUIDE_URL } from "../dist/program_view.js";
+import { PROTOCOL_VERSION } from "../dist/proto.js";
 import { RING_SIZE } from "../dist/ring.js";
+import { MATCH_MAX, TEXT_MAX } from "../dist/view_parts.js";
 import {
   ASK_CATEGORIES,
   B2,
@@ -13,6 +16,7 @@ import {
   clientGone,
   daemonHello,
   type Env,
+  EXTENSION_VERSION,
   fakeChrome,
   FIRST_WINDOW,
   flush,
@@ -60,7 +64,18 @@ const PROMPT_TEXTS = [
   "Confirm",
   "Decline",
 ];
-const HOST_TEXT = "The LBA host is not set up. Run lba register, then restart Chrome.";
+// The block "LBA program" in the state H1, which is the state of HOST_ERROR (plan section 8,
+// board H; #486). It is the first block of the status area.
+const H1 = [
+  "LBA program",
+  "Chrome cannot find the LBA program.",
+  "Install LBA with the command from the quick start. If LBA is installed, run this command in Terminal:",
+  "lba register",
+  "Try again",
+  "Open the fault guide",
+  "Chrome says: Specified native messaging host not found.",
+  "LBA tries again every 30 seconds.",
+];
 
 const client = (client_name: string, client_path: string, label: string | null = null) => ({
   client_name,
@@ -100,7 +115,7 @@ function rows(doc: FakeDocument) {
 }
 
 test("renders host not connected", async (t) => {
-  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, HOST_TEXT, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
+  assert.deepEqual(await shown(t, { host_error: HOST_ERROR }), [...B5, ...H1, ...NO_SITES, ...ASK_CATEGORIES, ...PAGE_SCRIPTS_OFF, ...A1]);
 });
 
 test("A4 renders no client with the M2.1 line and the stop area as A1", async (t) => {
@@ -742,7 +757,7 @@ test("#224 the client path is one text in a bdi, with the class cut-start and th
 
 test("the host state hides when a client is live", async (t) => {
   const texts = await shown(t, { host_error: HOST_ERROR, clients: HERMES, gone: [] });
-  assert.equal(texts.includes(HOST_TEXT), false);
+  assert.deepEqual(texts.filter((text) => H1.includes(text)), []);
   assert.equal(texts[B2.length], "Client");
 });
 
@@ -753,7 +768,7 @@ test("the host state stays with a gone client and keeps its log", async (t) => {
     gone: [CLIENT],
     call_ring: [call("one")],
   });
-  assert.deepEqual(texts.slice(0, B5.length + 3), [...B5, HOST_TEXT, "Client", "hermes (exited)"]);
+  assert.deepEqual(texts.slice(0, B5.length + H1.length + 2), [...B5, ...H1, "Client", "hermes (exited)"]);
   assert.deepEqual(texts.slice(-A1.length - 1), ["ok", ...A1]);
 });
 
@@ -766,7 +781,7 @@ test("the stop area needs no live client, and it is the last area", async (t) =>
 });
 
 const PROMPT_STATES: [string, object, string[]][] = [
-  ["host not connected", { host_error: HOST_ERROR }, [...B5, HOST_TEXT]],
+  ["host not connected", { host_error: HOST_ERROR }, [...B5, ...H1]],
   ["no client", {}, [...B5, ...NO_CLIENT]],
   ["client connected", { clients: HERMES }, [...B2, "Client"]],
   ["client gone", { clients: HERMES, gone: [CLIENT], tab_sets: { [CLIENT]: [12] } }, [...B5, "Client"]],
@@ -1351,4 +1366,269 @@ test("the block Sites paints again when site_always of the local area or site_se
   await chrome.storage.session.remove("site_session");
   await flush();
   assert.deepEqual(textsOf(blockTitled(doc, "Sites")), ["Sites", "No saved site."]);
+});
+
+// --- The block "LBA program" (plan section 8, board H; #486)
+
+// The states H2 and H3 by the fault text of Chrome: the reason, the step, the command, and the
+// anchor of the fault guide. Row K4 of test/investigate/m5/records-m5.md has the texts of Chrome
+// 158, and "The native host closed." is the fallback text of native.ts.
+const H1_COPY = H1.slice(1, 4); // The reason, the step, and the command of H1.
+const H2_COPY = [
+  "The LBA program does not accept this extension.",
+  "The registration is from another version of LBA. Run this command in Terminal:",
+  "lba register",
+];
+const H3_COPY = [
+  "The LBA program stopped.",
+  "Run this command in Terminal. It finds the fault and gives the fix:",
+  "lba doctor",
+];
+const FAULT_STATES: [string, string, string[], string][] = [
+  ["H2", "Access to the specified native messaging host is forbidden.", H2_COPY, "the-lba-program-does-not-accept-this-extension"],
+  ["H3", "Native host has exited.", H3_COPY, "the-lba-program-stopped"],
+  ["H3", "Failed to start native messaging host.", H3_COPY, "the-lba-program-stopped"],
+  ["H3", "The native host closed.", H3_COPY, "the-lba-program-stopped"],
+];
+
+// The texts of the block for a fault text of Chrome. A try that runs has the button "Trying…"
+// and no note of the 30 seconds.
+function programTexts(copy: string[], chromeText: string, trying = false) {
+  const end = trying ? [] : ["LBA tries again every 30 seconds."];
+  return ["LBA program", ...copy, trying ? "Trying…" : "Try again", "Open the fault guide", `Chrome says: ${chromeText}`, ...end];
+}
+
+// The status area is the third area of the scroll area, after the prompt and "This browser".
+function firstStatusBlock(doc: FakeDocument) {
+  return (scrollArea(doc).nodes[2] as FakeElement).nodes[0] as FakeElement;
+}
+
+// The link of the block opens the fault guide in a new tab at the anchor of the state.
+function assertGuideLink(link: FakeElement, anchor: string) {
+  assert.equal(link.getAttribute("href"), `https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md#${anchor}`);
+  assert.equal(link.getAttribute("target"), "_blank");
+  assert.equal(link.getAttribute("rel"), "noopener noreferrer");
+}
+
+// The shape of the block: section.block > h2, p.error, p, p.path, div.buttons > (button, a),
+// p.help, and the second p.help only when no try runs. The link opens the fault guide in a new
+// tab at the anchor of the fault.
+function assertProgram(doc: FakeDocument, texts: string[], anchor: string, trying = false) {
+  const block = firstStatusBlock(doc);
+  assert.equal(block.tag, "section");
+  assert.equal(block.className, "block");
+  assert.deepEqual(shape(block), ["h2", "p.error", "p", "p.path", "div.buttons", "p.help", ...(trying ? [] : ["p.help"])]);
+  assert.deepEqual(textsOf(block), texts);
+  const row = classed(block, "div", "buttons") as FakeElement;
+  assert.deepEqual(shape(row), ["button", "a"]);
+  const [retry, link] = row.nodes as FakeElement[];
+  assert.equal(retry.disabled, trying);
+  assertGuideLink(link, anchor);
+}
+
+test("H1 the fault text Specified native messaging host not found. with no live client gives the first block of the status area: the title, the reason in a p with the class error, the step, the command in a p with the class path, the button Try again, the link to the fault guide in a new tab, and the two notes in a p with the class help", async (t) => {
+  const { doc } = await panelWith(t, { host_error: HOST_ERROR });
+  assertProgram(doc, H1, "chrome-cannot-find-the-lba-program");
+  assert.deepEqual(programTexts(H1_COPY, HOST_ERROR.message), H1);
+});
+
+for (const [state, message, copy, anchor] of FAULT_STATES) {
+  test(`${state} the fault text ${message} gives the reason ${copy[0]}, its step, the command ${copy[2]}, and the anchor ${anchor}`, async (t) => {
+    const { doc } = await panelWith(t, { host_error: { message, at: 1 } });
+    assertProgram(doc, programTexts(copy, message), anchor);
+  });
+}
+
+test("H4 with trying the button is disabled and reads Trying…, the block has the note of Chrome and no note of the 30 seconds, and the reason, the step, the command, and the anchor are those of the stored fault", async (t) => {
+  const { chrome, doc } = await panelWith(t, { host_error: { ...HOST_ERROR, trying: true } });
+  assertProgram(doc, programTexts(H1_COPY, HOST_ERROR.message, true), "chrome-cannot-find-the-lba-program", true);
+
+  const exited = FAULT_STATES[1][1];
+  await chrome.storage.session.set({ host_error: { message: exited, at: 2, trying: true } });
+  await flush();
+  assertProgram(doc, programTexts(H3_COPY, exited, true), "the-lba-program-stopped", true);
+
+  // The fault write of the worker has no `trying`, which ends H4.
+  await chrome.storage.session.set({ host_error: { message: exited, at: 3 } });
+  await flush();
+  assertProgram(doc, programTexts(H3_COPY, exited), "the-lba-program-stopped");
+});
+
+test("a press of Try again sends {type: host_retry} and the panel writes no storage, and the disabled button of a try sends nothing", async (t) => {
+  const page = recordedPage(t, { host_error: HOST_ERROR });
+  const doc = await openPanel(page);
+  const writes = page.chrome.storage.session.writes;
+  find(firstStatusBlock(doc), "button", "Try again")!.click();
+  await flush();
+  assert.deepEqual(page.sent, [{ type: "host_retry" }]);
+  assert.equal(page.chrome.storage.session.writes, writes, "the panel writes no storage");
+  assertProgram(doc, H1, "chrome-cannot-find-the-lba-program");
+
+  // The worker owns the state: H4 comes with its write.
+  await page.chrome.storage.session.set({ host_error: { ...HOST_ERROR, trying: true } });
+  await flush();
+  find(firstStatusBlock(doc), "button", "Trying…")!.click();
+  await flush();
+  assert.deepEqual(page.sent, [{ type: "host_retry" }]);
+});
+
+test("with no stored host_error the status area has no block LBA program, with no client and with a live client", async (t) => {
+  const { chrome, doc } = await panelWith(t, {});
+  const absent = () => {
+    assert.equal(blockTitled(doc, "LBA program"), undefined);
+    assert.equal(textsOf(doc.body).includes("Try again"), false);
+  };
+  absent();
+  await chrome.storage.session.set({ clients: HERMES });
+  await flush();
+  assert.equal(firstStatusBlock(doc).tag, "dl", "the client block is the first");
+  absent();
+});
+
+test("FAULT_GUIDE_URL is the fixed address of the fault guide on main, and FAULT_ANCHORS has the anchor of each state", () => {
+  assert.equal(FAULT_GUIDE_URL, "https://github.com/cleotev/browser_agent/blob/main/docs/user/FAULTS.md");
+  assert.deepEqual(FAULT_ANCHORS, {
+    h1: "chrome-cannot-find-the-lba-program",
+    h2: "the-lba-program-does-not-accept-this-extension",
+    h3: "the-lba-program-stopped",
+    v1: "the-lba-program-is-older-than-this-extension",
+    v2: "this-extension-is-older-than-the-lba-program",
+    b9: "macos-does-not-let-lba-read-the-profile-list",
+  });
+});
+
+test("a text of Chrome over MATCH_MAX code points is cut in the note, with … after the cut", async (t) => {
+  const message = "x".repeat(MATCH_MAX + 50);
+  const { doc } = await panelWith(t, { host_error: { message, at: 1 } });
+  assertProgram(doc, programTexts(H3_COPY, `${"x".repeat(MATCH_MAX)}…`), "the-lba-program-stopped");
+});
+
+// --- The block "LBA program", V1 and V2 (plan section 8, board V; #485)
+
+// The copy of a skew (plan 8.2 with AM68), and the anchor of each state in the fault guide.
+const V1_REASON = "The LBA program is older than this extension.";
+const V1_STEP = "Run the LBA install command again. Then start your MCP client again.";
+const V2_REASON = "This extension is older than the LBA program.";
+const V2_STEP =
+  "Get the extension of the new LBA release and put it in place of the extension folder. Then press the reload control of LBA on the Extensions page.";
+const V2_PATH = "chrome://extensions";
+const V2_HELP = 'The reload ends a Stop and each answer "for this session".';
+const V_ANCHORS = {
+  v1: "the-lba-program-is-older-than-this-extension",
+  v2: "this-extension-is-older-than-the-lba-program",
+};
+
+// The texts of the block in order: the title, the reason, the two rows, the step, then for V2
+// the address of the Extensions page, the link, and the note.
+function versionTexts(kind: "v1" | "v2", program: string) {
+  const rows = ["Extension", EXTENSION_VERSION, "Program", program];
+  if (kind === "v1") return ["LBA program", V1_REASON, ...rows, V1_STEP, "Open the fault guide"];
+  return ["LBA program", V2_REASON, ...rows, V2_STEP, V2_PATH, "Open the fault guide", V2_HELP];
+}
+
+// One live client whose last daemon hello had protocol_version, and lba_version when given.
+function skewed(protocol_version: number, lba_version?: string) {
+  const lba = lba_version === undefined ? {} : { lba_version };
+  return { [CLIENT]: { ...client("hermes", "/bin/hermes"), protocol_version, ...lba } };
+}
+
+// The shape of the block: section.block > h2, p.error, dl > two (div > dt, dd), p, the p.path
+// of V2, div.buttons > a, and the p.help of V2. There is no button: a try cannot end a skew.
+function assertVersion(doc: FakeDocument, kind: "v1" | "v2", program: string) {
+  const block = firstStatusBlock(doc);
+  assert.equal(block.tag, "section");
+  assert.equal(block.className, "block");
+  assert.deepEqual(
+    shape(block),
+    kind === "v1"
+      ? ["h2", "p.error", "dl", "p", "div.buttons"]
+      : ["h2", "p.error", "dl", "p", "p.path", "div.buttons", "p.help"],
+  );
+  const rows = block.nodes[2] as FakeElement;
+  assert.deepEqual(shape(rows), ["div", "div"]);
+  for (const row of rows.nodes as FakeElement[]) assert.deepEqual(shape(row), ["dt", "dd"]);
+  assert.deepEqual(textsOf(block), versionTexts(kind, program));
+  const buttons = classed(block, "div", "buttons") as FakeElement;
+  assert.deepEqual(shape(buttons), ["a"]);
+  assert.deepEqual(findAll(block, "button"), []);
+  assertGuideLink(buttons.nodes[0] as FakeElement, V_ANCHORS[kind]);
+}
+
+// The status area has no block "LBA program".
+function assertNoProgram(doc: FakeDocument) {
+  assert.equal(blockTitled(doc, "LBA program"), undefined);
+}
+
+test("V1 a live client record with protocol_version one lower and lba_version 0.5.0 gives the first block of the status area, in order: LBA program, the reason, Extension, the manifest version, Program, 0.5.0, the step, and the link Open the fault guide, with no button", async (t) => {
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION - 1, "0.5.0") });
+  assertVersion(doc, "v1", "0.5.0");
+  assert.deepEqual(versionTexts("v1", "0.5.0"), [
+    "LBA program",
+    "The LBA program is older than this extension.",
+    "Extension",
+    EXTENSION_VERSION,
+    "Program",
+    "0.5.0",
+    "Run the LBA install command again. Then start your MCP client again.",
+    "Open the fault guide",
+  ]);
+  // The client block of the skewed client stays as it is.
+  assert.deepEqual(textsOf(clientBlocks(doc.body)[0]).slice(0, 2), ["Client", "hermes"]);
+});
+
+test("V2 a higher protocol_version gives the reason, the step, p.path chrome://extensions, the link, and the help line after it", async (t) => {
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION + 1, "0.6.0") });
+  assertVersion(doc, "v2", "0.6.0");
+});
+
+// Spec 17.6, S3: the worker stores the versions of a hello of a later build, also with a field
+// that this build does not know.
+test("S3: a daemon hello with protocol_version one higher, lba_version 0.6.0, and a field this build does not know gives V2 with 0.6.0 in the row Program", async (t) => {
+  const env = await bootWorker(t);
+  env.port.deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0", future: true }));
+  await flush();
+  assertVersion(await openPanel(env), "v2", "0.6.0");
+});
+
+test("V paths: a hello one higher gives V2, a hello of the protocol of the extension removes the block, a hello one lower with no lba_version gives V1 with unknown, and client_gone removes the block", async (t) => {
+  const env = await bootWorker(t);
+  const doc = await openPanel(env);
+  const deliver = async (frame: object) => {
+    env.port.deliver(frame);
+    await flush();
+  };
+
+  await deliver(daemonHello({ protocol_version: PROTOCOL_VERSION + 1, lba_version: "0.6.0" }));
+  assertVersion(doc, "v2", "0.6.0");
+  await deliver(daemonHello());
+  assertNoProgram(doc);
+
+  const { lba_version: _, ...old } = daemonHello({ protocol_version: PROTOCOL_VERSION - 1 });
+  await deliver(old);
+  assertVersion(doc, "v1", "unknown");
+  await deliver(clientGone());
+  assertNoProgram(doc);
+});
+
+test("a record with no lba_version or an empty one shows unknown in the row Program, a gone client with another protocol gives no block, and a live client with the protocol of the extension gives no block", async (t) => {
+  const { chrome, doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION - 1) });
+  assertVersion(doc, "v1", "unknown");
+
+  await chrome.storage.session.set({ clients: skewed(PROTOCOL_VERSION - 1, "") });
+  await flush();
+  assertVersion(doc, "v1", "unknown");
+
+  await chrome.storage.session.set({ gone: [CLIENT] });
+  await flush();
+  assertNoProgram(doc);
+
+  await chrome.storage.session.set({ gone: [], clients: skewed(PROTOCOL_VERSION, "0.5.0") });
+  await flush();
+  assertNoProgram(doc);
+});
+
+test("a release over TEXT_MAX code points is cut in the row Program, with … after the cut", async (t) => {
+  const release = "9".repeat(TEXT_MAX + 20);
+  const { doc } = await panelWith(t, { clients: skewed(PROTOCOL_VERSION + 1, release) });
+  assertVersion(doc, "v2", `${"9".repeat(TEXT_MAX)}…`);
 });

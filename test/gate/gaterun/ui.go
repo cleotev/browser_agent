@@ -40,6 +40,7 @@ const (
 	buttonWait   = 15 * time.Second       // CC1_BUTTON_WAIT: the wait for the toolbar button.
 	effectWait   = 10 * time.Second       // The wait for the proof of a route.
 	quitWait     = 15 * time.Second       // The wait for the end of the pid after Quit.
+	windowWait   = 40 * time.Second       // The wait for a window after a start with no ready loop.
 	hostTermWait = 5 * time.Second        // The wait for the end of the host after host_term.
 	darkRows     = 2                      // A list of this many rows or less read no window.
 	panelTitle   = axtree.PanelTitle      // The title of extension/panel.html.
@@ -160,6 +161,21 @@ func (u *ui) must(verb string, args ...string) (string, error) {
 		return "", res.exitErr("uidrive " + verb + " " + strings.Join(args, " "))
 	}
 	return res.out, nil
+}
+
+// waitWindow waits until the tree of the scratch Chrome has a window. A start with no
+// ready loop returns when the process is there, and a ui step that comes at once then
+// finds no AX application for the pid: its press does nothing, and the step fails.
+func (u *ui) waitWindow() error {
+	var last error
+	ok, _ := until(windowWait, func() (bool, error) {
+		_, _, last = u.dump()
+		return last == nil, nil
+	})
+	if !ok {
+		return fmt.Errorf("the scratch Chrome has no window %s after its start: %w", Duration(windowWait), last)
+	}
+	return nil
 }
 
 // locked reads the lock of the session. A read that fails is no lock.
