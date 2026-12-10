@@ -1,0 +1,1 @@
+{"events":[],"code":"file_access_off","message":"the LBA extension has no access to file URLs","fix":"Ask the user to turn on \"Allow access to file URLs\" for the LBA extension on the Extensions page of Chrome.","source":"builtin","browser":{"name":"Google Chrome","label":"Work","os":"macOS","host":"cleo-mac","profile":"Profile 1","chrome_version":"156.0.8078.80"}}

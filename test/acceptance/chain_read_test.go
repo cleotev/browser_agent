@@ -46,7 +46,7 @@ const (
 	readChromeOS      = "macOS"
 	readChromeVersion = "156.0.8078.80"
 	readExtVersion    = "0.1.0"
-	readPermissions   = "site permissions (M2.2)"
+	readPermissions   = "site permissions"
 
 	readOpen    = `{"call":"tab_open","args":{},"save":"tab"}`
 	readTabList = `{"call":"tab_list"}`

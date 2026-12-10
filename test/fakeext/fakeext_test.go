@@ -383,8 +383,8 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 			t.Errorf("message %q does not have %s", env.Error.Message, want)
 		}
 	}
-	if !strings.Contains(env.Error.Fix, "lba") {
-		t.Errorf("fix %q does not name the older side", env.Error.Fix)
+	if want := "Ask the user to run the LBA install command again, then to start the MCP client again."; env.Error.Fix != want {
+		t.Errorf("fix = %q, want %q", env.Error.Fix, want)
 	}
 	if env.V != otherVersion || env.Client != client {
 		t.Errorf("v = %d, client = %q", env.V, env.Client)
@@ -409,8 +409,8 @@ func TestVersionMismatchHasBothNumbers(t *testing.T) {
 // T-E6
 func TestDaemonHelloRecordedNoAnswer(t *testing.T) {
 	p := start(t, "")
-	hello := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"client_name":"claude-code","client_path":"/path","lists":{}}`, proto.ProtocolVersion)
-	repeat := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"client_name":"claude-code","client_path":"/path","lists":{},"label":"Work","profile_directory":"Profile 1","paired":true}`, proto.ProtocolVersion)
+	hello := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"lba_version":"0.5.0","client_name":"claude-code","client_path":"/path","lists":{}}`, proto.ProtocolVersion)
+	repeat := fmt.Sprintf(`{"v":%[1]d,"type":"event","name":"hello","from":"daemon","client":"4242","protocol_version":%[1]d,"lba_version":"0.5.0","client_name":"claude-code","client_path":"/path","lists":{},"label":"Work","profile_directory":"Profile 1","paired":true}`, proto.ProtocolVersion)
 	p.sendText(hello)
 	p.sendText(repeat)
 	p.barrier()

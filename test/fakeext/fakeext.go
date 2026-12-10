@@ -21,12 +21,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cleotev/browser_agent/internal/install"
 	"github.com/cleotev/browser_agent/internal/proto"
 )
 
-// DefaultOrigin is the first host argument of ServeHost. It selects host mode
-// in lba (spec 17.1).
-const DefaultOrigin = "chrome-extension://fakeext/"
+// DefaultOrigin is the first host argument of ServeHost: the origin of the LBA
+// extension, as Chrome gives it. lba refuses each other origin (spec 17.6).
+const DefaultOrigin = install.Origin
 
 const (
 	// hostExitWait is the time that Chrome gives the host after stdin closes.
@@ -404,6 +405,7 @@ type link struct {
 	writerDone chan struct{}         // Closed when the writer ends.
 	done       chan struct{}         // Closed when the link state is cleared.
 	tails      map[int]chan struct{} // Last reply of each tab. Read loop only.
+	releases   map[string]string     // The lba_version of the last daemon hello of each client. Read loop only.
 }
 
 // push adds one body to the write queue. It returns false if the link stopped.
@@ -465,6 +467,7 @@ func (e *Ext) openLink() (*link, error) {
 		writerDone: make(chan struct{}),
 		done:       make(chan struct{}),
 		tails:      map[int]chan struct{}{},
+		releases:   map[string]string{},
 	}
 	l.wake = sync.NewCond(&l.mu)
 	e.cur = l
@@ -569,7 +572,11 @@ func (e *Ext) handle(l *link, raw []byte) {
 	case proto.TypeControl:
 		e.onControl(l, env)
 	case proto.TypeEvent:
-		if env.Name == proto.EventClientGone {
+		switch {
+		case env.Name == proto.EventHello && env.From == proto.FromDaemon:
+			l.releases[env.Client] = env.LBAVersion
+		case env.Name == proto.EventClientGone:
+			delete(l.releases, env.Client) // As helloVersions.delete in the extension.
 			e.DropTabs(env.Client)
 		}
 	}
@@ -594,7 +601,7 @@ func (e *Ext) onRequest(l *link, req proto.Envelope) {
 		return // No caller can match a response.
 	}
 	if req.V != e.version {
-		e.sendEnvelope(l, e.failed(req, mismatchError(req.V, e.version), nil))
+		e.sendEnvelope(l, e.failed(req, e.mismatchError(req.V, l.releases[req.Client]), nil))
 		return
 	}
 	a := readArgs(req.Args)
@@ -686,14 +693,18 @@ func (e *Ext) failed(req proto.Envelope, failure proto.Error, cdp []string) prot
 	return env
 }
 
-func mismatchError(daemon, extension int) proto.Error {
-	older := "lba"
-	if daemon > extension {
-		older = "the extension"
+// mismatchError is a copy of the refusal of the extension for a daemon at protocol
+// daemon and release version release (spec 17.6, protocol_mismatch). An empty
+// release shows as "unknown" (rule E9).
+func (e *Ext) mismatchError(daemon int, release string) proto.Error {
+	fix := "Ask the user to run the LBA install command again, then to start the MCP client again."
+	if daemon > e.version {
+		fix = "Ask the user to replace the LBA extension folder with the one of the new LBA release, and then to press the reload control of the LBA extension on the Extensions page of Chrome."
 	}
 	return proto.MustError(proto.CodeProtocolMismatch,
-		fmt.Sprintf("daemon protocol %d, extension protocol %d", daemon, extension),
-		fmt.Sprintf("Rebuild %s, then restart the client.", older), proto.SourceBuiltin)
+		fmt.Sprintf("version mismatch: the extension %s (protocol %d), the daemon %s (protocol %d)",
+			e.extensionVersion, e.version, cmp.Or(release, "unknown"), daemon),
+		fix, proto.SourceBuiltin)
 }
 
 func unknownTabError(tab string) proto.Error {

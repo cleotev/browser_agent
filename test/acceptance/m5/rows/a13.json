@@ -1,0 +1,30 @@
+[
+  {"id": "A13-cap", "step": "g1", "uc": ["UC27"], "proves": [], "tags": [],
+   "title": "A daemon start renames an audit log over 50 MiB to audit.jsonl.1, a daemon that was live before the rename writes to the old file, and the next start makes no second rename",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}, "b": {"name": "gate-beta", "flags": []}},
+   "files": [],
+   "steps": [
+     {"kind": "call", "client": "a", "tool": "tab_list", "args": {}, "as": "list_a",
+      "expect": {"has": {"result": {"tabs": []}}}},
+     {"kind": "call", "client": "a", "do": "exit"},
+     {"kind": "cmd", "argv": ["/bin/dd", "if=/dev/zero", "of=$root/state/audit.jsonl", "bs=1048576", "seek=50", "count=1", "conv=notrunc"]},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true}}}},
+     {"kind": "check", "what": "file", "path": "$root/state/audit.jsonl.1", "state": "present", "mode": "0600"},
+     {"kind": "cmd", "argv": ["/usr/bin/find", "$root/state/audit.jsonl.1", "-size", "+52428800c"],
+      "expect": {"exit": 0, "out": ["$root/state/audit.jsonl.1"]}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-a", "-c", "-F", "\"tool\":\"tab_list\"", "$root/state/audit.jsonl.1"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-a", "-c", "-F", "\"tool\":\"tab_list\"", "$root/state/audit.jsonl"], "expect": {"exit": 1}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-a", "-c", "-F", "\"tool\":\"browser_status\"", "$root/state/audit.jsonl"], "expect": {"exit": 0}},
+     {"kind": "call", "client": "b", "tool": "tab_list", "args": {}, "as": "list_b",
+      "expect": {"has": {"result": {"tabs": []}}}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-a", "-c", "-F", "\"client\":\"gate-beta\"", "$root/state/audit.jsonl.1"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/usr/bin/grep", "-a", "-c", "-F", "\"client\":\"gate-beta\"", "$root/state/audit.jsonl"], "expect": {"exit": 1}},
+     {"kind": "call", "client": "a", "do": "exit"},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "cmd", "argv": ["/usr/bin/find", "$root/state/audit.jsonl.1", "-size", "+52428800c"],
+      "expect": {"exit": 0, "out": ["$root/state/audit.jsonl.1"]}}
+   ]}
+]

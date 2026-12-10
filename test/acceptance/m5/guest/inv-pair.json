@@ -1,0 +1,4 @@
+[
+  {"call": "browser_launch", "args": {}, "timeout": "300s"},
+  {"call": "tab_open", "args": {"url": "http://127.0.0.1:8765/m2/empty.html"}, "timeout": "300s"}
+]

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, createPublicKey } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EXT_DIR, readJson, REPO_DIR, withTempDir } from "./support.ts";
@@ -30,8 +31,13 @@ const PERMISSIONS = [
   "clipboardRead",
   "offscreen",
 ];
-// The icon of the handover notification (D65, #254). The manifest has no `icons` key.
+// The icon of the handover notification (D65, #254). The `icons` key names the set of
+// `extension/icons/` (spec 17.6, Extension package).
 const NOTIFICATION_ICON = "icon128.png";
+// The icon set of the Extensions page and the toolbar (plan AM27, #490), which
+// extension/scripts/gen_icons.mjs draws.
+const ICONS = { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" };
+const GEN_ICONS = join(EXT_DIR, "scripts", "gen_icons.mjs");
 // The command of the kill switch (spec 17.3, Stop, item 1, D25).
 const COMMANDS = {
   "stop-agent": {
@@ -45,7 +51,18 @@ function bannedKeys(manifest: object) {
 }
 
 function manifestPaths(manifest: any): string[] {
-  return [manifest.background?.service_worker ?? "", manifest.side_panel?.default_path ?? ""];
+  return [
+    manifest.background?.service_worker ?? "",
+    manifest.side_panel?.default_path ?? "",
+    ...Object.values<string>(manifest.icons ?? {}),
+  ];
+}
+
+// pngSize returns the width and the height of a PNG: the signature, then the IHDR chunk.
+function pngSize(png: Buffer) {
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(png.subarray(12, 16).toString("latin1"), "IHDR");
+  return [png.readUInt32BE(16), png.readUInt32BE(20)];
 }
 
 function missingPaths(manifest: object, dir: string) {
@@ -92,15 +109,40 @@ test("manifest.json has no banned key", () => {
 test("manifest.json has the exact M4 permissions, with clipboardRead and offscreen, and still no banned key", () => {
   assert.deepEqual(manifest().permissions, PERMISSIONS);
   assert.deepEqual(bannedKeys(manifest()), []);
-  assert.equal("icons" in manifest(), false);
+  assert.deepEqual(manifest().icons, ICONS);
 });
 
-// A PNG of 128 by 128: the signature, then the IHDR chunk with the width and the height.
 test("the icon of the notification is a 128 by 128 PNG beside the manifest", () => {
-  const png = readFileSync(join(EXT_DIR, NOTIFICATION_ICON));
-  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  assert.equal(png.subarray(12, 16).toString("latin1"), "IHDR");
-  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [128, 128]);
+  assert.deepEqual(pngSize(readFileSync(join(EXT_DIR, NOTIFICATION_ICON))), [128, 128]);
+});
+
+// The set is not the sign of the handover notification, which stays icon128.png.
+test("each icon of the icons key is a PNG of the size of its key, and none is the notification icon", () => {
+  const notification = readFileSync(join(EXT_DIR, NOTIFICATION_ICON));
+  for (const [size, path] of Object.entries(manifest().icons as Record<string, string>)) {
+    const png = readFileSync(join(EXT_DIR, path));
+    assert.deepEqual(pngSize(png), [Number(size), Number(size)], path);
+    assert.equal(png.equals(notification), false, `${path} is the notification icon`);
+  }
+});
+
+// So the files come from the script, or the person replaced them and changed this test in
+// the same commit (plan AM27). Two runs, so the script writes no time and no other
+// changing value.
+test("gen_icons.mjs gives the committed icon files, two times", () => {
+  withTempDir((dir) => {
+    for (const run of [1, 2]) {
+      const out = join(dir, `run${run}`);
+      const done = spawnSync(process.execPath, [GEN_ICONS, out], { encoding: "utf8" });
+      if (done.error) throw done.error;
+      assert.equal(done.status, 0, done.stderr);
+      const names = Object.values(ICONS).map((path) => path.slice("icons/".length));
+      assert.deepEqual(readdirSync(out).sort(), names.sort());
+      for (const name of names) {
+        assert.ok(readFileSync(join(out, name)).equals(readFileSync(join(EXT_DIR, "icons", name))), `run ${run}: ${name}`);
+      }
+    }
+  });
 });
 
 test("manifest.json has the stop-agent command with its suggested keys, and still no banned key", () => {
@@ -116,10 +158,19 @@ test("manifest.json fields match the contract", () => {
   assert.deepEqual(m.side_panel, { default_path: "panel.html" });
   assert.deepEqual(m.action, {});
   assert.equal(m.minimum_chrome_version, "125");
+  // Row K7 of gate step INV of M5 ran this value (spec 17.6, "No connection of its own").
+  // The gate tap reports through fetch, so each tap copy removes the key.
+  assert.deepEqual(m.content_security_policy, {
+    extension_pages: "script-src 'self'; object-src 'self'; connect-src 'none'",
+  });
 });
 
-test("manifest version equals package version", () => {
-  assert.equal(manifest().version, packageJson().version);
+// The file VERSION is the one source (spec 17.6, S1). The stamp step of make build writes
+// it into both files, so after a change of VERSION this fails until make build runs.
+test("manifest version and package version equal the file VERSION", () => {
+  const version = readFileSync(join(REPO_DIR, "VERSION"), "utf8").trim();
+  assert.equal(manifest().version, version);
+  assert.equal(packageJson().version, version);
 });
 
 test("missingPaths reports a missing file", () => {
@@ -170,6 +221,13 @@ test("documentedId fails on no line, two lines, a wrong length, or uppercase", (
 test("DEV_SETUP records the ID the key gives", () => {
   const text = readFileSync(join(REPO_DIR, "docs", "DEV_SETUP.md"), "utf8");
   assert.equal(documentedId(text), extensionId(manifest().key));
+});
+
+// The support list tells the person the minimum Chrome version before the install (#505).
+test("SUPPORT.md records the minimum Chrome version of the manifest", () => {
+  const text = readFileSync(join(REPO_DIR, "docs", "user", "SUPPORT.md"), "utf8");
+  const lines = [...text.matchAll(/^Minimum Chrome version: `(\d+)`$/gm)].map((match) => match[1]);
+  assert.deepEqual(lines, [manifest().minimum_chrome_version]);
 });
 
 test("package.json has the three pinned dev dependencies only", () => {

@@ -1,0 +1,1 @@
+{"events":[],"code":"launch_failed","message":"macOS refused the read of the Chrome profile data","fix":"Ask the user to give Full Disk Access to the app that starts the MCP client (System Settings, Privacy & Security, Full Disk Access), to quit that app and to open it again, and then to start the client again.","source":"builtin"}

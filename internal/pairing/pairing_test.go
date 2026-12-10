@@ -620,6 +620,83 @@ func TestUpsertWaitsForFreeLock(t *testing.T) {
 	wantRecords(t, s, recA)
 }
 
+// TestLocked shows the lock of the audit cap (spec 17.6, Audit cap). The second
+// Store has the same two paths, as another daemon has.
+func TestLocked(t *testing.T) {
+	t.Run("the second waits", func(t *testing.T) {
+		s := newStore(t)
+		other := &Store{path: s.path, lockPath: s.lockPath}
+		setLockLimit(t, time.Minute)
+		inside, release := make(chan struct{}), make(chan struct{})
+		first := make(chan error, 1)
+		go func() {
+			first <- s.Locked(context.Background(), func() error {
+				close(inside)
+				<-release
+				return nil
+			})
+		}()
+		select {
+		case <-inside:
+		case err := <-first:
+			t.Fatalf("the first Locked returned %v with no run of fn", err)
+		}
+		ran := make(chan struct{})
+		second := make(chan error, 1)
+		go func() {
+			second <- other.Locked(context.Background(), func() error {
+				close(ran)
+				return nil
+			})
+		}()
+		select {
+		case <-ran:
+			t.Fatal("the second fn ran while the first held the lock")
+		case err := <-second:
+			t.Fatalf("the second Locked returned %v while the first held the lock", err)
+		case <-time.After(10 * lockPoll):
+		}
+		close(release)
+		if err := <-first; err != nil {
+			t.Fatalf("the first Locked: %v", err)
+		}
+		if err := <-second; err != nil {
+			t.Fatalf("the second Locked: %v", err)
+		}
+		select {
+		case <-ran:
+		default:
+			t.Fatal("the second fn did not run")
+		}
+	})
+	t.Run("busy", func(t *testing.T) {
+		s := newStore(t)
+		other := &Store{path: s.path, lockPath: s.lockPath}
+		holdLock(t, s)
+		setLockLimit(t, 50*time.Millisecond)
+		ran := false
+		err := other.Locked(t.Context(), func() error {
+			ran = true
+			return nil
+		})
+		wantError(t, err, ErrLockBusy, s.lockPath)
+		if ran {
+			t.Error("fn ran with a busy lock")
+		}
+	})
+	t.Run("the error of fn", func(t *testing.T) {
+		s := newStore(t)
+		sentinel := errors.New("fn failed")
+		if err := s.Locked(t.Context(), func() error { return sentinel }); err != sentinel {
+			t.Fatalf("got %v, want the error of fn", err)
+		}
+		// The lock is free again after the return.
+		if err := s.Locked(t.Context(), func() error { return nil }); err != nil {
+			t.Fatalf("a second Locked: %v", err)
+		}
+	})
+}
+
 // TestUpsertProcessesOneRecord shows the rule of spec 17.1: two daemons on one
 // bind_result give one record. Children that write the same record cannot catch a
 // missing lock. TestUpsertProcessesKeepEveryRecord does that.

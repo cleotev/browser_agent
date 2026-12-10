@@ -456,7 +456,7 @@ inv4_copy() {
   local dest=$1 tmp base
   [ -f "$dest/offscreen.html" ] && [ -f "$dest/dist/offscreen.js" ] && [ -f "$dest/dist/clipboard_read.js" ] || return 1
   tmp=$dest/manifest.json.inv4
-  /usr/bin/jq --arg host "$INV4_HOST" '.host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
+  /usr/bin/jq --arg host "$INV4_HOST" 'del(.content_security_policy) | .host_permissions = [$host]' "$dest/manifest.json" > "$tmp" || return 1
   mv -f -- "$tmp" "$dest/manifest.json"
   base="const BASE = \"http://127.0.0.1:$CC2_PORT\";"
   sed "s|^const BASE = \".*|$base|" "$INV4_DIR/inv4_boot.js" > "$dest/dist/inv4_boot.js" || return 1

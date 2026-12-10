@@ -181,17 +181,17 @@ func TestEnvelopeRoundTripEdgeValues(t *testing.T) {
 	// $V stands for ProtocolVersion, so a version bump needs no edit here.
 	tests := []struct{ name, raw string }{
 		{"tab_id 0", `{"v":$V,"type":"event","name":"user_done","client":"c","tab_id":0}`},
-		{"host_pid 0", `{"v":$V,"type":"event","name":"hello","from":"host","protocol_version":$V,"host_pid":0}`},
-		{"client_path empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
+		{"host_pid 0", `{"v":$V,"type":"event","name":"hello","from":"host","protocol_version":$V,"lba_version":"0.5.0","host_pid":0}`},
+		{"client_path empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,"lba_version":"0.5.0",` +
 			`"client_name":"c","client_path":"","lists":{}}`},
 		{"extension_version empty", `{"v":$V,"type":"event","name":"hello","from":"extension","protocol_version":$V,` +
 			`"browser_id":"b","extension_version":""}`},
 		{"cdp empty", `{"v":$V,"id":"a","type":"response","ok":true,"result":{},"cdp":[]}`},
 		{"inner false", `{"v":$V,"id":"a","type":"request","tool":"act","args":{},"inner":false}`},
-		{"label null", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
+		{"label null", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,"lba_version":"0.5.0",` +
 			`"client_name":"c","client_path":"/p","lists":{},"label":null,"profile_directory":null,"paired":false}`},
 		{"masked false", `{"v":$V,"id":"a","type":"response","ok":true,"result":{},"masked":false}`},
-		{"profiles empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,` +
+		{"profiles empty", `{"v":$V,"type":"event","name":"hello","from":"daemon","protocol_version":$V,"lba_version":"0.5.0",` +
 			`"client_name":"c","client_path":"/p","lists":{},"profiles":[]}`},
 	}
 	for _, tt := range tests {
@@ -484,6 +484,64 @@ func TestPeekRoute(t *testing.T) {
 		_, err := PeekRoute(raw)
 		return err
 	})
+}
+
+func TestPeekHello(t *testing.T) {
+	hellos := 0
+	for _, c := range fixturesIn(t, "valid") {
+		if !strings.HasPrefix(c.Rel, "valid/event_hello_") {
+			continue
+		}
+		hellos++
+		t.Run(c.Rel, func(t *testing.T) {
+			raw := readFixture(t, c.Rel)
+			got, ok := PeekHello(raw)
+			if !ok {
+				t.Fatal("not a hello")
+			}
+			fields := decodeObject(t, raw)
+			lba, _ := fields["lba_version"].(string)
+			extension, _ := fields["extension_version"].(string)
+			want := HelloVersions{From: fields["from"].(string), Protocol: int(fields["protocol_version"].(float64)),
+				LBA: lba, Extension: extension}
+			if got != want {
+				t.Errorf("got %+v, want %+v", got, want)
+			}
+		})
+	}
+	if hellos == 0 {
+		t.Fatal("no hello fixture")
+	}
+
+	tests := []struct {
+		name, raw string
+		want      HelloVersions
+		ok        bool
+	}{
+		{"protocol from v", `{"v":3,"type":"event","name":"hello","from":"host","host_pid":7}`,
+			HelloVersions{From: FromHost, Protocol: 3}, true},
+		{"protocol_version first", `{"v":3,"type":"event","name":"hello","from":"host","protocol_version":6,"lba_version":"0.6.0"}`,
+			HelloVersions{From: FromHost, Protocol: 6, LBA: "0.6.0"}, true},
+		{"unknown field and other types", `{"v":6,"type":"event","name":"hello","from":"extension","protocol_version":6,` +
+			`"future":{"a":[1]},"host_pid":"7","browser_id":7,"extension_version":"0.6.0"}`,
+			HelloVersions{From: FromExtension, Protocol: 6, Extension: "0.6.0"}, true},
+		{"malformed versions", `{"v":"6","type":"event","name":"hello","from":7,"protocol_version":"6","lba_version":7,"extension_version":null}`,
+			HelloVersions{}, true},
+		{"client_gone", string(readFixture(t, "valid/event_client_gone.json")), HelloVersions{}, false},
+		{"request", string(readFixture(t, "valid/request_act.json")), HelloVersions{}, false},
+		{"type of another JSON type", `{"v":5,"type":1,"name":"hello","from":"host"}`, HelloVersions{}, false},
+		{"null", `null`, HelloVersions{}, false},
+		{"array", `[]`, HelloVersions{}, false},
+		{"bad JSON", `not json`, HelloVersions{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := PeekHello([]byte(tt.raw))
+			if got != tt.want || ok != tt.ok {
+				t.Errorf("got %+v, %v, want %+v, %v", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
 }
 
 func TestSetClientPreservesEveryField(t *testing.T) {

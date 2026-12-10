@@ -63,6 +63,7 @@ import {
   RETRY_ALARM,
   alarmTick,
   connect,
+  handleHostMessage,
   onTeardown,
   startLink,
 } from "./native.js";
@@ -291,8 +292,9 @@ chrome.windows.onRemoved.addListener((windowId) => {
 chrome.runtime.onConnect.addListener(handlePanelConnect);
 // One listener: a prompt answer, a profile pick, a Remove of a saved site, a Stop or
 // Resume of the panel, a Done or a Clear of an alert, an Allow or an Ask again of a
-// category, or a Turn on or Turn off of Page scripts. It returns nothing, because a
-// sendMessage waits on a listener that returns true.
+// category, a Turn on or Turn off of Page scripts, or a Try again of the block "LBA
+// program" (#486). It returns nothing, because a sendMessage waits on a listener that
+// returns true.
 chrome.runtime.onMessage.addListener((message: unknown) => {
   handlePromptMessage(message);
   handleSiteMessage(message);
@@ -301,6 +303,7 @@ chrome.runtime.onMessage.addListener((message: unknown) => {
   handleModeMessage(message);
   handleCategoryMessage(message);
   handlePageScriptsMessage(message);
+  handleHostMessage(message);
 });
 // The other two controls of the kill switch (spec 17.3, Stop, item 1).
 chrome.contextMenus.onClicked.addListener(handleMenuClick);

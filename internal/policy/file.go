@@ -21,14 +21,20 @@ var (
 // ReadUser reads the policy file of the user at path. The owner of the file must
 // be the current user, and neither the file nor its folder can have a group or
 // other write bit. It follows a symbolic link. A missing file gives StatusNone,
-// and a failed check or a file that cannot be read gives StatusUnsafe.
-func ReadUser(path string) File { return read(path, proto.SourceUser, userRule()) }
+// and a failed check or a file that cannot be read gives StatusUnsafe. tools holds
+// the names that an item of "## Block tools" can have (Parse).
+func ReadUser(path string, tools map[string]bool) File {
+	return read(path, proto.SourceUser, userRule(), tools)
+}
 
 // ReadOrganization reads the policy file of the organization at path. The owner
 // of the file and of its folder must be root, neither can have a group or other
 // write bit, and the file cannot be a symbolic link. A missing file gives
 // StatusNone, and a failed check or a file that cannot be read gives StatusUnsafe.
-func ReadOrganization(path string) File { return read(path, proto.SourceOrganization, orgRule()) }
+// tools holds the names that an item of "## Block tools" can have (Parse).
+func ReadOrganization(path string, tools map[string]bool) File {
+	return read(path, proto.SourceOrganization, orgRule(), tools)
+}
 
 // userRule is the checks of the policy file of the user.
 func userRule() safefile.Rule { return safefile.Rule{Owner: geteuid(), Mask: groupOtherWrite} }
@@ -40,7 +46,7 @@ func orgRule() safefile.Rule {
 }
 
 // read opens path with the checks of rule (safefile.Open), and parses it.
-func read(path string, source proto.ErrorSource, rule safefile.Rule) File {
+func read(path string, source proto.ErrorSource, rule safefile.Rule, tools map[string]bool) File {
 	unsafe := File{Status: StatusUnsafe}
 	f, fi, err := safefile.Open(path, rule)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -58,5 +64,5 @@ func read(path string, source proto.ErrorSource, rule safefile.Rule) File {
 	if err != nil {
 		return unsafe
 	}
-	return Parse(data, source)
+	return Parse(data, source, tools)
 }

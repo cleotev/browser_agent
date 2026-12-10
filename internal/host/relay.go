@@ -19,6 +19,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/paths"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const (
@@ -73,6 +74,7 @@ func newHost(dir string) *host {
 			Name:            proto.EventHello,
 			From:            proto.FromHost,
 			ProtocolVersion: proto.ProtocolVersion,
+			LBAVersion:      version.Release,
 			HostPID:         &pid,
 		}),
 		out:   make(chan []byte, stdoutFrames),

@@ -8,21 +8,21 @@ The record of gate step BASE of M3 (plan 7.3, D27, #347). `make m3-base` compare
 - `main`: a672bd5c8026f1ce2fd734ba6b630192c1cbff25 (`git rev-parse main`).
 - The tip of `project/13`: b55a7fe9d2076f0e2054e2f121182ec2b67f709f (`git rev-parse origin/project/13`), "P13-lba-m3 [docs]: merge the M3 plan files of m3-plan into m3 (plan D27)". It is `main` plus one merge, and its first parent is `main`. `git diff --stat main origin/project/13` lists four files, `docs/M3_ISSUE_DRAFTS.md`, `docs/M3_PROJECT_PLAN.md`, `docs/M3_RESEARCH_NOTES.md`, and `docs/M3_REVIEW_NOTES.md`, and no other file. So the run stands for the tip of `main`.
 - The tree of the run: the branch of #347 at 534c2cd. It is the tip of `project/13` and the commits of this issue: c690e08 adds `test/gate/m3base` and the target `make m3-base`, af2b9eb adds this record and the README rows, and 72abc88 and 534c2cd are the fixes of the review of `m3base`. A later commit of this issue changes only this record. Over the tip of `project/13`, the tree changes only `Makefile`, `test/README.md`, `test/gate/README.md`, `test/gate/m3base/main.go`, and this record, and `m3base` reads none of them as a fact. `git diff --stat main -- cmd internal extension schema` is empty.
-- Computer: the tart VM `Manageds-Virtual-Machine.local` (`hostname`), macOS 26.6.2, build 25G83 (`sw_vers`), arm64 (`uname -m`), user `admin` (`whoami`), and `go version go1.27.3 darwin/arm64`. It is not the remote Mac: this computer has no `/Users/cleo` (`test -d /Users/cleo` gave status 1).
+- Computer: the tart VM `Manageds-Virtual-Machine.local` (`hostname`), macOS 26.6.2, build 25G83 (`sw_vers`), arm64 (`uname -m`), user `admin` (`whoami`), and `go version go1.27.3 darwin/arm64`. It is not the remote Mac: this computer has no home folder of the account of the remote Mac (`test -d` with that folder gave status 1).
 
 ## 2. Output of `make m3-base`
 
 From the worktree root, at 534c2cd: `make m3-base > m3base-record.txt 2>&1`. The whole file, with the lines that `make` echoes:
 
 ```
-mkdir -p "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
-go build -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/investigate" ./test/investigate
-mkdir -p "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/lba" ./cmd/lba
-go build -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/probe" ./test/probe
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/gaterun" ./test/gate/gaterun
-go build -tags lbatest -o "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" ./test/gate/m3base
-"/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" --bin "/Volumes/My Shared Files/cleo/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+mkdir -p "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+go build -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/investigate" ./test/investigate
+mkdir -p "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/lba" ./cmd/lba
+go build -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/probe" ./test/probe
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/gaterun" ./test/gate/gaterun
+go build -tags lbatest -o "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" ./test/gate/m3base
+"/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin/m3base" --bin "/Volumes/My Shared Files/<account>/browser_agent/.claude/worktrees/issue-347/test/gate/bin"
 BASE tools-off PASS tools=13 act,browser_launch,browser_status,find,hand_over,navigate,page_text,read_page,tab_add,tab_close,tab_list,tab_open,wait_for
 BASE tools-on PASS tools=14 act,browser_launch,browser_status,find,hand_over,navigate,page_text,read_page,screenshot,tab_add,tab_close,tab_list,tab_open,wait_for
 BASE toolsize PASS off tools=13 bytes=7286 tokens=1822 over_budget=false; on tools=14 bytes=7702 tokens=1926 over_budget=false

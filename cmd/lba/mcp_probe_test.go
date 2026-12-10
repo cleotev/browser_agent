@@ -24,6 +24,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 	"github.com/cleotev/browser_agent/test/fakeext"
 )
 
@@ -953,8 +954,10 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"paired":            false,
 			"protocol_version":  float64(proto.ProtocolVersion),
 			"extension_version": "0.1.0",
+			"lba_version":       version.Release,
+			"host_version":      version.Release, // The lba host of the test sends its own release.
 			"group":             group,
-			"permissions":       "site permissions (M2.2)",
+			"permissions":       "site permissions",
 
 			// The test root has no policy file (spec 17.4, Policy files, item 8).
 			"user_policy":                 "none",
@@ -963,6 +966,8 @@ func TestProbeBrowserStatus(t *testing.T) {
 			"user_policy_skipped":         0.0,
 			"organization_policy_rules":   0.0,
 			"organization_policy_skipped": 0.0,
+			"user_policy_tools":           0.0,
+			"organization_policy_tools":   0.0,
 		}
 		if got := block["result"]; !reflect.DeepEqual(got, wantResult) {
 			t.Errorf("step %d: result = %v, want %v", step, got, wantResult)

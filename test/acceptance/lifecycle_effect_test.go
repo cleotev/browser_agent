@@ -510,7 +510,7 @@ func lcEffectTapInstall(t *testing.T) {
 	root, _ := lcScriptPath(t)
 	dest := t.TempDir()
 	lcWrite(t, filepath.Join(dest, "dist", "worker.js"), "import \"./native.js\";\n")
-	lcWrite(t, filepath.Join(dest, "manifest.json"), `{"name":"x","key":"k"}`)
+	lcWrite(t, filepath.Join(dest, "manifest.json"), `{"name":"x","key":"k","content_security_policy":{"extension_pages":"connect-src 'none'"}}`)
 	s := lcStub{}
 	stdout, code := s.run(t, `REPO='`+root+`'; tap_install '`+dest+`'; echo rc=$?`)
 	if code != 0 || stdout != "rc=0\n" {
@@ -529,6 +529,10 @@ func lcEffectTapInstall(t *testing.T) {
 	}
 	if manifest["key"] != "k" || fmt.Sprint(manifest["host_permissions"]) != "[http://127.0.0.1:8765/*]" {
 		t.Errorf("manifest %v", manifest)
+	}
+	// The key stops the fetch of the tap (#493, row K7 of INV of M5), so the copy has none.
+	if _, has := manifest["content_security_policy"]; has {
+		t.Errorf("the copy still has content_security_policy: %v", manifest)
 	}
 
 	if !strings.Contains(tap, `"http://`+lcAddr(t)+`/gate-tap/"`) {

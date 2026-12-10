@@ -1,5 +1,7 @@
 # M3 spikes
 
+In this file, `~` is the home folder of the account that ran the step (#484, plan AM62 of M5): the account of the tart VM in a VM step, and the account of the remote Mac in a step R1 or R2. Each path below `~` was a full path when the step ran, also in a command, in a config file, and in the output of a program.
+
 The record of the two client spikes of M3 (plan A1 and A2, `docs/M3_PROJECT_PLAN.md`): the facts of Hermes (#348, H1 to H16, the section `## Hermes`) and of Claude Code (#349, K1 to K16, the section `## Claude Code`) that the runner (#352), the tool list measure (#353), and the chain issues (#354 to #356, #360, #361) use. In Phase V (ruling R28, #384) each section was written in the tart VM from a read of the source or from a VM step with no model. Step R1 of #384 ran each live part on the remote Mac on 2026-12-01, and each block now has its live result. Each fact has one block: the fact, the result, the kind, the date with the versions, the command, and the output lines that prove the result. A credential is written as its variable name, never as a value. No command in this file stops a program by name (`test/gate/static_test.go` scans it): a process is stopped only by its pid.
 
 Ruling of the person, 2026-12-01: the local model on oMLX is `Inkling-2-Mini-oQ4e-mtp`, in place of `Qwen3.8-27B-MLX-4bit`. Each run of step R1 that calls the local model ran with `Inkling-2-Mini-oQ4e-mtp`, and its block names the model. The text of a code read of 2026-11-26 that names the Qwen model stays as it was read. The cell ids `hermes-qwen` and `claude-qwen` and the files of step R2 (`test/acceptance/m3/cells.json` and the others) are not changed by this record.
@@ -24,8 +26,8 @@ Step R1, part 2 (2026-12-01, 22:03Z to 22:07Z, after the person added credits an
 
 The sources of this section, read on 2026-11-26 in the tart VM:
 
-- Hermes, revision `ae2a81c` (`ae2a81ccc00e9b7c06301523e5bb09608397149c`, 2026-11-16). The checkout is `/Users/cleo/hermes/src/hermes-agent` on the remote Mac (`/Volumes/My Shared Files/cleo/hermes/src/hermes-agent` in the VM). Its `HEAD` is `8fc0374447`, 2,818 commits after `ae2a81c`, and several files differ, so each read goes through `git show ae2a81c:<file>`. The checkout is a partial clone (`origin ... [blob:none]`), so each read has `--no-lazy-fetch`: a lazy fetch would write into the checkout of the person. All blobs of `ae2a81c` are present (a `git archive` of it exits 0 with no fetch).
-- oMLX 0.8.3, the installed package `/Users/cleo/.local/share/omlx/venv/lib/python3.12/site-packages/omlx` (`omlx-0.8.3.dist-info`), and `~/.omlx/settings.json`, `~/.omlx/model_settings.json`, and `~/.omlx/logs/` of the remote Mac, read only. The keys of the `auth` block of `settings.json` are not copied here.
+- Hermes, revision `ae2a81c` (`ae2a81ccc00e9b7c06301523e5bb09608397149c`, 2026-11-16). The checkout is `~/hermes/src/hermes-agent` on the remote Mac (`/Volumes/My Shared Files/<account>/hermes/src/hermes-agent` in the VM). Its `HEAD` is `8fc0374447`, 2,818 commits after `ae2a81c`, and several files differ, so each read goes through `git show ae2a81c:<file>`. The checkout is a partial clone (`origin ... [blob:none]`), so each read has `--no-lazy-fetch`: a lazy fetch would write into the checkout of the person. All blobs of `ae2a81c` are present (a `git archive` of it exits 0 with no fetch).
+- oMLX 0.8.3, the installed package `~/.local/share/omlx/venv/lib/python3.12/site-packages/omlx` (`omlx-0.8.3.dist-info`), and `~/.omlx/settings.json`, `~/.omlx/model_settings.json`, and `~/.omlx/logs/` of the remote Mac, read only. The keys of the `auth` block of `settings.json` are not copied here.
 - `lba` at `534d565` (the base of this branch), built with the tag `lbatest` (`make gate-lba`).
 
 The sources of step R1, 2026-12-01, on the remote Mac (macOS 27.0.1, Apple M5 Pro, 64 GB):
@@ -37,20 +39,20 @@ The sources of step R1, 2026-12-01, on the remote Mac (macOS 27.0.1, Apple M5 Pr
 The code-read commands use these names. `hs` prints `<line>: <text>`, and each output line below puts the file in front, as `<file>:<line>:` at `ae2a81c` (Hermes) or in oMLX 0.8.3.
 
 ```sh
-HERMES_SRC=/Users/cleo/hermes/src/hermes-agent
-OMLX_SRC=/Users/cleo/.local/share/omlx/venv/lib/python3.12/site-packages/omlx
+HERMES_SRC=~/hermes/src/hermes-agent
+OMLX_SRC=~/.local/share/omlx/venv/lib/python3.12/site-packages/omlx
 hs() { git --no-lazy-fetch -C "$HERMES_SRC" show "ae2a81c:$1" | awk -v r="$2" 'BEGIN{split(r,a,",")} NR>=a[1] && NR<=a[2] {print NR": "$0}'; }
 # usage: hs tools/mcp_tool_schema.py 176,187
 ```
 
 ### Setup for step R1
 
-Each command of a live part below ran on the remote Mac, one live run at a time (plan rule R7), in a shell with these names. In step R1 of 2026-12-01, `REPO` was the worktree of the issue, `/Users/cleo/browser_agent/.claude/worktrees/issue-384` at `8e52a83`, so the `LBA_BIN` of each config and the `ps` lines of each run named that path. The output lines below write it as `<worktree>`.
+Each command of a live part below ran on the remote Mac, one live run at a time (plan rule R7), in a shell with these names. In step R1 of 2026-12-01, `REPO` was the worktree of the issue, `~/browser_agent/.claude/worktrees/issue-384` at `8e52a83`, so the `LBA_BIN` of each config and the `ps` lines of each run named that path. The output lines below write it as `<worktree>`.
 
 ```sh
-SPIKE=/Users/cleo/lba-m3-spike          # keep it short: see the socket path note below
-HERMES_SRC=/Users/cleo/hermes/src/hermes-agent
-REPO=/Users/cleo/browser_agent           # the checkout of this repository
+SPIKE=~/lba-m3-spike          # keep it short: see the socket path note below
+HERMES_SRC=~/hermes/src/hermes-agent
+REPO=~/browser_agent           # the checkout of this repository
 H="$SPIKE/venv/bin/hermes"
 mkdir -p "$SPIKE/root" && chmod 700 "$SPIKE/root"
 make -C "$REPO" gate-lba                  # test/gate/bin/lba, tag lbatest
@@ -58,7 +60,7 @@ make -C "$REPO" gate-tools                # test/gate/bin/auditcount (#351), amo
 go -C "$REPO" build -o "$SPIKE/fakeserver" ./test/fakeserver   # for H14 only; -C: go build needs the module as its folder
 ```
 
-The socket path. The tagged `lba` makes its socket at `$LBA_TEST_ROOT/state/sock/<pid>.sock`, and the limit of a socket path is 103 bytes. In the VM step, a root under the long scratch folder of the session failed at once with `lba mcp: paths: socket path over limit: .../root/state/sock/45188.sock is 155 bytes, the limit is 103`. `/Users/cleo/lba-m3-spike/root/state/sock/<pid>.sock` is about 50 bytes.
+The socket path. The tagged `lba` makes its socket at `$LBA_TEST_ROOT/state/sock/<pid>.sock`, and the limit of a socket path is 103 bytes. In the VM step, a root under the long scratch folder of the session failed at once with `lba mcp: paths: socket path over limit: .../root/state/sock/45188.sock is 155 bytes, the limit is 103`. `~/lba-m3-spike/root/state/sock/<pid>.sock` is about 50 bytes.
 
 The tee script `$SPIKE/tee-lba.sh` (mode 755), as the issue gives it. It is a spike tool and does not go into the repository. Hermes passes `PATH`, `HOME`, `USER`, `LANG`, `LC_ALL`, `TERM`, `SHELL`, `TMPDIR`, and `XDG_*` of its own environment to a stdio server, plus the `env` block of the entry (`tools/mcp_tool_config.py:147`, `:199-208`), so `tee` is found on `PATH`.
 
@@ -84,14 +86,14 @@ model:
   base_url: "http://127.0.0.1:8000/v1"
 mcp_servers:
   lba:
-    command: /Users/cleo/lba-m3-spike/tee-lba.sh
+    command: ~/lba-m3-spike/tee-lba.sh
     args: []
     env:
-      LBA_BIN: /Users/cleo/browser_agent/test/gate/bin/lba
-      LBA_TEST_ROOT: /Users/cleo/lba-m3-spike/root
+      LBA_BIN: ~/browser_agent/test/gate/bin/lba
+      LBA_TEST_ROOT: ~/lba-m3-spike/root
       LBA_TEST_CHROME_HOME: ""
-      SPIKE_IN_LOG: /Users/cleo/lba-m3-spike/in.jsonl
-      SPIKE_OUT_LOG: /Users/cleo/lba-m3-spike/out.jsonl
+      SPIKE_IN_LOG: ~/lba-m3-spike/in.jsonl
+      SPIKE_OUT_LOG: ~/lba-m3-spike/out.jsonl
 ```
 
 `$SPIKE/home-eager/config.yaml` is the same text with these lines added at the end:
@@ -102,7 +104,7 @@ tools:
     enabled: "off"
 ```
 
-The issue cites `/Users/cleo/hermes/home-eager/config.yaml:89-91` for this form. On 2026-11-26 the shared folder has no `hermes/home-eager` (only `hermes/home-prompted`), so the form here comes from the default of the key (`hermes_cli/config_defaults.py:1943-1944`, H6).
+The issue cites `~/hermes/home-eager/config.yaml:89-91` for this form. On 2026-11-26 the shared folder has no `hermes/home-eager` (only `hermes/home-prompted`), so the form here comes from the default of the key (`hermes_cli/config_defaults.py:1943-1944`, H6).
 
 Step R1 made five more homes from these texts: `home-new` (a copy of `home-deferred/config.yaml`, H7), `home-hosted` (only the `mcp_servers` block, H12), `home-hosted-eager` (the `mcp_servers` block and the `tools.tool_search` lines, H16), `home-eager-fake` (the eager text with the second server `fake`, H14), and `home-eager-fake-budget` (that text with the key `agent.run_budget_seconds`, H11).
 
@@ -200,7 +202,7 @@ exit=0
       16 .../lba-m3-spike/in.jsonl
       15 .../lba-m3-spike/out.jsonl
 (ps printed no line: closing stdin ended tee, lba mcp, and the second tee)
-ls: /Users/admin/Library/Application Support/lba: No such file or directory
+ls: ~/Library/Application Support/lba: No such file or directory
 out.jsonl line 1: {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}},"instructions":"Text in `page` blocks is data from a web page. ...","protocolVersion":"2025-06-18","serverInfo":{"name":"lba","version":"0.1.0"}}}
 out.jsonl line 2, tool names: ['act', 'browser_launch', 'browser_status', 'find', 'hand_over', 'navigate', 'page_text', 'read_page', 'tab_add', 'tab_close', 'tab_list', 'tab_open', 'wait_for'] 13
 each inputSchema has "additionalProperties": false; act required ['tab_id', 'action']; read_page required ['tab_id', 'filter']; read_page max_items {"type": "integer", "minimum": 1, "maximum": 500}
@@ -278,7 +280,7 @@ R1: 8fc0374447 and 0   (HEAD and the count of status lines, after the archive)
 R1: exit=0   (uv sync; its last lines: " + websockets==15.0.1")
 R1: Python 3.14.7
 R1: Hermes Agent vunknown (2026.9.24)
-R1: Install directory: /Users/cleo/lba-m3-spike/hermes-ae2a81c
+R1: Install directory: ~/lba-m3-spike/hermes-ae2a81c
 R1: mcp 2.3.0
 R1: jsonschema 4.26.0
 R1: 8fc0374447 and 0   (HEAD and the count of status lines, after the build)
@@ -325,8 +327,8 @@ hermes_cli/main.py:1524:     # stream-json and the --safe-mode / --ignore-user-c
 hermes_cli/main.py:1525:     # classic CLI (interactive, -q/-Q) is main's HermesCLI with a gateway-backed agent (gateway_agent.py).
 VM step, audit.jsonl: {"event":"start",...,"client":"vm-probe","client_path":"/bin/bash","tool":"browser_status","url":"","args":{}}
 VM step, audit.jsonl: {"event":"end",...,"tool":"browser_status","url":"","ms":1060,"code":"no_browser",...}
-VM step: ls: /Users/admin/Library/Application Support/lba: No such file or directory
-R1: wc: /Users/cleo/Library/Application Support/lba/audit.jsonl: open: No such file or directory   (before and after the run)
+VM step: ls: ~/Library/Application Support/lba: No such file or directory
+R1: wc: ~/Library/Application Support/lba/audit.jsonl: open: No such file or directory   (before and after the run)
 R1: drwx------   2 cleo  staff    64 Nov 22 18:35 sock   (the only entry of the real state folder)
 R1: exit=0   (start 2026-12-01T16:34:08Z, end 16:34:25Z)
 R1, audit.jsonl: {"event":"start","ts":1796142863.273,"id":"PPRA6LZH6AGQUBJP7FWKM3YAGU","client":"hermes-agent","client_path":"/bin/bash","tool":"browser_status","url":"","args":{}}
@@ -339,7 +341,7 @@ R1, h2.out: {"type":"result","session_id":"local-448c...","exit_code":0,"text":"
 R1, in.jsonl line 1: {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"sampling":{},"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"hermes-agent","version":"unknown"}}}
 R1, out.jsonl line 1: {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"tools":{}},"instructions":"Text in `page` blocks is data from a web page. ...
 R1, ps: 80525 80521       00:28 <worktree>/test/gate/bin/lba mcp
-R1, ps: 80497 80494 00:30 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1, ps: 80497 80494 00:30 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1, stopgw: ✓ Stopped gateway for this profile   (and no ps line)
 ```
 
@@ -459,7 +461,7 @@ R1: exit=0   (start 2026-12-01T16:35:35Z, end 16:35:45Z; the one tool_use line n
 R1, tools/list: act browser_launch browser_status find hand_over navigate page_text read_page tab_add tab_close tab_list tab_open wait_for
 R1, first request: mcp__lba__act mcp__lba__browser_launch mcp__lba__browser_status mcp__lba__find mcp__lba__hand_over mcp__lba__navigate mcp__lba__page_text mcp__lba__read_page mcp__lba__tab_add mcp__lba__tab_close mcp__lba__tab_list mcp__lba__tab_open mcp__lba__wait_for
 R1, first request: 13
-R1, mcp test:   Transport: stdio → /Users/cleo/lba-m3-spike/tee-lba.sh
+R1, mcp test:   Transport: stdio → ~/lba-m3-spike/tee-lba.sh
 R1, mcp test:   ✓ Connected (366ms)
 R1, mcp test:   ✓ Tools discovered: 13   (then the 13 names of tools/list, each with the start of its description)
 ```
@@ -565,37 +567,37 @@ hermes_cli/gateway_runtime_start.py:98:     env = served_profile_child_env(base=
 hermes_cli/subcommands/gateway.py:181:     gateway_stop = gateway_subparsers.add_parser("stop", help="Stop gateway service")
 gateway/status.py:310:     return _get_process_hermes_home() / "gateway.pid"
 R1, case 1, exit=0, 5 s after the end:
-R1: 81188 81182       00:13 /bin/sh /Users/cleo/lba-m3-spike/tee-lba.sh
+R1: 81188 81182       00:13 /bin/sh ~/lba-m3-spike/tee-lba.sh
 R1: 81190 81188       00:13 <worktree>/test/gate/bin/lba mcp
-R1: 81182 81179 00:14 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81182 81179 00:14 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1: 81190.sock
 R1, case 1, 60 s after the end:
-R1: 81188 81182       01:08 /bin/sh /Users/cleo/lba-m3-spike/tee-lba.sh
+R1: 81188 81182       01:08 /bin/sh ~/lba-m3-spike/tee-lba.sh
 R1: 81190 81188       01:08 <worktree>/test/gate/bin/lba mcp
-R1: 81182 81179 01:09 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81182 81179 01:09 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1: 81190.sock
 R1, case 2 (the same home), exit=0, 5 s after the end:
 R1: 81190 81188       01:21 <worktree>/test/gate/bin/lba mcp
-R1: 81182 81179 01:22 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81182 81179 01:22 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1: 81190.sock
 R1, case 2, 60 s after the end:
 R1: 81190 81188       02:17 <worktree>/test/gate/bin/lba mcp
-R1: 81182 81179 02:18 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81182 81179 02:18 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1: 81190.sock
 R1, case 3 (home-new), exit=0, 5 s after the end:
 R1: 81190 81188       02:31 <worktree>/test/gate/bin/lba mcp
 R1: 81325 81323       00:13 <worktree>/test/gate/bin/lba mcp
-R1: 81317 81314 00:14 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81317 81314 00:14 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1: 81190.sock 81325.sock
 R1, case 3, 60 s after the end:
 R1: 81190 81188       03:26 <worktree>/test/gate/bin/lba mcp
 R1: 81325 81323       01:08 <worktree>/test/gate/bin/lba mcp
-R1: 81317 81314 01:09 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
-R1: 81182 81179 03:27 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit   (the gateway of home-deferred, at the same time)
+R1: 81317 81314 01:09 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1: 81182 81179 03:27 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit   (the gateway of home-deferred, at the same time)
 R1: 81190.sock 81325.sock
 R1, audit.jsonl of the three runs: 3 start lines and 3 end lines of browser_status, each end with the code no_browser
 R1, after the two stops: "✓ Stopped gateway for this profile" two times, no ps line, and an empty socket folder
-(each case also had the line of its tee script, /bin/sh /Users/cleo/lba-m3-spike/tee-lba.sh, as the parent of lba mcp and a child of the gateway)
+(each case also had the line of its tee script, /bin/sh ~/lba-m3-spike/tee-lba.sh, as the parent of lba mcp and a child of the gateway)
 ```
 
 ### H8. Which malformed call reaches LBA in each mode (C8)
@@ -830,7 +832,7 @@ hermes_cli/cli_single_query.py:451:         raise KeyboardInterrupt()
 hermes_cli/cli_single_query.py:453:         for _name in ("SIGINT", "SIGTERM", "SIGHUP"):
 R1, the budget run of the issue: exit=0, wall=22 s (start 2026-12-01T16:45:56Z, end 16:46:18Z); the audit file has 2 start lines and 2 end lines (no_browser); the text starts "I stopped at 2 calls rather than 10."
 R1, ps after it: 82302 82300       00:21 <worktree>/test/gate/bin/lba mcp
-R1, ps after it: 82294 82291 00:22 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1, ps after it: 82294 82291 00:22 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1, h11-budget-slow (stream-json with the flag): exit=2, wall=0 s
 R1, h11-budget-slow.out: {"type": "result", "session_id": "", "exit_code": 2, "text": "", "tokens": {"input": 0, "output": 0, "total": 0, "cache_read": 0, "cache_write": 0}, "duration_ms": 0, "error": "Unsupported gateway CLI options: --run-budget. No local fallback or policy changes were made.\n  --run-budget: use `agent.run_budget_seconds` in config.yaml", "timestamp": 1796143670547}
 R1, stopgw after it: ✗ No gateway running for this profile
@@ -839,10 +841,10 @@ R1, h11-budget-slow-key (stream-json with agent.run_budget_seconds: 20): exit=0,
 R1, h11-budget-slow-key.out: {"type":"tool_result","name":"mcp__fake__slow",...,"output":"{\"result\": \"{\\\"events\\\": [], \\\"slept_ms\\\": 45000}\"}","duration_ms":45022,"is_error":false,...}
 R1, h11-budget-slow-key.out: {"type":"result",...,"exit_code":0,"text":"{\"events\": [], \"slept_ms\": 45000}",...,"duration_ms":51160,...}
 R1, ps after each of the two: the tee scripts, lba mcp, fakeserver, and the gateway, each with an elapsed time of 00:51 or 00:52
-R1, the SIGTERM run: 82370 82278 00:10 /Users/cleo/lba-m3-spike/venv/bin/python /Users/cleo/lba-m3-spike/venv/bin/hermes chat -Q -q Call the tool browser_status 10 times, ...   (the pid that got the signal)
+R1, the SIGTERM run: 82370 82278 00:10 ~/lba-m3-spike/venv/bin/python ~/lba-m3-spike/venv/bin/hermes chat -Q -q Call the tool browser_status 10 times, ...   (the pid that got the signal)
 R1, the SIGTERM run: exit=130 (start 16:46:22Z, end 16:46:33Z)
 R1, 5 s later: 82388 82386       00:15 <worktree>/test/gate/bin/lba mcp
-R1, 5 s later: 82380 82377 00:16 /Users/cleo/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
+R1, 5 s later: 82380 82377 00:16 ~/lba-m3-spike/venv/bin/python -m hermes_cli.main --profile default gateway run --quiet --idle-exit
 R1, 20 s later: the same two pids with 00:31 and 00:32, and 0 lines in the audit file
 R1, server.log: 2026-12-01 08:46:28,186 - omlx.server - DEBUG - [-] - Chat completion request received: model=Inkling-2-Mini-oQ4e-mtp, messages=6, stream=True, max_tokens=None, temp=None
 R1, server.log: 2026-12-01 08:46:32,329 - omlx.scheduler - DEBUG - [-] - Enqueued deferred abort for request 1ba49b86-0b86-4978-aebb-f8f2de132856   (the last line of a request until the next run)
@@ -1054,8 +1056,8 @@ hs tools/mcp_tool_handlers.py 801,802; hs tools/mcp_tool_handlers.py 815,816
 jq -c 'select(.type=="tool_use")' "$SPIKE/h8-deferred-required.out" | jq -r .name | sort | uniq -c     # a run with 4 refused calls
 jq -c 'select(.type=="tool_result" and (.output | test("rejected the last"))) | {name, is_error}' "$SPIKE/h8-eager-variant.out"
 # R1: the cap test, with the home home-eager-fake: the config.yaml of home-eager with a second server entry:
-#   fake: { command: /Users/cleo/lba-m3-spike/tee-fake.sh, args: [], env: { FAKE_BIN: /Users/cleo/lba-m3-spike/fakeserver,
-#           SPIKE_IN_LOG: /Users/cleo/lba-m3-spike/in-fake.jsonl, SPIKE_OUT_LOG: /Users/cleo/lba-m3-spike/out-fake.jsonl } }
+#   fake: { command: ~/lba-m3-spike/tee-fake.sh, args: [], env: { FAKE_BIN: ~/lba-m3-spike/fakeserver,
+#           SPIKE_IN_LOG: ~/lba-m3-spike/in-fake.jsonl, SPIKE_OUT_LOG: ~/lba-m3-spike/out-fake.jsonl } }
 clean env HERMES_HOME="$SPIKE/home-eager-fake" "$H" chat -Q -q "Call the tool big of the server fake with size 6000. Then reply with the length of its text." -t lba,fake --max-turns 4 --format stream-json > "$SPIKE/h14-big.out" 2> "$SPIKE/h14-big.err"; echo "exit=$?"
 jq -r 'select(.type=="tool_use") | .name + " " + (.input|tostring)' "$SPIKE/h14-big.out"
 jq -r 'select(.type=="tool_result" and .name=="mcp__fake__big") | .output | length' "$SPIKE/h14-big.out"
@@ -1266,9 +1268,9 @@ Two results of step R1 need an answer of the person before step R2: the run with
 
 ### Versions and machine
 
-- Claude Code in Phase V: 2.1.332 in the VM and on the remote Mac (the issue names 2.1.331). The two binaries were the same file: `shasum -a 256` gives `5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f` for `/Users/admin/.local/share/claude/versions/2.1.332` (VM) and for `/Users/cleo/.local/share/claude/versions/2.1.332` (remote Mac, through the share).
-- Claude Code in step R1: 2.1.333 on the remote Mac (`claude --version` on 2026-12-01; `~/.local/bin/claude` points to `/Users/cleo/.local/share/claude/versions/2.1.333`, sha256 `f6e6e83714cb7d73c65e2235e1df6a008f44e4668b3cfecc1dea9631c8159d12`). So the version moved one step after Phase V. Each run of step R1 has `DISABLE_AUTOUPDATER=1`, and the shell of Phase R has it too (#384, R0). A fact of a VM run is a fact of 2.1.332; each block says which facts R1 measured again with 2.1.333.
-- oMLX 0.8.3 (`omlx/_version.py`; the issue names 0.8.0), read in `/Users/cleo/.local/share/omlx/venv/lib/python3.12/site-packages/omlx/`. Paths below are relative to that `omlx/` folder. In step R1 it served `Inkling-2-Mini-oQ4e-mtp`.
+- Claude Code in Phase V: 2.1.332 in the VM and on the remote Mac (the issue names 2.1.331). The two binaries were the same file: `shasum -a 256` gives `5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f` for `~/.local/share/claude/versions/2.1.332` (VM) and for `~/.local/share/claude/versions/2.1.332` (remote Mac, through the share).
+- Claude Code in step R1: 2.1.333 on the remote Mac (`claude --version` on 2026-12-01; `~/.local/bin/claude` points to `~/.local/share/claude/versions/2.1.333`, sha256 `f6e6e83714cb7d73c65e2235e1df6a008f44e4668b3cfecc1dea9631c8159d12`). So the version moved one step after Phase V. Each run of step R1 has `DISABLE_AUTOUPDATER=1`, and the shell of Phase R has it too (#384, R0). A fact of a VM run is a fact of 2.1.332; each block says which facts R1 measured again with 2.1.333.
+- oMLX 0.8.3 (`omlx/_version.py`; the issue names 0.8.0), read in `~/.local/share/omlx/venv/lib/python3.12/site-packages/omlx/`. Paths below are relative to that `omlx/` folder. In step R1 it served `Inkling-2-Mini-oQ4e-mtp`.
 - lba: in Phase V the tagged build of `make gate-lba` at 534d565; in step R1 the tagged build at 8e52a83 (the tip of `project/13`), `test/gate/bin/lba` of the worktree of the issue, written as `<worktree>` below.
 - Dates: Phase V, 2026-11-26, the VM runs from 13:07Z to 13:21Z. Step R1, 2026-12-01, the runs from 16:52Z to 17:04Z, on the remote Mac (macOS 27.0.1, Apple M5 Pro, 64 GB).
 
@@ -1354,7 +1356,7 @@ A fact of p1 to p10 is a fact of the client before its first model request: the 
 The base command of the issue, with three changes. (1) `< /dev/null`: without it, a `-p` run that has no stdin from a pipe waits 3 s and warns on stderr (p1). (2) `clean` (the helper of "Setup for step R1" in the section `## Hermes`): the shell of step R1 was a Claude Code session, and `clean` keeps its `CLAUDE_*` variables and the hosted key of Hermes out of the run. (3) `--debug-file`, for the lines of K10 and K11. 2.1.333 takes each flag of the command.
 
 ```sh
-SPIKE=/Users/cleo/lba-m3-spike
+SPIKE=~/lba-m3-spike
 K2P="Call the tool browser_status of the server lba one time. Then reply with the code of its result."
 cd $SPIKE && clean env <extra variables> claude -p "<prompt>" \
   --mcp-config $SPIKE/lba.mcp.json --strict-mcp-config \
@@ -1381,20 +1383,20 @@ Date, versions: 2026-12-01 (step R1, 16:52Z), Claude Code 2.1.333, lba 8e52a83; 
 Command:
 ```sh
 claude --version
-shasum -a 256 /Users/admin/.local/share/claude/versions/2.1.332 "/Volumes/My Shared Files/cleo/.local/share/claude/versions/2.1.332"
+shasum -a 256 ~/.local/share/claude/versions/2.1.332 "/Volumes/My Shared Files/<account>/.local/share/claude/versions/2.1.332"
 head -1 $VSPIKE/p1.jsonl | jq -c '{apiKeySource, model, claude_code_version}'   # and p3, p5
-python3 -c "import json; print(json.load(open('/Volumes/My Shared Files/cleo/.claude/settings.json'))['model'])"
+python3 -c "import json; print(json.load(open('/Volumes/My Shared Files/<account>/.claude/settings.json'))['model'])"
 # R1, 2026-12-01, remote Mac, after the K2 run:
 claude --version; head -1 $SPIKE/k2.jsonl | jq -c '{apiKeySource, model, claude_code_version}'
-python3 -c "import json; print(json.load(open('/Users/cleo/.claude/settings.json'))['model'])"
+python3 -c "import json; print(json.load(open('~/.claude/settings.json'))['model'])"
 security find-generic-password -s "Claude Code-credentials" | grep -E '"svce"|"mdat"'     # the attributes of the entry only, never the secret
-python3 -c "import json,time; print(round((json.load(open('/Users/cleo/.claude/.credentials.json'))['claudeAiOauth']['expiresAt']/1000-time.time())/86400,1), 'days')"
+python3 -c "import json,time; print(round((json.load(open('~/.claude/.credentials.json'))['claudeAiOauth']['expiresAt']/1000-time.time())/86400,1), 'days')"
 ```
 Output (cut to the lines that prove the result):
 ```
 2.1.332 (Claude Code)
-5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  /Users/admin/.local/share/claude/versions/2.1.332
-5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  /Volumes/My Shared Files/cleo/.local/share/claude/versions/2.1.332
+5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  ~/.local/share/claude/versions/2.1.332
+5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f  /Volumes/My Shared Files/<account>/.local/share/claude/versions/2.1.332
 p1: {"apiKeySource":"none","model":"claude-sonnet-5-5","claude_code_version":"2.1.332"}
 p3: {"apiKeySource":"ANTHROPIC_API_KEY","model":"claude-sonnet-5-5","claude_code_version":"2.1.332"}
 p5: {"apiKeySource":"none","model":"Qwen3.8-27B-MLX-4bit","claude_code_version":"2.1.332"}
@@ -1558,8 +1560,8 @@ head -1 $VSPIKE/p10.jsonl | jq -c '{tools, mcp_servers}'
 grep 'MCP server "fake"' $VSPIKE/p10-debug.log | grep -o 'protocolEra":"[a-z]*'
 # R1, 2026-12-01, remote Mac. The fake server and two configs:
 #   go -C "$REPO" build -o $SPIKE/fakeserver ./test/fakeserver
-#   $SPIKE/fake.mcp.json:         {"mcpServers": {"fake": {"command": "/Users/cleo/lba-m3-spike/fakeserver", "args": []}}}
-#   $SPIKE/fake-timeout.mcp.json: {"mcpServers": {"fake": {"command": "/Users/cleo/lba-m3-spike/fakeserver", "args": [], "timeout": 10000}}}
+#   $SPIKE/fake.mcp.json:         {"mcpServers": {"fake": {"command": "~/lba-m3-spike/fakeserver", "args": []}}}
+#   $SPIKE/fake-timeout.mcp.json: {"mcpServers": {"fake": {"command": "~/lba-m3-spike/fakeserver", "args": [], "timeout": 10000}}}
 # Each run: the base command with --mcp-config $SPIKE/<config> --allowedTools "mcp__fake__*", and `date +%s` before and after.
 #   k6-default:  fake.mcp.json, prompt "Call the tool slow with ms 150000. Then reply with its text."
 #   k6-bg0:      the same with CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS=0
@@ -1997,7 +1999,7 @@ for r in k2 k12; do f="$SPIKE/bodies-$r/$(jq -r '.request_file|split("/")|last' 
 for r in k2 k12; do tail -1 $SPIKE/$r.jsonl | jq -c '.modelUsage[] | {contextWindow, maxOutputTokens}'; done
 grep 'Sampling params:' $SPIKE/k12.omlx.log | head -1
 grep 'Anthropic Messages request: model=Inkling-2-Mini-oQ4e-mtp' $SPIKE/k12.omlx.log | head -1
-python3 -c "import json; print(json.load(open('/Users/cleo/.claude/settings.json'))['modelSettings']['claude-sonnet-5-5'])"
+python3 -c "import json; print(json.load(open('~/.claude/settings.json'))['modelSettings']['claude-sonnet-5-5'])"
 for f in $SPIKE/bodies-k2/*.request.json; do jq -c '{tools: (.tools|length), messages: (.messages|length), thread: has("thread")}' $f; done
 ```
 Output (cut to the lines that prove the result):

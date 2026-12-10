@@ -20,6 +20,7 @@ import (
 
 	"github.com/cleotev/browser_agent/internal/config"
 	"github.com/cleotev/browser_agent/internal/proto"
+	"github.com/cleotev/browser_agent/internal/version"
 )
 
 const goodNavigate = `{"tab_id":12,"url":"http://a/"}`
@@ -186,7 +187,7 @@ func TestMCPInitializeAndList(t *testing.T) {
 			if !bytes.Contains(spec, []byte(instructions)) {
 				t.Error("the instructions are not the text of the spec")
 			}
-			if init.ServerInfo.Name != "lba" || init.ServerInfo.Version != serverVersion {
+			if init.ServerInfo.Name != "lba" || init.ServerInfo.Version != version.Release {
 				t.Errorf("server info = %+v", init.ServerInfo)
 			}
 			if init.Capabilities.Logging != nil {
@@ -878,7 +879,7 @@ func TestOverrideReplacesForward(t *testing.T) {
 	h.tools["browser_status"].handler = func(d *Daemon, ctx context.Context, args checkedArgs, _ *mcp.CallToolRequest) toolOutcome {
 		return toolOutcome{
 			Reply:  d.Call(ctx, "browser_status", args.Raw),
-			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","group":[],"permissions":%q}`, proto.ProtocolVersion, permissionsSite)),
+			Result: json.RawMessage(fmt.Sprintf(`{"paired":false,"protocol_version":%d,"extension_version":"0.1.0","lba_version":%q,"host_version":null,"group":[],"permissions":%q}`, proto.ProtocolVersion, version.Release, permissionsSite)),
 		}
 	}
 	ch := mcpSend(t.Context(), cs, "browser_status", "")

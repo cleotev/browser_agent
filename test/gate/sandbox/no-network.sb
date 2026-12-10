@@ -1,0 +1,5 @@
+(version 1)
+(allow default)
+(deny network* (with send-signal SIGKILL))
+(allow network* (local unix-socket))
+(allow network* (remote unix-socket))

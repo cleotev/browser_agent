@@ -20,6 +20,7 @@ const PAGE_MODULES = [
   "prompt_kinds_view",
   "alert_view",
   "sites_view",
+  "program_view",
   "browser_view",
   "stop_view",
   "repaint",
@@ -33,12 +34,14 @@ const PAGE_IMPORTS = [
   "./prompt_kinds_view.js",
   "./alert_view.js",
   "./sites_view.js",
+  "./program_view.js",
   "./browser_view.js",
   "./stop_view.js",
   "./repaint.js",
   "./prompt_fit.js",
   "./prompt_size.js",
   "./store.js",
+  "./proto.js", // #485: the V states compare with PROTOCOL_VERSION.
 ];
 const STORE_VALUES = [
   "PANEL_KEYS",
@@ -93,7 +96,9 @@ const DESIGN: [string, Record<string, string | undefined>][] = [
   // margin, so the two parts and this padding are the whole content.
   ["body", { height: undefined, "min-height": undefined, "max-height": undefined, padding: "12px" }],
   [".block", { "margin-bottom": "12px", "padding-bottom": "12px", "border-bottom": "1px solid CanvasText" }],
-  ["dl > div", { display: "grid", "grid-template-columns": "56px 1fr", gap: "8px" }],
+  // The label column holds the widest label of a term row on one line (spec 17.6, Copy,
+  // item 2, sub-item 4; #621).
+  ["dl > div", { display: "grid", "grid-template-columns": "80px 1fr", gap: "8px" }],
   ["dt", { "font-weight": "600" }],
   // The four buttons of a site prompt wrap to a second row in the prompt window (plan 6.1).
   [".buttons", { display: "flex", "flex-wrap": "wrap", gap: "8px" }],
@@ -282,6 +287,26 @@ function badImports(text: string) {
   return bad;
 }
 
+// The network APIs that the extension must not use (spec 17.6, S18). A form in quotes
+// passes: "WebSocket" and "EventSource" are also CDP resource types, and M4 reads the
+// traffic of a page through CDP Network commands. That is data for the client, not a
+// connection of the extension. connect-src does not limit WebRTC, so the scan is its
+// only check.
+const NETWORK_FORMS: [string, RegExp][] = [
+  ["fetch", /\bfetch\s*\(|\.\s*fetch\b|\[\s*["'`]fetch["'`]\s*\]|[=(,]\s*fetch\b/],
+  ["XMLHttpRequest", /\bXMLHttpRequest\b/],
+  ["WebSocket", /(?<!["'`])\bWebSocket\b(?!["'`])/],
+  ["sendBeacon", /\bsendBeacon\b/],
+  ["EventSource", /(?<!["'`])\bEventSource\b(?!["'`])/],
+  ["importScripts", /\bimportScripts\b/],
+  ["WebTransport", /\bWebTransport\b/],
+  ["RTCPeerConnection", /\bRTCPeerConnection\b/],
+];
+
+function networkUses(text: string) {
+  return NETWORK_FORMS.filter(([, form]) => form.test(text)).map(([name]) => name);
+}
+
 test("the scanners catch each bad form", () => {
   for (const form of PAGE_WRITES) assert.deepEqual(pageWrites(`a ${form} b`), [form]);
   assert.deepEqual(pageWrites("element.textContent = text;"), []);
@@ -318,12 +343,46 @@ test("the scanners catch each bad form", () => {
   assert.deepEqual(badImports("chrome.storage.session.set({});"), ["chrome.storage.session.set"]);
   assert.deepEqual(badImports('import type { Envelope } from "./proto.js";'), []);
   assert.deepEqual(badImports('import { STORAGE_KEYS } from "./store.js";'), []);
+
+  const NETWORK_USES: [string, string][] = [
+    ['fetch("x")', "fetch"],
+    ["await self.fetch(u)", "fetch"],
+    ['globalThis["fetch"](u)', "fetch"],
+    ["const get = fetch;", "fetch"],
+    ["new XMLHttpRequest()", "XMLHttpRequest"],
+    ["new WebSocket(u)", "WebSocket"],
+    ["const s: WebSocket = x", "WebSocket"],
+    ["navigator.sendBeacon(u)", "sendBeacon"],
+    ["new EventSource(u)", "EventSource"],
+    ['importScripts("x")', "importScripts"],
+    ["new WebTransport(u)", "WebTransport"],
+    ["new RTCPeerConnection()", "RTCPeerConnection"],
+  ];
+  for (const [form, name] of NETWORK_USES) assert.deepEqual(networkUses(form), [name], form);
+  // The CDP names of M4, and a comment with no call form.
+  for (const form of [
+    '"Network.enable"',
+    '"Network.webSocketCreated"',
+    'type: "WebSocket"',
+    '"Fetch.enable"',
+    '"EventSource"',
+    "Network.eventSourceMessageReceived",
+    "// the page makes a fetch of the list",
+  ]) {
+    assert.deepEqual(networkUses(form), [], form);
+  }
 });
 
 test("no src file writes to the page", () => {
   const files = sourceFiles();
   assert.ok(files.length > PAGE_MODULES.length);
   for (const file of files) assert.deepEqual(pageWrites(read(file)), [], file);
+});
+
+test("no src file uses a network API", () => {
+  const files = sourceFiles();
+  assert.ok(files.length > PAGE_MODULES.length);
+  for (const file of files) assert.deepEqual(networkUses(read(file)), [], file);
 });
 
 test("both pages have no remote script, no inline script, and no on attributes", () => {
@@ -350,6 +409,9 @@ test("the stylesheet uses system colors and the named tokens only", () => {
   assert.match(css, /--lba-on-stop: #ffffff;/);
   assert.match(css, /--lba-warn: light-dark\(#fff4e5, #3d2a0f\);/);
   assert.deepEqual(badColors(css), []);
+  // The stylesheet makes no request (spec 17.6, S18).
+  assert.ok(!css.includes("url("), "url(");
+  assert.ok(!css.includes("@import"), "@import");
   for (const color of SYSTEM_COLORS) assert.ok(css.includes(color), color);
 });
 
@@ -397,10 +459,11 @@ test("a page imports only the store names that it reads and writes no storage", 
 });
 
 // The M2.2 views are pure (plan 7.1, measure 4): the caller owns the storage, the page
-// message, and the press delay of plan R8, so a view has none of them.
+// message, and the press delay of plan R8, so a view has none of them. The view of the
+// block "LBA program" is pure too (#486).
 test("the M2.2 view modules read no storage, send no message, and read no clock", () => {
   const FORMS = /sendMessage|chrome\.storage|Date\.now|new Date|setTimeout/;
-  for (const name of ["prompt_kinds_view", "alert_view", "sites_view"]) {
+  for (const name of ["prompt_kinds_view", "alert_view", "sites_view", "program_view"]) {
     assert.doesNotMatch(read(join("src", `${name}.ts`)), FORMS, name);
   }
 });

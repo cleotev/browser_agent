@@ -1,1 +1,1 @@
-{"v": 4, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "downloads_list", "args": {}}
+{"v": 5, "id": "<uuid>", "client": "<pid>", "type": "request", "tool": "downloads_list", "args": {}}

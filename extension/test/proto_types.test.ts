@@ -17,6 +17,7 @@ const VALUE_RULE_FIXTURES = [
   "invalid/v1.json",
   "invalid/v2.json",
   "invalid/v3.json",
+  "invalid/v4.json",
   "invalid/request_clipboard_bad_op.json",
   "invalid/request_eval_js_frame.json",
   "invalid/request_eval_js_script_over.json",

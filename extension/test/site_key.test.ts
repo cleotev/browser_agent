@@ -111,3 +111,11 @@ test("psl_data.ts names its snapshot date and the refresh rule, and NOTICE names
   const snapshot = `snapshot of ${PSL_VERSION.slice(0, 10)} (VERSION ${PSL_VERSION}, COMMIT ${commit})`;
   assert.ok(notice.replace(/\s+/g, " ").includes(snapshot), snapshot);
 });
+
+// The limits page names the snapshot, because a newer suffix can make two sites count as one
+// (#507). A refresh of the list fails this test until the page has the new date.
+test("LIMITS.md names the snapshot date of psl_data.ts", () => {
+  const limits = readFileSync(join(REPO_DIR, "docs", "user", "LIMITS.md"), "utf8");
+  const lines = limits.split("\n").filter((line) => line.startsWith("Public suffix list snapshot:"));
+  assert.deepEqual(lines, [`Public suffix list snapshot: \`${PSL_VERSION.slice(0, 10)}\``]);
+});

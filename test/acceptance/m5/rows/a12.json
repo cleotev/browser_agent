@@ -1,0 +1,63 @@
+[
+  {"id": "A12-ban", "step": "g1", "uc": ["UC20"], "proves": [], "tags": [],
+   "title": "A user policy file with the section Block tools and the items navigate, no_such_tool, and browser_status takes navigate out of the tool list and keeps browser_status, a call of navigate returns tool_blocked with the source user and sends no request, and browser_status and its audit end line show 1 banned tool, 0 rules, and 2 skipped items",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [
+     {"path": "$root/config/policy.md", "mode": "0600", "text": "## Block tools\n\n- navigate\n- no_such_tool\n- browser_status\n"},
+     {"path": "$root/a12/list.json", "mode": "0600", "text": "[{\"method\": \"tools/list\"}]\n"}
+   ],
+   "steps": [
+     {"kind": "cmd", "argv": ["$bin/probe", "--calls", "$root/a12/list.json", "--client-name", "a12-list", "--", "$bin/lba", "mcp"], "as": "list", "timeout": "60s",
+      "expect": {"exit": 0, "out": ["\\\"name\\\":\\\"tab_open\\\"", "\\\"name\\\":\\\"browser_status\\\""], "not_out": ["\\\"name\\\":\\\"navigate\\\""]}},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$local/m22/plain-a.html"}, "as": "nav",
+      "expect": {"code": "tool_blocked", "source": "user"}},
+     {"kind": "save", "name": "nav_message", "from": "nav", "path": "message"},
+     {"kind": "save", "name": "nav_fix", "from": "nav", "path": "fix"},
+     {"kind": "cmd", "argv": ["/bin/test", "$nav_message", "=", "the tool navigate is blocked"], "expect": {"exit": 0}},
+     {"kind": "cmd", "argv": ["/bin/test", "$nav_fix", "=", "Ask the user. A policy blocks this tool."], "expect": {"exit": 0}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "check", "what": "report", "match": {"host": "localhost:$port"}, "count": 0},
+     {"kind": "check", "what": "report", "match": {"page": "plain-a", "ev": "load"}, "count": 0},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "code": "tool_blocked"}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "source": "user"}, "absent": true},
+     {"kind": "call", "client": "a", "tool": "browser_status", "args": {}, "as": "status",
+      "expect": {"has": {"result": {"paired": true, "user_policy": "ok", "organization_policy": "none", "user_policy_rules": 0, "user_policy_skipped": 2, "organization_policy_rules": 0, "organization_policy_skipped": 0, "user_policy_tools": 1, "organization_policy_tools": 0}}}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "browser_status", "client": "gate-alpha", "code": "ok", "user_policy": "ok", "organization_policy": "none", "user_policy_rules": 0, "user_policy_skipped": 2, "organization_policy_rules": 0, "organization_policy_skipped": 0, "user_policy_tools": 1, "organization_policy_tools": 0}},
+     {"kind": "call", "client": "a", "tool": "read_page", "args": {"tab_id": "$tab_id", "filter": "interactive"}, "as": "read",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}}}},
+     {"kind": "check", "what": "no_text", "text": "policy.md", "in": ["results", "audit"]},
+     {"kind": "check", "what": "no_text", "text": "$root", "in": ["results", "audit"]}
+   ]},
+  {"id": "A12-start", "step": "g1", "uc": ["UC20"], "proves": [], "tags": [],
+   "title": "A tool ban that comes into the user policy file while a session runs does not change that session, and after a new start of the client the same navigate call returns tool_blocked with the source user and loads no page (E10)",
+   "chrome": {"profile": "Default", "panel": "closed", "tap": false, "own_home": true, "profile_seed": true},
+   "clients": {"a": {"name": "gate-alpha", "flags": []}},
+   "files": [
+     {"path": "$root/staged/policy.md", "mode": "0600", "text": "## Block tools\n\n- navigate\n- no_such_tool\n- browser_status\n"}
+   ],
+   "steps": [
+     {"kind": "check", "what": "file", "path": "$root/config/policy.md", "state": "absent"},
+     {"kind": "call", "client": "a", "tool": "tab_open", "args": {"url": "$base/m22/counter.html"}, "as": "open",
+      "expect": {"has": {"page": {"url": "$base/m22/counter.html", "title": "LBA m22 counter"}, "result": {}}}},
+     {"kind": "save", "name": "tab_id", "from": "open", "path": "tab_id"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$local/m22/plain-a.html"}, "as": "nav_a",
+      "expect": {"has": {"page": {"url": "$local/m22/plain-a.html", "title": "LBA m22 plain A"}, "result": {}}}},
+     {"kind": "cmd", "argv": ["/bin/cp", "$root/staged/policy.md", "$root/config/policy.md"], "expect": {"exit": 0}},
+     {"kind": "check", "what": "file", "path": "$root/config/policy.md", "state": "present", "mode": "0600"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$local/m22/plain-b.html"}, "as": "nav_b",
+      "expect": {"has": {"page": {"url": "$local/m22/plain-b.html", "title": "LBA m22 plain B"}, "result": {}}}},
+     {"kind": "wait", "for": "report", "match": {"host": "localhost:$port", "page": "plain-b", "ev": "load"}, "timeout": "10s"},
+     {"kind": "call", "client": "a", "do": "exit"},
+     {"kind": "call", "client": "a", "do": "start"},
+     {"kind": "call", "client": "a", "tool": "navigate", "args": {"tab_id": "$tab_id", "url": "$local/m22/plain-b.html"}, "as": "nav_new",
+      "expect": {"code": "tool_blocked", "source": "user"}},
+     {"kind": "wait", "for": "ms", "ms": 2000},
+     {"kind": "check", "what": "report", "match": {"host": "localhost:$port", "page": "plain-b", "ev": "load"}, "count": 1},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "code": "ok"}},
+     {"kind": "check", "what": "audit", "match": {"event": "end", "tool": "navigate", "client": "gate-alpha", "code": "tool_blocked"}}
+   ]}
+]

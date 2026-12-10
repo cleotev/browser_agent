@@ -220,13 +220,27 @@ func printDry(t *Table, rows []*Row, o runOptions, w io.Writer) error {
 
 // homeActs names the acts on the Chrome of the home of a row with profile_seed false,
 // in order: no start before the row, and then those of the first start of the row
-// (rowRun.startChrome). Each other home has the first run of firstRuns.
+// (rowRun.chromeStart). Each other home has the first run of firstRuns. A bare row
+// (ChromeSpec.bare) has a first start with no pairing and no seed.
 func homeActs(r *Row) string {
-	acts := "setup --no-seed, then the row: start, pair"
-	if usesServer(r) {
-		acts += ", seed"
+	c := r.Chrome
+	acts := []string{"setup --no-seed"}
+	if !c.Registered {
+		acts = append(acts, "no register")
 	}
-	return acts
+	if c.Ext == extNext {
+		acts = append(acts, "ext-next")
+	}
+	start := "start, pair"
+	switch {
+	case !c.Registered || c.Ext == extNext:
+		start = "start"
+	case !c.Link:
+		start = "start (no link, no pairing)"
+	case usesServer(r):
+		start = "start, pair, seed"
+	}
+	return strings.Join(acts, ", ") + ", then the row: " + start
 }
 
 func printDryRow(r *Row, w io.Writer) error {
@@ -236,10 +250,27 @@ func printDryRow(r *Row, w io.Writer) error {
 		fmt.Fprintln(w, "CHROME none")
 	} else {
 		c := r.Chrome
-		fmt.Fprintf(w, "CHROME %s\n", encodeTree(nil, object{
+		chrome := object{
 			{"profile", c.Profile}, {"panel", c.Panel}, {"tap", c.Tap},
 			{"own_home", c.OwnHome}, {"profile_seed", c.seeded()},
-		}))
+		}
+		// A key of #481 prints only with a value that is not its default, so the line of
+		// each row of an earlier table stays as it was.
+		if !c.Registered {
+			chrome = append(chrome, kv{"registered", false})
+		}
+		if !c.Link {
+			chrome = append(chrome, kv{"link", false})
+		}
+		if c.Ext != extPlain {
+			chrome = append(chrome, kv{"ext", c.Ext})
+		}
+		fmt.Fprintf(w, "CHROME %s\n", encodeTree(nil, chrome))
+		// The line prints only for a row with the field, so the lines of each other row
+		// stay as they were (#493).
+		if r.Sandbox != "" {
+			fmt.Fprintf(w, "SANDBOX %s: each client and the host under %s -f %s\n", r.Sandbox, sandboxExec, sandboxProfile("<repo>", r.Sandbox))
+		}
 		if !c.seeded() {
 			fmt.Fprintf(w, "HOME %s: %s\n", homeKey(r), homeActs(r))
 		}
@@ -250,7 +281,19 @@ func printDryRow(r *Row, w io.Writer) error {
 		if flags == nil {
 			flags = []string{}
 		}
-		fmt.Fprintf(w, "CLIENT %s %s %s\n", key, c.Name, encodeTree(nil, flags))
+		// The program and start: false print only when the client has them.
+		extra := ""
+		if c.Program != "" {
+			program, err := expandText(c.Program, sc)
+			if err != nil {
+				return fmt.Errorf("client %s: program: %w", key, err)
+			}
+			extra += " program=" + program
+		}
+		if !c.starts() {
+			extra += " start=false"
+		}
+		fmt.Fprintf(w, "CLIENT %s %s %s%s\n", key, c.Name, encodeTree(nil, flags), extra)
 	}
 	for i := range r.Files {
 		tree, err := structTree(reflect.ValueOf(&r.Files[i]).Elem(), sc)

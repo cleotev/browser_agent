@@ -1,0 +1,1 @@
+{"events":[],"code":"protocol_mismatch","message":"version mismatch: the host 0.5.0 (protocol 5), the daemon 0.6.0 (protocol 6)","fix":"Ask the user to quit Chrome and to start it again.","source":"builtin"}
