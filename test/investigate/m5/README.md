@@ -34,7 +34,7 @@ A real run needs `M1_BIN` with `scratch`, `uidrive`, `lba` with the tag `lbatest
 | `inv5_boot.js` | The boot file of K7: one `fetch` at each start of the worker of a test copy. |
 | `k9_host.sh` | The fake host of K9, part c: native messaging with no `lba`. |
 | `k13_host.sh` | The host wrapper of K13: it writes its arguments and runs `lba`. |
-| `records-m5.md` | The copy of the records of the run of record, with `~` in the place of the home folder. |
+| `records-m5.md` | The copy of the records of each run of record, with `~` in the place of the home folder: the run of 2026-12-07 in the guest, the run of 2026-12-09 from the host, and the K5 row of the rerun of 2026-12-10. |
 
 ## The homes of a run
 
@@ -62,16 +62,17 @@ The form of a record line in this file is `` Record: `<id>` | <spec> | <k=<what>
 
 ## Live runs
 
-The run of record is in `records-m5.md`, and `test/acceptance/M5.md`, part INV, has its date, its commit, and its folder. Notes for a run:
+The runs of record are in `records-m5.md`, and `test/acceptance/M5.md`, part INV, has the date, the commit, and the folder of each. Notes for a run:
 
 - The setup run of each scratch home takes the keyboard focus for about 5 seconds. K3, K5, K6, K7, K9, K10, and K12 click or press with `uidrive`.
-- K5 and K14 run only in a tart guest. On a guest, `run.sh` runs both scripts in place. On another computer it runs K5 through `tart exec <INV5_GUEST>`, and K14 in a clone of the guest image that it makes, starts, and deletes. The path through `tart` did not run in the run of record: the agents of P15 work inside the guest, where no `tart` is.
+- K5 and K14 run only in a tart guest. On a guest, `run.sh` runs both scripts in place. On another computer it runs K5 through `tart exec <INV5_GUEST>`, and K14 in a clone of the guest image that it makes, starts, and deletes. The path through `tart` did not run in the run of 2026-12-07: the agents of P15 work inside the guest, where no `tart` is. It ran in the runs of 2026-12-09 and 2026-12-10 from the host (see the last note).
 - K14 in place on a guest that is no clone runs only what changes no setting, and the row is blocked with the fields of the parts that ran (see the row).
-- The run of record (2026-12-07, commit bb3f7b4, Chrome 158.0.8127.108, macOS 26.6.2 in the guest): 13 rows `verified`, K14 blocked, 716 s with the preflight and the builds. The rows alone take about 9 minutes, because a scratch Chrome starts in about 3 seconds. The plan estimate was 100 minutes.
+- The run of 2026-12-07 (commit bb3f7b4, Chrome 158.0.8127.108, macOS 26.6.2 in the guest): 13 rows `verified`, K14 blocked, 716 s with the preflight and the builds. The rows alone take about 9 minutes, because a scratch Chrome starts in about 3 seconds. The plan estimate was 100 minutes.
 - K2 waits for the second `stored` line of `host_error` before `lba register`. The worker tries one time more 1 second after its first failure, and a register in that second connects at once (2.1 s in a trial run), which is not the case of a person.
 - K7: each window of the scratch Chrome has the toolbar button, so the press takes the first of two matches. The client name is also in the name of the button and of the tab group, so only a tool name shows that the panel is open.
 - K9: `nc` ends at the end of its stdin, before the daemon answers, so the pipe stays open for 3 seconds. The fake extension has no answer of its own for the inner request `secret_site`, so the script names the fixture.
 - K5 on the guest: no dialog of macOS opened, so step 5 pressed nothing. The guest has System Integrity Protection off (#596).
+- The runs from the host (macOS 27.0.1, `project/15` at efb34a5, Chrome 159.0.8154.58, tart 2.42.0; `INV5_GUEST_REPO` named the path of the work tree of the run in the share). The run of 2026-12-09, 18:02:10Z to 18:15:21Z: K1 to K4 and K6 to K13 `verified`, K9 part a with the pass rule after #494. K5 was blocked: `tart exec tahoe-base` did not reach the agent of the guest. K14 ran in a clone and was blocked at part 4: `k14_guest.sh` ended with `no switch of Terminal in the Full Disk Access list: see settings-before.ax`, and that file went with the clone. Parts 1 to 3 have their measure. The rerun of K5 (`INV5_ONLY="K5"`, 2026-12-10, 01:09:14Z to 01:10:28Z): `verified` by its pass rule. Each `uidrive` call failed in the guest with exit 127: the guest kept a stale entry of the share after `swiftc` on the host replaced the file. `k5_guest.sh` sends that error to `/dev/null`, so the fields `q_dialog`, `h_dialog`, and `closed` of that run are no measure, and `records-m5.md` writes them as not measured. The run of 2026-12-07 has their measure. #636 has the two defects of the kit, for after the release. The decisions of the person of 2026-12-10 (`Q14: a` and `Q15: a`, #516): part 4 of K14 is a recorded limit with no measure, and K5 stays `verified` with the three fields not measured.
 
 # The rows
 
