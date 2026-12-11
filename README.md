@@ -107,7 +107,7 @@ Chrome loads the extension from this folder, so keep the folder `~/lba-extension
 Then pin the LBA icon to the toolbar, and open the side panel:
 
 1. Click the Extensions icon (the puzzle piece) in the Chrome toolbar.
-2. Find Local Browser Agent, and click its pin icon.
+2. Find Local Browser Agent. When the LBA icon is in the toolbar already, skip this item: Chrome can pin a new extension by itself, and a click on the pin icon then unpins it. Else click its pin icon. In the test run of LBA with Chrome 159 on 2026-12-10, Chrome pinned the icon by itself.
 3. Click the LBA icon in the toolbar. The side panel of LBA opens.
 
 Then check the install:

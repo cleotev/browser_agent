@@ -59,6 +59,8 @@ These parts stay. The uninstall guide has the step for each (https://github.com/
   the organization policy file: /Library/Application Support/lba/policy.md
 ```
 
+After the command, the side panel of LBA, when it is open, shows the block "LBA program" with "Chrome cannot find the LBA program." and the step `lba register`. That is the state after this step, because the command removed the native messaging file. Do not run `lba register`: go on with step 3, which removes the extension and its side panel.
+
 A second run of `lba uninstall` asks no question. It prints `LBA is not installed for this user.`, and when a log is left, one more line: "The audit log and the recordings stay in <state folder>. `lba uninstall --remove-logs` removes them." A second run with the flag, `lba uninstall --remove-logs`, removes the logs, and the state folder when it is empty.
 
 ## 3. Remove the extension
