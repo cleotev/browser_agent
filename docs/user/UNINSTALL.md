@@ -96,7 +96,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## 5. Remove your config folder and your secrets file
 
-The config folder `~/.config/lba` holds the files that you made: the config file `config`, your policy file `policy.md`, and your secrets file `accounts.md`. They are your data, so `lba uninstall` never removes them. `accounts.md` holds passwords. If the key `secrets_file` of your config names another file, that file is your secrets file: remove it too. If an MCP client entry set `LBA_HOME`, the config folder is the folder of `LBA_HOME`: remove the files `config`, `policy.md`, and `accounts.md` in it, and remove that folder only when LBA made it and it holds nothing else.
+The config folder `~/.config/lba` holds the files that you made: the config file `config`, your policy file `policy.md`, and your secrets file `accounts.md`. `lba mcp` makes the folder, with no file in it, when it is missing, so the folder can be there also when you made no file. The files are your data, so `lba uninstall` never removes them or the folder. `accounts.md` holds passwords. If the key `secrets_file` of your config names another file, that file is your secrets file: remove it too. If an MCP client entry set `LBA_HOME`, the config folder is the folder of `LBA_HOME`: remove the files `config`, `policy.md`, and `accounts.md` in it, and remove that folder only when LBA made it and it holds nothing else.
 
 ```sh
 rm -r ~/.config/lba
