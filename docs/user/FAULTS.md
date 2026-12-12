@@ -244,7 +244,7 @@ The causes, and what you do for each:
 - Chrome is open in a profile that has no LBA extension. Install the extension in that profile, as the quick start says, or use a profile that has it.
 - The native messaging file is absent or wrong. Run `lba register`, or `~/.local/bin/lba register` with the full path. The side panel shows this fault in the block "LBA program" (see [The side panel shows "LBA program"](#the-side-panel-shows-lba-program)).
 - "Developer mode" is off on the Extensions page. Chrome turns off an extension that you loaded with "Load unpacked" while "Developer mode" is off (from general knowledge of Chrome). Turn "Developer mode" on again on the page `chrome://extensions`.
-- The folder `~/lba-extension` was moved or removed. Chrome cannot load the copy from the release zip without its folder (from general knowledge of Chrome). Put the folder back, or get the zip again and load it, as the quick start says. `lba doctor`, or `~/.local/bin/lba doctor` with the full path, names a folder that is gone in its check `extension`: `<label> (<directory>), the folder of the extension is gone: <path>`.
+- The folder `~/lba-extension` was moved or removed. Chrome cannot load the copy from the release zip without its folder: when Chrome starts while the folder is gone, the card leaves `chrome://extensions` (a test run of LBA of 2026-12-12 on Chrome 159). Put the folder back and load it again in Chrome with "Load unpacked", or get the zip again and load it, as the quick start says. `lba doctor`, or `~/.local/bin/lba doctor` with the full path, names a folder that is gone in its check `extension`: `<label> (<directory>), the folder of the extension is gone: <path>`.
 
 ### protocol_mismatch
 
