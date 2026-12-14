@@ -8,7 +8,9 @@
 package doctor
 
 import (
+	"bufio"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -111,11 +113,45 @@ func (r *report) fault(name, text, fix string) {
 	fmt.Fprintf(r.w, "fault %s: %s\n  fix: %s\n", name, text, fix)
 }
 
+// Options control optional actions of lba doctor. The zero value is strictly read-only.
+type Options struct {
+	FixSecrets bool      // suggest and apply safe formatting fixes to the secrets file
+	Yes        bool      // apply formatting fixes without prompting for confirmation
+	Stdin      io.Reader // confirmation input when FixSecrets is true and Yes is false
+	Terminal   bool      // stdin is a terminal
+}
+
+// parseArgs parses the flags of lba doctor.
+func parseArgs(args []string) (Options, error) {
+	const doctorUsage = "usage: lba doctor [--fix-secrets [--yes]]"
+	var o Options
+	flags := flag.NewFlagSet("lba doctor", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolVar(&o.FixSecrets, "fix-secrets", false, "")
+	flags.BoolVar(&o.Yes, "yes", false, "")
+	switch err := flags.Parse(args); {
+	case errors.Is(err, flag.ErrHelp):
+		return o, errors.New(doctorUsage)
+	case err != nil:
+		return o, err
+	case flags.NArg() > 0:
+		return o, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	case o.Yes && !o.FixSecrets:
+		return o, errors.New("--yes requires --fix-secrets")
+	}
+	return o, nil
+}
+
 // Report prints one line for each of the thirteen checks, in their fixed order, and
 // a fix line after each fault. It prints each check, also after a fault. After a run
 // with a fault it prints the address of the fault guide. It returns the exit code:
 // 0 with no fault, else 1.
 func Report(f Facts, w io.Writer) int {
+	return ReportWithOptions(f, w, Options{})
+}
+
+// ReportWithOptions is Report with optional flags such as FixSecrets.
+func ReportWithOptions(f Facts, w io.Writer, o Options) int {
 	r := &report{w: w}
 	exe := r.program(f)
 	r.platform(f)
@@ -127,7 +163,7 @@ func Report(f Facts, w io.Writer) int {
 	r.folder("socket folder", f.SocketDir)
 	r.socketPath(f)
 	settings, configOK := r.config(f)
-	r.secrets(f, settings, configOK)
+	r.secrets(f, settings, configOK, o)
 	r.userPolicy(f, configOK)
 	r.policy("organization policy", f.OrgPolicy, policy.ReadOrganization(f.OrgPolicy, f.Tools), orgFix)
 	if r.faults == 0 {
@@ -342,9 +378,10 @@ func (r *report) config(f Facts) (config.Settings, bool) {
 	return settings, true
 }
 
-// secrets is check 11: the file passes the checks of type_secret (secrets.Check), if
-// it is there.
-func (r *report) secrets(f Facts, s config.Settings, configOK bool) {
+// secrets is check 11: the file passes the safety checks of type_secret and is checked
+// for likely formatting mistakes (secrets.Lint), if it is there. When o.FixSecrets is
+// set, it also suggests masked fixes and optionally writes them to disk.
+func (r *report) secrets(f Facts, s config.Settings, configOK bool, o Options) {
 	const name = "secrets file"
 	if !configOK {
 		r.note(name, noConfig)
@@ -356,15 +393,99 @@ func (r *report) secrets(f Facts, s config.Settings, configOK bool) {
 		r.fault(name, "secrets_file of the config is not an absolute path", settingFix)
 		return
 	}
-	switch err := secrets.Check(path); {
-	case err == nil:
-		r.ok(name, path)
+	if !o.FixSecrets {
+		issues, err := secrets.Lint(path)
+		switch {
+		case err == nil:
+			r.ok(name, path)
+			for _, issue := range issues {
+				r.note(name, fmt.Sprintf("line %d: %s", issue.Line, issue.Message))
+			}
+		case errors.Is(err, secrets.ErrNotFound):
+			r.note(name, "no file at "+path)
+		default:
+			r.fault(name, path+" or its folder lets other users read it",
+				"Run `chmod 600 '"+quoted(path)+"'` and `chmod 700 '"+quoted(filepath.Dir(path))+"'`.")
+		}
+		return
+	}
+
+	plan, err := secrets.PlanFixes(path)
+	switch {
 	case errors.Is(err, secrets.ErrNotFound):
 		r.note(name, "no file at "+path)
-	default:
+		return
+	case err != nil:
 		r.fault(name, path+" or its folder lets other users read it",
 			"Run `chmod 600 '"+quoted(path)+"'` and `chmod 700 '"+quoted(filepath.Dir(path))+"'`.")
+		return
 	}
+
+	r.ok(name, path)
+	byLine := make(map[int]secrets.Fix, len(plan.Changes))
+	for _, ch := range plan.Changes {
+		byLine[ch.Line] = ch
+	}
+	shown := map[int]bool{}
+	for _, issue := range plan.Issues {
+		r.note(name, fmt.Sprintf("line %d: %s", issue.Line, issue.Message))
+		if ch, ok := byLine[issue.Line]; ok && !shown[issue.Line] {
+			fmt.Fprintf(r.w, "  suggest: %s  ->  %s\n", ch.Before, ch.After)
+			shown[issue.Line] = true
+		}
+	}
+	for _, ch := range plan.Changes {
+		if !shown[ch.Line] {
+			r.note(name, fmt.Sprintf("line %d: %s", ch.Line, ch.Reason))
+			fmt.Fprintf(r.w, "  suggest: %s  ->  %s\n", ch.Before, ch.After)
+		}
+	}
+
+	if len(plan.Changes) == 0 {
+		if len(plan.Issues) > 0 {
+			r.note(name, "no automatic fixes available; edit the lines above by hand")
+		}
+		return
+	}
+
+	apply := o.Yes
+	if !apply {
+		if !o.Terminal || o.Stdin == nil {
+			r.note(name, "no changes written (run in a terminal to confirm, or pass --yes)")
+			return
+		}
+		fmt.Fprintf(r.w, "Apply %s to %s? [y/N] ", plural(len(plan.Changes), "formatting fix", "formatting fixes"), path)
+		line, readErr := bufio.NewReader(o.Stdin).ReadString('\n')
+		if readErr != nil {
+			fmt.Fprintln(r.w)
+		}
+		switch strings.TrimRight(line, "\r\n") {
+		case "y", "Y", "yes", "Yes":
+			apply = true
+		}
+	}
+	if !apply {
+		r.note(name, "no changes written")
+		return
+	}
+
+	applied, err := secrets.ApplyFixes(path)
+	if err != nil {
+		r.fault(name, "could not write formatting fixes to "+path,
+			"Check permissions on the file and its folder and try again.")
+		return
+	}
+	r.ok(name, fmt.Sprintf("applied %s to %s", plural(len(applied.Changes), "formatting fix", "formatting fixes"), path))
+	if len(applied.Remaining) > 0 {
+		r.note(name, plural(len(applied.Remaining), "remaining issue still needs manual editing", "remaining issues still need manual editing"))
+	}
+}
+
+func plural(n int, singular, pluralWord string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, pluralWord)
 }
 
 // userPolicy is check 12.
