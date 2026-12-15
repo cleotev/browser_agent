@@ -477,6 +477,15 @@ func TestReport(t *testing.T) {
 		}, func(fx *fixture) []string {
 			return []string{"ok secrets file: " + filepath.Join(fx.dir, "keys", "keys.md")}
 		}, 0},
+		{"secrets file format warnings", func(t *testing.T, fx *fixture, _ *Facts) {
+			write(t, fx.accounts, "## example.com\n- **Password**: s3cret-never-printed\n  - **Username:** ada\n", 0o600)
+		}, func(fx *fixture) []string {
+			return []string{
+				"ok secrets file: " + fx.accounts,
+				`note secrets file: line 2: colon must be inside the bold markers: use "- **Key:** value"`,
+				"note secrets file: line 3: indented list item is ignored; remove leading spaces",
+			}
+		}, 0},
 		{"secrets_file not absolute", func(_ *testing.T, _ *fixture, f *Facts) {
 			f.Config = func() (config.Settings, []string) { return config.Settings{SecretsFile: "keys.md"}, nil }
 		}, func(*fixture) []string {
@@ -672,4 +681,112 @@ func TestReadExtension(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseArgs(t *testing.T) {
+	if o, err := parseArgs(nil); err != nil || o.FixSecrets || o.Yes {
+		t.Errorf("parseArgs(nil) = %+v, %v", o, err)
+	}
+	if o, err := parseArgs([]string{"--fix-secrets"}); err != nil || !o.FixSecrets || o.Yes {
+		t.Errorf("parseArgs(--fix-secrets) = %+v, %v", o, err)
+	}
+	if o, err := parseArgs([]string{"--fix-secrets", "--yes"}); err != nil || !o.FixSecrets || !o.Yes {
+		t.Errorf("parseArgs(--fix-secrets --yes) = %+v, %v", o, err)
+	}
+	for _, bad := range [][]string{{"x"}, {"--yes"}, {"--nope"}, {"--help"}} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Errorf("parseArgs(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestFixSecrets(t *testing.T) {
+	const broken = "## example.com\n- **Password**: TopSecret-999\n  - **Username:** ada-secret\n## bücher.example\n"
+	const wantFixed = "## example.com\n- **Password:** TopSecret-999\n- **Username:** ada-secret\n## bücher.example\n"
+
+	t.Run("non-terminal suggests without writing", func(t *testing.T) {
+		fx, f := newFixture(t)
+		write(t, fx.accounts, broken, 0o600)
+		var out bytes.Buffer
+		code := ReportWithOptions(*f, &out, Options{FixSecrets: true})
+		text := out.String()
+		if code != 0 {
+			t.Fatalf("exit = %d, want 0\n%s", code, text)
+		}
+		for _, want := range []string{
+			"  suggest: - **Password**: ***  ->  - **Password:** ***\n",
+			"  suggest:   - **Username:** ***  ->  - **Username:** ***\n",
+			"note secrets file: no changes written (run in a terminal to confirm, or pass --yes)\n",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("output missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "TopSecret-999") || strings.Contains(text, "ada-secret") {
+			t.Errorf("output leaked secret value:\n%s", text)
+		}
+		raw, _ := os.ReadFile(fx.accounts)
+		if string(raw) != broken {
+			t.Errorf("file changed on non-terminal dry suggestion")
+		}
+	})
+
+	t.Run("terminal decline leaves file untouched", func(t *testing.T) {
+		fx, f := newFixture(t)
+		write(t, fx.accounts, broken, 0o600)
+		var out bytes.Buffer
+		code := ReportWithOptions(*f, &out, Options{FixSecrets: true, Terminal: true, Stdin: strings.NewReader("n\n")})
+		if code != 0 || !strings.Contains(out.String(), "note secrets file: no changes written\n") {
+			t.Fatalf("exit %d, output:\n%s", code, out.String())
+		}
+		raw, _ := os.ReadFile(fx.accounts)
+		if string(raw) != broken {
+			t.Errorf("file changed after decline")
+		}
+	})
+
+	t.Run("terminal confirm applies fixes and reports remaining manual issues", func(t *testing.T) {
+		fx, f := newFixture(t)
+		write(t, fx.accounts, broken, 0o600)
+		var out bytes.Buffer
+		code := ReportWithOptions(*f, &out, Options{FixSecrets: true, Terminal: true, Stdin: strings.NewReader("y\n")})
+		text := out.String()
+		if code != 0 {
+			t.Fatalf("exit %d, output:\n%s", code, text)
+		}
+		for _, want := range []string{
+			"Apply 2 formatting fixes to " + fx.accounts + "? [y/N] ",
+			"ok secrets file: applied 2 formatting fixes to " + fx.accounts + "\n",
+			"note secrets file: 1 remaining issue still needs manual editing\n",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("output missing %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "TopSecret-999") || strings.Contains(text, "ada-secret") {
+			t.Errorf("output leaked secret value:\n%s", text)
+		}
+		raw, _ := os.ReadFile(fx.accounts)
+		if string(raw) != wantFixed {
+			t.Errorf("file content =\n%q\nwant:\n%q", string(raw), wantFixed)
+		}
+	})
+
+	t.Run("yes applies without prompting", func(t *testing.T) {
+		fx, f := newFixture(t)
+		write(t, fx.accounts, broken, 0o600)
+		var out bytes.Buffer
+		code := ReportWithOptions(*f, &out, Options{FixSecrets: true, Yes: true})
+		text := out.String()
+		if code != 0 || !strings.Contains(text, "ok secrets file: applied 2 formatting fixes to "+fx.accounts+"\n") {
+			t.Fatalf("exit %d, output:\n%s", code, text)
+		}
+		if strings.Contains(text, "[y/N]") {
+			t.Errorf("prompted despite --yes:\n%s", text)
+		}
+		raw, _ := os.ReadFile(fx.accounts)
+		if string(raw) != wantFixed {
+			t.Errorf("file content =\n%q\nwant:\n%q", string(raw), wantFixed)
+		}
+	})
 }

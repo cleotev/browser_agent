@@ -48,9 +48,9 @@ func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 // mode for any other args. A first argument with the origin prefix selects host mode
 // only when it is the origin of the LBA extension. Each other origin gets one line on
 // stderr and the code 1, before the host makes a folder or opens a socket. Host mode
-// ignores the arguments after the first. The register, unregister, version, and
-// doctor modes take no other argument. The uninstall mode reads its own flags, and it
-// prints its own line for a usage error.
+// ignores the arguments after the first. The register, unregister, and version modes
+// take no other argument. The doctor and uninstall modes read their own flags, and
+// each prints its own line for a usage error.
 func run(args []string, stderr io.Writer) int {
 	if len(args) > 0 {
 		mode := args[0]
@@ -83,9 +83,7 @@ func run(args []string, stderr io.Writer) int {
 		case "uninstall":
 			return uninstall.Main(args[1:], os.Stdin, os.Stdout, stderr)
 		case "doctor":
-			if len(args) == 1 {
-				return doctor.Run(os.Stdout)
-			}
+			return doctor.Main(args[1:], os.Stdin, os.Stdout, stderr)
 		}
 	}
 	fmt.Fprint(stderr, usage)

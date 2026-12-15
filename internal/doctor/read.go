@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -30,12 +31,34 @@ const samplePID = 99999
 // XML, or it has no CFBundleShortVersionString.
 var errNoVersion = errors.New("doctor: no version in the file")
 
+// Main is the mode lba doctor with the arguments after the mode word. It parses
+// flags, checks the install, and returns the exit code: 0, 1 on a fault, or 2 with
+// one line on stderr for a usage error.
+func Main(args []string, stdin *os.File, stdout, stderr io.Writer) int {
+	o, err := parseArgs(args)
+	if err != nil {
+		fmt.Fprintf(stderr, "lba doctor: %v\n", err)
+		return 2
+	}
+	o.Stdin = stdin
+	if stdin != nil {
+		_, ttyErr := unix.IoctlGetTermios(int(stdin.Fd()), unix.TIOCGETA)
+		o.Terminal = ttyErr == nil
+	}
+	return RunWithOptions(stdout, o)
+}
+
 // Run checks the install of this user account and prints the lines on w. It returns
 // the exit code of Report. A build with the tag lbatest reads the test root and the
 // scratch home of the scratch variables.
 func Run(w io.Writer) int {
+	return RunWithOptions(w, Options{})
+}
+
+// RunWithOptions checks the install of this user account with the given Options.
+func RunWithOptions(w io.Writer, o Options) int {
 	data, dataErr := paths.ChromeDataDir()
-	return Report(Facts{
+	return ReportWithOptions(Facts{
 		GOOS:       runtime.GOOS,
 		GOARCH:     runtime.GOARCH,
 		MacOS:      func() (string, error) { return unix.Sysctl("kern.osproductversion") },
@@ -69,7 +92,7 @@ func Run(w io.Writer) int {
 		UserPolicy:      paths.UserPolicyPath,
 		OrgPolicy:       paths.OrgPolicyPath(),
 		Tools:           daemon.Bannable(),
-	}, w)
+	}, w, o)
 }
 
 // socketPathLen returns the length of the socket path of samplePID, with

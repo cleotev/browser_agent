@@ -135,12 +135,18 @@ func TestUninstallCommand(t *testing.T) {
 }
 
 // lba doctor runs its checks as the mode doctor of the program, with the exit code of
-// a fault, and lba doctor x is a usage fault (spec 17.6, S7 and S9). An empty root
-// gives the fault of the registration file, and the run leaves the root empty.
-// internal/doctor has the table test of each line.
+// a fault, and bad doctor flags/arguments exit with 2 and a one-line stderr error.
+// An empty root gives the fault of the registration file, and a plain run leaves the
+// root empty. internal/doctor has the table test of each line.
 func TestDoctorCommand(t *testing.T) {
 	root := newRoot(t)
-	wantCmdUsage(t, lbaCmd(t, root, "doctor", "x"))
+	for _, args := range [][]string{{"doctor", "x"}, {"doctor", "--yes"}} {
+		code, stdout, stderr := runLba(t, lbaCmd(t, root, args...))
+		if code != 2 || stdout != "" {
+			t.Errorf("lba %q: exit code = %d, stdout = %q, want 2 and no stdout", args, code, stdout)
+		}
+		wantOneLine(t, stderr, "doctor")
+	}
 	code, stdout, stderr := runLba(t, lbaCmd(t, root, "doctor"))
 	if code != 1 || stderr != "" {
 		t.Errorf("exit code = %d, stderr = %q, want 1 and no stderr", code, stderr)
@@ -153,6 +159,35 @@ func TestDoctorCommand(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 		t.Errorf("the root holds %v, %v after lba doctor, want nothing", entries, err)
+	}
+
+	// --fix-secrets suggests without modifying in non-TTY, and --fix-secrets --yes rewrites.
+	cfgDir := filepath.Join(root, "config")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	accounts := filepath.Join(cfgDir, "accounts.md")
+	writeFile(t, accounts, "## example.com\n- **Password**: CLI-Secret-123\n", 0o600)
+	_, stdout, stderr = runLba(t, lbaCmd(t, root, "doctor", "--fix-secrets"))
+	if stderr != "" || !strings.Contains(stdout, "  suggest: - **Password**: ***  ->  - **Password:** ***\n") {
+		t.Errorf("doctor --fix-secrets: stderr = %q, stdout =\n%s", stderr, stdout)
+	}
+	if strings.Contains(stdout, "CLI-Secret-123") {
+		t.Errorf("doctor --fix-secrets leaked secret value:\n%s", stdout)
+	}
+	_, stdout, stderr = runLba(t, lbaCmd(t, root, "doctor", "--fix-secrets", "--yes"))
+	if stderr != "" || !strings.Contains(stdout, "ok secrets file: applied 1 formatting fix to "+accounts+"\n") {
+		t.Errorf("doctor --fix-secrets --yes: stderr = %q, stdout =\n%s", stderr, stdout)
+	}
+	raw, err := os.ReadFile(accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "## example.com\n- **Password:** CLI-Secret-123\n" {
+		t.Errorf("accounts.md after --fix-secrets --yes = %q", string(raw))
 	}
 }
 
